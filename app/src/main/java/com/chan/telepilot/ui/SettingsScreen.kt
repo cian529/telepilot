@@ -22,18 +22,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.TdLibManager
+import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.ui.theme.appBackground
 
 /**
  * 设置页脚手架（契约签名）。
- * 依次调用 E 的 ThemeSettingsSection、E 的 AccountsSection，再加一行关于
- * （版本号 0.2.0）。
- * 注意：翻译分区不在本版里（翻译模块未合入），设置里不设翻译项。
+ * 依次调用 D 的 TranslateSettingsSection、E 的 ThemeSettingsSection、
+ * E 的 AccountsSection，再加一行关于（版本号 0.2.0）。
+ * translator 按契约签名传入（翻译分区本身只改设置，不直接用它）。
  */
 @Composable
 fun SettingsScreen(
     manager: TdLibManager,
     settings: SettingsStore,
+    @Suppress("UNUSED_PARAMETER") translator: Translator,
     onBack: () -> Unit,
     onOpenAccounts: () -> Unit,
     onAddAccount: () -> Unit,
@@ -69,6 +71,8 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
+            TranslateSettingsSection(settings)
+            Spacer(modifier = Modifier.height(16.dp))
             ThemeSettingsSection(settings)
             Spacer(modifier = Modifier.height(16.dp))
             AccountsSection(manager, onAddAccount, onOpenAccounts)

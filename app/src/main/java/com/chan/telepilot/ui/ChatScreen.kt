@@ -50,6 +50,7 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.ui.chatBackground
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -59,11 +60,11 @@ import kotlinx.coroutines.launch
 /**
  * 对话页（模块 B）。
  * 内部 remember { ChatRepository(client) } 与 remember { MediaRepository(client) }（按契约）。
- * 消息气泡：己方右、对方左，显示发送者名 + 时间；文本直接显示原文，
- * photoFileId != 0 的用 C 的 PhotoMessageContent；根部用 E 的 chatBackground。
+ * 消息气泡：己方右、对方左，显示发送者名 + 时间；文本用 D 的 MessageTextWithTranslation
+ * （原文 + 点按翻译），photoFileId != 0 的用 C 的 PhotoMessageContent；
+ * 根部用 E 的 chatBackground。
  * 打开对话时调 markChatRead；对话开着收到对方新消息时也再清一次未读。
  * 图片按钮用 GetContent 选图 -> MediaRepository.sendPhoto。
- * 注意：自动翻译不在本版里（翻译模块未合入），气泡只显示原文。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,6 +73,7 @@ fun ChatScreen(
     title: String,
     client: TdLibClient,
     settings: SettingsStore,
+    translator: Translator,
     onBack: () -> Unit,
 ) {
     val repository = remember(client) { ChatRepository(client) }
@@ -160,6 +162,8 @@ fun ChatScreen(
                     message = message,
                     failed = message.id in failedIds,
                     client = client,
+                    settings = settings,
+                    translator = translator,
                 )
             }
         }
@@ -171,6 +175,8 @@ private fun MessageBubble(
     message: ChatMessage,
     failed: Boolean,
     client: TdLibClient,
+    settings: SettingsStore,
+    translator: Translator,
 ) {
     val own = message.isOutgoing
     Row(
@@ -202,10 +208,11 @@ private fun MessageBubble(
                 // 图片消息（含说明文字）由 C 的 PhotoMessageContent 全权渲染。
                 PhotoMessageContent(message = message, client = client)
             } else {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                // 纯文本消息用 D 的 MessageTextWithTranslation：原文 + 点按翻译。
+                MessageTextWithTranslation(
+                    message = message,
+                    settings = settings,
+                    translator = translator,
                 )
             }
             Row(

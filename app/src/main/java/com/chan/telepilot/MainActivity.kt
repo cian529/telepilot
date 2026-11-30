@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
 private fun MainContent(app: TelePilotApp) {
     val manager = app.tdLib
     val settings = app.settings
+    val translator = app.translator
 
     val activeId by manager.activeAccountId.collectAsState()
     val client = activeId?.let { manager.clientFor(it) }
@@ -155,6 +156,7 @@ private fun MainContent(app: TelePilotApp) {
                 title = top.title,
                 client = client,
                 settings = settings,
+                translator = translator,
                 onBack = { backStack.removeLast() },
             )
         }
@@ -162,6 +164,7 @@ private fun MainContent(app: TelePilotApp) {
             SettingsScreen(
                 manager = manager,
                 settings = settings,
+                translator = translator,
                 onBack = { backStack.removeLast() },
                 onOpenAccounts = { backStack.add(Screen.Accounts) },
                 onAddAccount = onAddAccount,
