@@ -28,7 +28,7 @@ import com.chan.telepilot.ui.theme.appBackground
 /**
  * 设置页脚手架（契约签名）。
  * 依次调用 D 的 TranslateSettingsSection、E 的 ThemeSettingsSection、
- * E 的 AccountsSection，再加一行关于（版本号 0.2.0）。
+ * E 的 AccountsSection，再加一行关于（版本号 0.2.1）。
  * translator 按契约签名传入（翻译分区本身只改设置，不直接用它）。
  */
 @Composable
@@ -84,7 +84,7 @@ fun SettingsScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "TelePilot 0.2.0",
+                text = "TelePilot 0.2.1",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )

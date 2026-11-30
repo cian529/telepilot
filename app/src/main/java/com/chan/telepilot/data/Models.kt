@@ -27,6 +27,18 @@ sealed class AuthState {
     data class Error(val message: String) : AuthState()
 }
 
+/** 聊天类型：供聊天列表分类标签过滤用，由 ChatRepository.toChatItem 填充。 */
+enum class ChatType { Private, Bot, Group, Channel, Secret, Unknown }
+
+/** 通讯录里的一人：loadContacts() 返回。 */
+data class ContactItem(
+    val userId: Long,
+    val name: String,
+    val phone: String,
+    val avatarFileId: Int,
+    val isBot: Boolean,
+)
+
 /** 聊天列表里的一行对话。lastMessageTime 是 Unix 秒，0 表示没有消息。 */
 data class ChatItem(
     val id: Long,
@@ -37,6 +49,8 @@ data class ChatItem(
     /** 对方/群头像小图的 TDLib file id，0 表示没有头像。 */
     val avatarFileId: Int,
     val isChannel: Boolean,
+    val type: ChatType = ChatType.Unknown,
+    val isContact: Boolean = false,
 )
 
 /** 一条消息。photoFileId 非 0 表示是图片消息（取最大的那个尺寸的 file id）。 */

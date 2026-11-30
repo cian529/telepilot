@@ -82,6 +82,7 @@ fun ChatScreen(
 
     val messages by repository.messagesFor(chatId).collectAsState()
     val failedIds by repository.failedIds.collectAsState()
+    val loadingMoreIds by repository.loadingMoreIds.collectAsState()
     val background by settings.chatBackground.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -103,9 +104,21 @@ fun ChatScreen(
     LaunchedEffect(lastIncomingId) {
         if (lastIncomingId != null) repository.markChatRead(chatId)
     }
-    // 有新消息时滚到底部（打开时也是底部，即最新消息）。
-    LaunchedEffect(messages.size) {
+    // 只在最新一条消息的 id 变化时滚到底部（新消息到达/刚打开）。
+    // 上滑分页 prepend 旧消息时最新 id 不变，不把用户拽到底部。
+    val lastMessageId = messages.lastOrNull()?.id
+    LaunchedEffect(lastMessageId) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+    }
+    // 滑到顶部加载更多旧消息。只盯 firstVisibleItemIndex：翻页后它仍是 0，
+    // effect 不重跑，不会一页接一页连锁拉；loadingMoreIds 守卫防重复触发，
+    // 仓库里还有到头标记与去重合并兜底。
+    LaunchedEffect(listState.firstVisibleItemIndex) {
+        if (listState.firstVisibleItemIndex == 0 && messages.isNotEmpty() &&
+            chatId !in loadingMoreIds
+        ) {
+            repository.loadMoreHistory(chatId)
+        }
     }
 
     val send = {

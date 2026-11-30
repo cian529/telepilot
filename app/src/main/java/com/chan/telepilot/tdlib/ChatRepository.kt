@@ -1,7 +1,10 @@
 package com.chan.telepilot.tdlib
 
+import android.util.Log
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
+import com.chan.telepilot.data.ChatType
+import com.chan.telepilot.data.ContactItem
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -9,7 +12,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +58,10 @@ class ChatRepository(private val client: TdLibClient) {
     private val _failedIds = MutableStateFlow<Set<Long>>(emptySet())
     val failedIds: StateFlow<Set<Long>> = _failedIds.asStateFlow()
 
+    /** 正在向上分页加载旧消息的对话 id 集合（ChatScreen 的上滑守卫用）。 */
+    private val _loadingMoreIds = MutableStateFlow<Set<Long>>(emptySet())
+    val loadingMoreIds: StateFlow<Set<Long>> = _loadingMoreIds.asStateFlow()
+
     /** 每个打开过的对话一条消息流（正序展示，id 升序）。 */
     private val messageFlows = ConcurrentHashMap<Long, MutableStateFlow<List<ChatMessage>>>()
     /** GetChat 拿到的原始 Chat，供头像/未读/最后消息 id 等复用。 */
@@ -62,6 +73,14 @@ class ChatRepository(private val client: TdLibClient) {
     private val messageUserSenders = ConcurrentHashMap<Long, Long>()
     /** messageId -> 发消息的 chatId（频道帖子用，发送者名取对话标题）。 */
     private val messageChatSenders = ConcurrentHashMap<Long, Long>()
+    /** userId -> 是不是机器人（GetUser.type 是 UserTypeBot），只查一次。 */
+    private val userIsBotCache = ConcurrentHashMap<Long, Boolean>()
+    /** GetContacts 的 userId 集合，只加载一次并缓存；失败缓存空集（isContact 全 false）。 */
+    @Volatile
+    private var contactIdsCache: Set<Long>? = null
+    private val contactIdsMutex = Mutex()
+    /** 已确认到头的对话（上次分页返回不足一页），不再重复拉。 */
+    private val exhaustedHistoryIds = ConcurrentHashMap.newKeySet<Long>()
 
     /** 已下载完成的头像本地路径：fileId -> path。 */
     private val completedFilePaths = ConcurrentHashMap<Int, String>()
@@ -95,9 +114,14 @@ class ChatRepository(private val client: TdLibClient) {
             for (id in chatsResult.chatIds) {
                 fetchChat(id)?.let { fetched.add(it) }
             }
+            // toChatItem 是挂起函数（私聊要查 GetUser 判 Bot、查 GetContacts 判联系人），
+            // 不能在 stateMutex 里等网络；先在锁外并行算好，再一次性写状态。
+            val items = coroutineScope {
+                fetched.map { chat -> async { toChatItem(chat) } }.awaitAll()
+            }
             stateMutex.withLock {
                 fetched.forEach { chatCache[it.id] = it }
-                _chats.value = fetched.map { toChatItem(it) }.sortedForList()
+                _chats.value = items.sortedForList()
             }
         }
     }
@@ -107,12 +131,33 @@ class ChatRepository(private val client: TdLibClient) {
         return result as? TdApi.Chat
     }
 
-    private fun toChatItem(chat: TdApi.Chat): ChatItem {
+    /**
+     * ChatItem.type / isContact 由 UI 子代理在 Models.kt 末尾追加（带默认值），这里直接用。
+     * 私聊要查一次 GetUser 才能分 Bot/Private（结果进 userIsBotCache，只查一次）；
+     * isContact 拿缓存的 GetContacts 集合比对（失败则全 false，不阻塞列表）。
+     */
+    private suspend fun toChatItem(chat: TdApi.Chat): ChatItem {
         val last = chat.lastMessage
         val lastText = when {
             last == null -> ""
             else -> contentPreview(last.content)
         }
+        val type = when (val chatType = chat.type) {
+            is TdApi.ChatTypePrivate ->
+                if (isBotUser(chatType.userId)) ChatType.Bot else ChatType.Private
+            is TdApi.ChatTypeBasicGroup -> ChatType.Group
+            is TdApi.ChatTypeSupergroup ->
+                if (chatType.isChannel) ChatType.Channel else ChatType.Group
+            is TdApi.ChatTypeSecret -> ChatType.Secret
+            else -> ChatType.Unknown
+        }
+        val peerUserId = when (val chatType = chat.type) {
+            is TdApi.ChatTypePrivate -> chatType.userId
+            is TdApi.ChatTypeSecret -> chatType.userId
+            else -> 0L
+        }
+        // 群组没有 peerUserId，短路不调 contactIds()。
+        val isContact = peerUserId != 0L && peerUserId in contactIds()
         return ChatItem(
             id = chat.id,
             title = chat.title ?: "",
@@ -121,6 +166,8 @@ class ChatRepository(private val client: TdLibClient) {
             unreadCount = chat.unreadCount,
             avatarFileId = chat.photo?.small?.id ?: 0,
             isChannel = (chat.type as? TdApi.ChatTypeSupergroup)?.isChannel == true,
+            type = type,
+            isContact = isContact,
         )
     }
 
@@ -128,9 +175,10 @@ class ChatRepository(private val client: TdLibClient) {
         sortedWith(compareByDescending<ChatItem> { it.lastMessageTime }.thenByDescending { it.id })
 
     private suspend fun upsertChat(chat: TdApi.Chat) {
+        // toChatItem 可能发网络请求（判 Bot/联系人），先在锁外算好。
+        val item = toChatItem(chat)
         stateMutex.withLock {
             chatCache[chat.id] = chat
-            val item = toChatItem(chat)
             val current = _chats.value.toMutableList()
             val idx = current.indexOfFirst { it.id == item.id }
             if (idx >= 0) current[idx] = item else current.add(item)
@@ -143,32 +191,258 @@ class ChatRepository(private val client: TdLibClient) {
         fetchChat(id)?.let { upsertChat(it) }
     }
 
+    // ------------------------------------------------------------ 联系人与开聊（聊天列表 UI 用）
+
+    /**
+     * 打开/创建与某用户的私聊，返回 chatId；失败返回 null。
+     * force=false：走网络请求建聊，拿到的 Chat 信息是准的（force=true 时除类型/标题/
+     * 头像外都可能不准，见 TDLib 文档）。成功后顺手把对话写进列表。
+     */
+    suspend fun openPrivateChat(userId: Long): Long? {
+        val targetUserId = userId
+        val result = sendAwait(
+            TdApi.CreatePrivateChat().apply {
+                this.userId = targetUserId
+                force = false
+            },
+        )
+        val chat = result as? TdApi.Chat
+        if (chat == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "openPrivateChat userId=$targetUserId failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+            return null
+        }
+        upsertChat(chat)
+        return chat.id
+    }
+
+    /**
+     * 联系人列表：GetContacts 拿 userId 列表，逐个 GetUser 取名字/电话/头像/isBot，
+     * 按名字排序。单个 GetUser 失败跳过该人；GetContacts 失败返回空列表。
+     */
+    suspend fun loadContacts(): List<ContactItem> {
+        val ids = contactIds()
+        if (ids.isEmpty()) return emptyList()
+        val items = coroutineScope {
+            ids.map { contactId ->
+                async {
+                    val targetId = contactId
+                    val result = sendAwait(TdApi.GetUser().apply { this.userId = targetId })
+                    (result as? TdApi.User)?.let { toContactItem(it) }
+                }
+            }.awaitAll().filterNotNull()
+        }
+        return items.sortedBy { it.name }
+    }
+
+    /** 自己：GetMe 取 User，失败返回 null。 */
+    suspend fun loadMe(): ContactItem? {
+        val result = sendAwait(TdApi.GetMe())
+        val user = result as? TdApi.User
+        if (user == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "loadMe failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+            return null
+        }
+        return toContactItem(user)
+    }
+
+    private fun toContactItem(user: TdApi.User): ContactItem {
+        val name = listOf(user.firstName ?: "", user.lastName ?: "")
+            .filter { it.isNotEmpty() }.joinToString(" ")
+            .ifEmpty { user.phoneNumber ?: "" }
+        return ContactItem(
+            userId = user.id,
+            name = name,
+            phone = user.phoneNumber ?: "",
+            avatarFileId = user.profilePhoto?.small?.id ?: 0,
+            isBot = user.type is TdApi.UserTypeBot,
+        )
+    }
+
+    /** 该用户是不是机器人（User.type 是 UserTypeBot），只查一次，结果缓存。 */
+    private suspend fun isBotUser(userId: Long): Boolean {
+        val targetUserId = userId
+        userIsBotCache[targetUserId]?.let { return it }
+        val result = sendAwait(TdApi.GetUser().apply { this.userId = targetUserId })
+        val user = result as? TdApi.User
+        val isBot = user?.type is TdApi.UserTypeBot
+        if (user != null) userIsBotCache[targetUserId] = isBot
+        return isBot
+    }
+
+    /**
+     * GetContacts 的 userId 集合，只加载一次并缓存。失败缓存空集——isContact 全按
+     * false，不阻塞列表（本仓库实例生命周期内不再重拉）。
+     */
+    private suspend fun contactIds(): Set<Long> {
+        contactIdsCache?.let { return it }
+        return contactIdsMutex.withLock {
+            contactIdsCache?.let { return@withLock it }
+            val result = sendAwait(TdApi.GetContacts())
+            val users = result as? TdApi.Users
+            if (users == null) {
+                val error = result as? TdApi.Error
+                Log.d(
+                    "ChatRepository",
+                    "contactIds: GetContacts failed: " +
+                        (error?.let { "Error code=${it.code} message=${it.message}" }
+                            ?: "timeout/no response") +
+                        ", isContact all false",
+                )
+            }
+            val ids = users?.userIds?.toSet() ?: emptySet()
+            contactIdsCache = ids
+            ids
+        }
+    }
+
     // ------------------------------------------------------------------ 消息流
 
     fun messagesFor(chatId: Long): StateFlow<List<ChatMessage>> =
         messageFlows.getOrPut(chatId) { MutableStateFlow(emptyList()) }
 
+    /**
+     * 拉首屏历史。Bug 1 的修法（0.2.1）：
+     * - 合并不替换：GetChatHistory 的结果与流里已有的按 id 去重合并，绝不整体替换——
+     *   旧代码整段替换，初始同步期若回包为空/报错、随后 UpdateNewMessage 又追加一条，
+     *   流里就只剩那 1 条；即使“只剩 1 条”的 TDLib 内因另有他说，替换语义本身就是
+     *   能稳定复现该现象的机制（后到的回包会把已追加的新消息整个抹掉）。
+     * - 空结果/报错/超时都重试，最多 3 次，间隔约 1s、2s、4s，每次失败记 Log。
+     */
     fun loadHistory(chatId: Long) {
         val targetId = chatId
         scope.launch {
-            val result = sendAwait(
-                TdApi.GetChatHistory().apply {
-                    this.chatId = targetId
-                    fromMessageId = 0
-                    offset = 0
-                    limit = 50
-                    onlyLocal = false
-                },
-            )
-            val history = result as? TdApi.Messages ?: return@launch
-            // TDLib 返回倒序（最新在前），展示用正序（id 升序）。
-            val mapped = history.messages
-                ?.mapNotNull { toChatMessage(it) }
-                ?.sortedBy { it.id }
-                ?: emptyList()
-            stateMutex.withLock {
-                messageFlows.getOrPut(targetId) { MutableStateFlow(emptyList()) }.value = mapped
+            val retryDelays = longArrayOf(1_000L, 2_000L, 4_000L)
+            var attempt = 0
+            while (true) {
+                attempt++
+                val result = sendAwait(
+                    TdApi.GetChatHistory().apply {
+                        this.chatId = targetId
+                        fromMessageId = 0
+                        offset = 0
+                        limit = 50
+                        onlyLocal = false
+                    },
+                )
+                val history = result as? TdApi.Messages
+                if (history != null) {
+                    // TDLib 返回倒序（最新在前），展示用正序（id 升序）。
+                    val mapped = history.messages
+                        ?.mapNotNull { toChatMessage(it) }
+                        ?.sortedBy { it.id }
+                        ?: emptyList()
+                    if (mapped.isNotEmpty()) {
+                        mergeHistory(targetId, mapped)
+                        return@launch
+                    }
+                    Log.d(
+                        "ChatRepository",
+                        "loadHistory chatId=$targetId attempt=$attempt: empty result (0 messages)",
+                    )
+                } else {
+                    val error = result as? TdApi.Error
+                    if (error != null) {
+                        Log.d(
+                            "ChatRepository",
+                            "loadHistory chatId=$targetId attempt=$attempt: " +
+                                "Error code=${error.code} message=${error.message}",
+                        )
+                    } else {
+                        Log.d(
+                            "ChatRepository",
+                            "loadHistory chatId=$targetId attempt=$attempt: timeout/no response",
+                        )
+                    }
+                }
+                if (attempt >= 3) {
+                    Log.d(
+                        "ChatRepository",
+                        "loadHistory chatId=$targetId: giving up after $attempt attempts",
+                    )
+                    return@launch
+                }
+                delay(retryDelays[attempt - 1])
             }
+        }
+    }
+
+    /**
+     * 向上翻页：以最老一条消息的 id 作 fromMessageId、offset=0、limit=50 再取一页。
+     * 按 TDLib 文档 offset=0 表示“从 fromMessageId 这条消息本身开始取”（含锚点），
+     * 所以锚点会重复出现一次，mergeHistory 按 id 去重兜住；即使另一种理解
+     * （锚点不含）也一样去重合并，不丢不重。
+     * 同对话的重复调用由 _loadingMoreIds 挡掉；已到头（上次不足一页）的不再拉。
+     */
+    fun loadMoreHistory(chatId: Long) {
+        val targetId = chatId
+        if (targetId in exhaustedHistoryIds) return
+        scope.launch {
+            val alreadyLoading = stateMutex.withLock {
+                if (targetId in _loadingMoreIds.value) {
+                    true
+                } else {
+                    _loadingMoreIds.value = _loadingMoreIds.value + targetId
+                    false
+                }
+            }
+            if (alreadyLoading) return@launch
+            try {
+                val oldestId = stateMutex.withLock {
+                    messageFlows[targetId]?.value?.minOfOrNull { it.id }
+                } ?: return@launch
+                val result = sendAwait(
+                    TdApi.GetChatHistory().apply {
+                        this.chatId = targetId
+                        fromMessageId = oldestId
+                        offset = 0
+                        limit = 50
+                        onlyLocal = false
+                    },
+                )
+                val history = result as? TdApi.Messages
+                if (history == null) {
+                    val error = result as? TdApi.Error
+                    Log.d(
+                        "ChatRepository",
+                        "loadMoreHistory chatId=$targetId fromMessageId=$oldestId failed: " +
+                            (error?.let { "Error code=${it.code} message=${it.message}" }
+                                ?: "timeout/no response"),
+                    )
+                    return@launch
+                }
+                val mapped = history.messages
+                    ?.mapNotNull { toChatMessage(it) }
+                    ?.sortedBy { it.id }
+                    ?: emptyList()
+                if (mapped.size < 50) exhaustedHistoryIds.add(targetId)
+                mergeHistory(targetId, mapped)
+            } finally {
+                stateMutex.withLock { _loadingMoreIds.value = _loadingMoreIds.value - targetId }
+            }
+        }
+    }
+
+    /** 历史页与流里已有的按 id 去重合并（新取到的同 id 覆盖旧映射），再按 id 升序。 */
+    private suspend fun mergeHistory(chatId: Long, incoming: List<ChatMessage>) {
+        val targetId = chatId
+        stateMutex.withLock {
+            val flow = messageFlows.getOrPut(targetId) { MutableStateFlow(emptyList()) }
+            val byId = LinkedHashMap<Long, ChatMessage>(flow.value.size + incoming.size)
+            flow.value.forEach { byId[it.id] = it }
+            incoming.forEach { byId[it.id] = it }
+            flow.value = byId.values.sortedBy { it.id }
         }
     }
 

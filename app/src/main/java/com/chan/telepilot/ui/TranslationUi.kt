@@ -49,7 +49,9 @@ fun MessageTextWithTranslation(
     var translating by remember(stateKey) { mutableStateOf(false) }
     var failed by remember(stateKey) { mutableStateOf(false) }
 
-    val canTranslate = translateEnabled && !message.isOutgoing && message.text.isNotBlank()
+    // 纯链接/纯 URL 的消息不显示翻译按钮：去掉 URL 后剩余内容里没有任何字母就不翻译。
+    val canTranslate = translateEnabled && !message.isOutgoing &&
+        message.text.isNotBlank() && hasTranslatableText(message.text)
 
     Column(modifier = modifier) {
         Text(
@@ -122,4 +124,13 @@ fun MessageTextWithTranslation(
             }
         }
     }
+}
+
+/** 去掉文本里的 URL（http(s)://…、www.…）后还剩字母（\p{L}）才值得翻译。 */
+private val URL_REGEX = Regex("https?://\\S+|www\\.\\S+")
+private val LETTER_REGEX = Regex("\\p{L}")
+
+private fun hasTranslatableText(text: String): Boolean {
+    val stripped = URL_REGEX.replace(text, "")
+    return LETTER_REGEX.containsMatchIn(stripped)
 }

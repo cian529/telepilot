@@ -7,10 +7,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,9 +36,11 @@ import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.ui.AccountsScreen
 import com.chan.telepilot.ui.ChatListScreen
 import com.chan.telepilot.ui.ChatScreen
+import com.chan.telepilot.ui.ContactsScreen
 import com.chan.telepilot.ui.LoginCodeScreen
 import com.chan.telepilot.ui.LoginPasswordScreen
 import com.chan.telepilot.ui.LoginPhoneScreen
+import com.chan.telepilot.ui.ProfileScreen
 import com.chan.telepilot.ui.SettingsScreen
 import com.chan.telepilot.ui.theme.TelePilotTheme
 import com.chan.telepilot.ui.theme.appBackground
@@ -54,6 +65,11 @@ sealed class Screen {
     data class Chat(val chatId: Long, val title: String) : Screen()
     object Settings : Screen()
     object Accounts : Screen()
+}
+
+/** 底部导航四项（0.2.1）：聊天 / 联系人 / 设置 / 个人资料。 */
+private enum class MainTab {
+    Chats, Contacts, Settings, Profile,
 }
 
 class MainActivity : ComponentActivity() {
@@ -96,12 +112,15 @@ private fun MainContent(app: TelePilotApp) {
 
     // 返回栈：只放登录后的屏。
     val backStack = remember { mutableStateListOf<Screen>() }
+    // 底部导航当前 tab；Chat 从任何 tab 打开时都先切回聊天 tab，返回即回到聊天 tab。
+    var selectedTab by remember { mutableStateOf(MainTab.Chats) }
     // 登录流程内的返回覆盖：null 表示按 authState 派生，否则强制显示该登录屏。
     var loginOverride by remember { mutableStateOf<Screen?>(null) }
 
     LaunchedEffect(authState) {
         if (authState !is AuthState.Ready) {
             backStack.clear()
+            selectedTab = MainTab.Chats
         }
         when (authState) {
             is AuthState.Ready -> loginOverride = null
@@ -112,6 +131,7 @@ private fun MainContent(app: TelePilotApp) {
 
     LaunchedEffect(activeId) {
         backStack.clear()
+        selectedTab = MainTab.Chats
         loginOverride = null
     }
 
@@ -182,13 +202,66 @@ private fun MainContent(app: TelePilotApp) {
             backStack.clear()
         }
         authState is AuthState.Ready -> {
-            ChatListScreen(
-                client = client,
-                settings = settings,
-                onOpenChat = { chat -> backStack.add(Screen.Chat(chat.id, chat.title)) },
-                onOpenSettings = { backStack.add(Screen.Settings) },
-                onOpenAccounts = { backStack.add(Screen.Accounts) },
-            )
+            // 根路由：底部导航四 tab；Chat / Accounts 压进 backStack、盖在 tab 之上。
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f)) {
+                    when (selectedTab) {
+                        MainTab.Chats -> ChatListScreen(
+                            client = client,
+                            settings = settings,
+                            onOpenChat = { chat ->
+                                selectedTab = MainTab.Chats
+                                backStack.add(Screen.Chat(chat.id, chat.title))
+                            },
+                        )
+                        MainTab.Contacts -> ContactsScreen(
+                            client = client,
+                            onOpenChat = { chat ->
+                                selectedTab = MainTab.Chats
+                                backStack.add(Screen.Chat(chat.id, chat.title))
+                            },
+                        )
+                        MainTab.Settings -> SettingsScreen(
+                            manager = manager,
+                            settings = settings,
+                            translator = translator,
+                            onBack = { selectedTab = MainTab.Chats },
+                            onOpenAccounts = { backStack.add(Screen.Accounts) },
+                            onAddAccount = onAddAccount,
+                        )
+                        MainTab.Profile -> ProfileScreen(
+                            manager = manager,
+                            onOpenAccounts = { backStack.add(Screen.Accounts) },
+                        )
+                    }
+                }
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = selectedTab == MainTab.Chats,
+                        onClick = { selectedTab = MainTab.Chats },
+                        icon = { Icon(Icons.Default.Chat, contentDescription = "聊天") },
+                        label = { Text("聊天") },
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == MainTab.Contacts,
+                        onClick = { selectedTab = MainTab.Contacts },
+                        icon = { Icon(Icons.Default.People, contentDescription = "联系人") },
+                        label = { Text("联系人") },
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == MainTab.Settings,
+                        onClick = { selectedTab = MainTab.Settings },
+                        icon = { Icon(Icons.Default.Settings, contentDescription = "设置") },
+                        label = { Text("设置") },
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == MainTab.Profile,
+                        onClick = { selectedTab = MainTab.Profile },
+                        icon = { Icon(Icons.Default.Person, contentDescription = "个人资料") },
+                        label = { Text("个人资料") },
+                    )
+                }
+            }
         }
         else -> {
             val loginScreen = loginOverride ?: when (authState) {
