@@ -30,13 +30,27 @@ sealed class AuthState {
 /** 聊天类型：供聊天列表分类标签过滤用，由 ChatRepository.toChatItem 填充。 */
 enum class ChatType { Private, Bot, Group, Channel, Secret, Unknown }
 
-/** 通讯录里的一人：loadContacts() 返回。 */
+/** 通讯录里的一人：loadContacts() 返回。username 是 @用户名（可空，无用户名为空串）。 */
 data class ContactItem(
     val userId: Long,
     val name: String,
     val phone: String,
     val avatarFileId: Int,
     val isBot: Boolean,
+    val username: String = "",
+)
+
+/** 一个已登录会话（设备页用）：GetActiveSessions 的映射，只留展示要用的字段。 */
+data class ActiveSessionInfo(
+    val id: Long,
+    val deviceModel: String,
+    val applicationName: String,
+    val platform: String,
+    val ipAddress: String,
+    val location: String,
+    val logInDate: Long,
+    val lastActiveDate: Long,
+    val isCurrent: Boolean,
 )
 
 /** 聊天列表里的一行对话。lastMessageTime 是 Unix 秒，0 表示没有消息。 */

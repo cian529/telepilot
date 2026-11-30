@@ -4,48 +4,110 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * TelePilot 调色板：与 ShellPilot / GitPilot / WatchPilot 同款紫渐变底 + 终端绿强调色。
+ * TelePilot 配色（0.2.2，Turrit 干净感）。
+ *
+ * 深色：深蓝灰底 + 强调蓝 + 白字，次级文字蓝灰；浅色：白底 + 强调蓝 + 深灰字。
+ * 强调色从终端绿 #00E676 改为 Telegram 蓝 #5288C1（0.2.2 全站统一，
+ * 徽标、开关、单选、气泡、发送按钮都吃这一个色）。
+ * 气泡色见 [BubbleColors]（自己/别人、深/浅各一套），不在这里硬编码。
  */
 object TelePilotColors {
-    /** 唯一强调色：主按钮、可交互强调。 */
-    val Primary = Color(0xFF00E676)
-    /** primary 底上的文字/图标。 */
-    val OnPrimary = Color(0xFF00331C)
-    /** primary @ 12%：选中态底、次按钮底。 */
-    val PrimaryContainer = Color(0x1F00E676)
-    /** 全紫版页面渐变三档（纵向）：上 #1D1528 → 中 #130E1C → 下 #0C0A12。 */
-    val GradientTop = Color(0xFF1D1528)
-    val GradientMid = Color(0xFF130E1C)
-    val GradientBottom = Color(0xFF0C0A12)
-    /** 页面底（少数纯黑处仍用；其余屏用渐变画刷）。 */
-    val Background = Color(0xFF0A0A0A)
-    /** 卡片/容器底（白 5% 半透明，渐变透出来）。 */
-    val Surface = Color.White.copy(alpha = 0.05f)
-    /** 嵌套容器、输入框底（白 7.5% 半透明）。 */
-    val SurfaceContainer = Color.White.copy(alpha = 0.075f)
-    /** 按压态、激活行（白 11% 半透明）。 */
-    val SurfaceBright = Color.White.copy(alpha = 0.11f)
-    /** 分隔线、卡片描边（白 9% 半透明）。 */
-    val Outline = Color.White.copy(alpha = 0.09f)
-    /** 悬浮层实色底：对话框、底单、菜单不能半透明。 */
-    val SolidSurface = Color(0xFF141414)
-    val SolidSurfaceContainer = Color(0xFF1D1D1D)
-    val SolidSurfaceHigh = Color(0xFF262626)
-    /** 一级文字：标题、主内容（带淡紫的白 #EFEAF7）。 */
-    val OnSurface = Color(0xFFEFEAF7)
-    /** 二级文字：副行、说明（薰衣草灰 #B4AACB）。 */
-    val OnSurfaceSecondary = Color(0xFFB4AACB)
-    /** 三级文字：时间戳、技术串、标签（深紫灰 #8B80A6）。 */
-    val OnSurfaceTertiary = Color(0xFF8B80A6)
-    /** 警告：超时、丢包。 */
-    val Warning = Color(0xFFFFB020)
-    /** 错误：失败、删除。 */
-    val Error = Color(0xFFFF5C5C)
+    /** 强调色：Telegram 蓝（深/浅共用）。 */
+    val Primary = Color(0xFF5288C1)
+    val OnPrimary = Color(0xFFFFFFFF)
+
+    /** 强调色容器：深色下是实色蓝灰（FAB/选中态要看得清），浅色下是淡蓝。 */
+    val PrimaryContainerDark = Color(0xFF2B5278)
+    val PrimaryContainerLight = Color(0xFFD6E9F8)
+    val OnPrimaryContainerDark = Color(0xFFFFFFFF)
+    val OnPrimaryContainerLight = Color(0xFF1F4E79)
+
+    /** 深色聊天背景渐变：深蓝灰（旧版是紫渐变）。 */
+    val GradientTop = Color(0xFF17212B)
+    val GradientMid = Color(0xFF0E1621)
+    val GradientBottom = Color(0xFF0A0F16)
+    val Background = Color(0xFF0E1621)
+
+    /** 深色 surface（白字叠加透明度——0.2.1 起固定用这套，不再走 Material 动态值）。 */
+    val Surface = Color(0xFF121212)
+    val SurfaceContainer = Color(0x1AFFFFFF)
+    val SurfaceBright = Color(0x26FFFFFF)
+    val Outline = Color(0x17FFFFFF)
+
+    /** 深色实色 surface（需要不透明底的地方，如气泡、卡片、输入框）。 */
+    val SolidSurface = Color(0xFF17212B)
+    val SolidSurfaceContainer = Color(0xFF1C2733)
+    val SolidSurfaceHigh = Color(0xFF232E3C)
+
+    /** 文字主次色（深色）：纯白主色 + 蓝灰次色；浅色主题见 Theme.kt。 */
+    val OnSurface = Color(0xFFFFFFFF)
+    val OnSurfaceSecondary = Color(0xFF7F91A4)
+    val OnSurfaceTertiary = Color(0xFF5F7285)
+
+    /** 浅色实色 surface。 */
+    val SolidSurfaceLight = Color(0xFFFFFFFF)
+    val SolidSurfaceContainerLight = Color(0xFFF0F2F5)
+    val SolidSurfaceHighLight = Color(0xFFE4E9EE)
+    val OnSurfaceLight = Color(0xFF1A1A1A)
+    val OnSurfaceSecondaryLight = Color(0xFF6B7A8A)
+    val OnSurfaceTertiaryLight = Color(0xFF8A99A8)
+
+    val Warning = Color(0xFFFFC107)
+    val Error = Color(0xFFCF6679)
 
     // ---- 结果状态色 ----
-    val StatusOk = Color(0xFF00E676)
-    val StatusFail = Color(0xFFFF5C5C)
-    val StatusUnknown = Color(0xFF8B80A6)
+    val StatusOk = Color(0xFF4CAF50)
+    val StatusFail = Color(0xFFF44336)
+    val StatusUnknown = Color(0xFF9E9E9E)
+}
+
+/**
+ * 消息气泡色（0.2.2，Turrit / 官方 Telegram 观感）。
+ * 深色：自己蓝紫 #766AC8、别人深灰 #182533；浅色：自己淡绿、别人白。
+ * 气泡内文字：深色下自己白字、别人白字；浅色下都是深灰字。
+ * 时间戳/已读勾：气泡内右下角小字，颜色比正文淡一档。
+ */
+object BubbleColors {
+    val OwnDark = Color(0xFF766AC8)
+    val OtherDark = Color(0xFF182533)
+    val OwnDarkText = Color(0xFFFFFFFF)
+    val OtherDarkText = Color(0xFFFFFFFF)
+    val OwnDarkTime = Color(0xB3FFFFFF)
+    val OtherDarkTime = Color(0xFF7F91A4)
+
+    val OwnLight = Color(0xFFC8F7DC)
+    val OtherLight = Color(0xFFFFFFFF)
+    val OwnLightText = Color(0xFF1A1A1A)
+    val OtherLightText = Color(0xFF1A1A1A)
+    val OwnLightTime = Color(0xFF5A6B5E)
+    val OtherLightTime = Color(0xFF8A99A8)
+}
+
+/**
+ * 群聊发送者名字着色（0.2.2）：按名字哈希轮换红/橙/紫/绿/蓝。
+ * 深浅两套，浅色下加深一级保证在白气泡上看得清。
+ */
+object SenderNameColors {
+    val Dark = listOf(
+        Color(0xFFFF845E), // 红
+        Color(0xFFFFB84D), // 橙
+        Color(0xFFB48CFF), // 紫
+        Color(0xFF7ED957), // 绿
+        Color(0xFF64B5EF), // 蓝
+    )
+    val Light = listOf(
+        Color(0xFFD9480F), // 红
+        Color(0xFFE8590C), // 橙
+        Color(0xFF7048E8), // 紫
+        Color(0xFF2B8A3E), // 绿
+        Color(0xFF1971C2), // 蓝
+    )
+
+    fun colorFor(name: String, isDark: Boolean): Color {
+        val palette = if (isDark) Dark else Light
+        val index = (name.hashCode() and Int.MAX_VALUE) % palette.size
+        return palette[index]
+    }
 }
 
 /** M3 ColorScheme 没有三级文字与 warning 角色，用扩展属性补。 */

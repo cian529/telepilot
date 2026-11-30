@@ -6,6 +6,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,17 +29,26 @@ interface Translator {
 
 class FreeTranslator(private val apiKeyProvider: () -> String = { "" }) : Translator {
 
+    /**
+     * 自动翻译的并发上限（0.2.2）：打开聊天时可见气泡会同时触发翻译，
+     * 最多 3 路并行；排队的协程在信号量上可取消等待（气泡滚出可见即取消），
+     * 不会把 50 条请求全打出去。手动点“翻译”同样走这里（同一条链）。
+     */
+    private val translateSemaphore = Semaphore(3)
+
     override suspend fun translate(text: String, targetLang: String): String? {
         val body = text.trim()
         if (body.isEmpty()) return null
         val key = runCatching { apiKeyProvider() }.getOrNull().orEmpty().trim()
         return try {
             withContext(Dispatchers.IO) {
-                if (key.isNotEmpty()) {
-                    translateWithGoogleKey(body, targetLang, key)
-                } else {
-                    translateWithMyMemory(body, targetLang)
-                        ?: translateWithGoogleGtx(body, targetLang)
+                translateSemaphore.withPermit {
+                    if (key.isNotEmpty()) {
+                        translateWithGoogleKey(body, targetLang, key)
+                    } else {
+                        translateWithMyMemory(body, targetLang)
+                            ?: translateWithGoogleGtx(body, targetLang)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -62,7 +73,7 @@ class FreeTranslator(private val apiKeyProvider: () -> String = { "" }) : Transl
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "TelePilot/0.2.1")
+                setRequestProperty("User-Agent", "TelePilot/0.2.2")
             }
             try {
                 val code = conn.responseCode
@@ -121,7 +132,7 @@ class FreeTranslator(private val apiKeyProvider: () -> String = { "" }) : Transl
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "TelePilot/0.2.1")
+                setRequestProperty("User-Agent", "TelePilot/0.2.2")
             }
             try {
                 val code = conn.responseCode
@@ -180,7 +191,7 @@ class FreeTranslator(private val apiKeyProvider: () -> String = { "" }) : Transl
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "TelePilot/0.2.1")
+                setRequestProperty("User-Agent", "TelePilot/0.2.2")
             }
             try {
                 val code = conn.responseCode
@@ -248,5 +259,55 @@ class FreeTranslator(private val apiKeyProvider: () -> String = { "" }) : Transl
             runCatching { code.toChar().toString() }.getOrNull() ?: match.value
         }
         return out
+    }
+}
+
+/**
+ * 自动翻译的语言门（0.2.2，启发式、零网络开销）：
+ * 只翻“语言不同”的消息，省免费接口额度。按文字脚本判断：
+ * - 含 CJK（中日韩汉字）→ 视为中文系；含假名 → 日文；含谚文 → 韩文；
+ *   含西里尔 → 俄文；含阿拉伯 → 阿拉伯文；其余有字母的 → 拉丁文系。
+ * - 目标 zh-CN：中文系（有 CJK 且无假名/谚文）不翻，其余翻。
+ * - 目标 en：拉丁文系不翻（默认当英文），其余翻。
+ * - 目标 ja：日文（有假名，或纯 CJK）不翻，其余翻。
+ * - 其他目标：非拉丁文系必翻；拉丁文系也翻（无法区分具体语种，宁可多翻）。
+ * 启发式一定有误判（例如法文当英文跳过），手动“翻译”按钮仍可翻任何消息。
+ */
+fun needsTranslation(text: String, targetLang: String): Boolean {
+    if (text.isBlank()) return false
+    val target = targetLang.trim().lowercase()
+    var hasCjk = false
+    var hasHiraganaKatakana = false
+    var hasHangul = false
+    var hasCyrillic = false
+    var hasArabic = false
+    var hasLatinLetter = false
+    for (ch in text) {
+        when (ch) {
+            in '\u4E00'..'\u9FFF', in '\u3400'..'\u4DBF', in '\uF900'..'\uFAFF' -> hasCjk = true
+            in '\u3040'..'\u30FF' -> hasHiraganaKatakana = true
+            in '\uAC00'..'\uD7AF', in '\u1100'..'\u11FF' -> hasHangul = true
+            in '\u0400'..'\u04FF' -> hasCyrillic = true
+            in '\u0600'..'\u06FF' -> hasArabic = true
+            in 'a'..'z', in 'A'..'Z' -> hasLatinLetter = true
+        }
+    }
+    val hasAnyLetter = hasCjk || hasHiraganaKatakana || hasHangul ||
+        hasCyrillic || hasArabic || hasLatinLetter
+    if (!hasAnyLetter) return false
+    return when {
+        target.startsWith("zh") -> {
+            // 中文系（有 CJK 且无假名/谚文）不翻；日/韩/俄/阿/拉丁文系翻。
+            !(hasCjk && !hasHiraganaKatakana && !hasHangul)
+        }
+        target.startsWith("en") -> {
+            // 拉丁文系默认当英文不翻；其余脚本翻。
+            hasCjk || hasHiraganaKatakana || hasHangul || hasCyrillic || hasArabic
+        }
+        target.startsWith("ja") -> {
+            // 日文（有假名，或纯 CJK）不翻；其余翻。
+            !(hasHiraganaKatakana || (hasCjk && !hasHangul && !hasCyrillic && !hasArabic))
+        }
+        else -> true
     }
 }

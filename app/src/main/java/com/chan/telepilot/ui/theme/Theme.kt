@@ -8,25 +8,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 /**
- * TelePilot 主题：与 ShellPilot / GitPilot / WatchPilot 同款深色主题。
- * - 唯一强调色终端绿 #00E676
- * - 页面底紫渐变（见 Background.kt），surface 三档白半透明
- * - surfaceContainerHigh 保持实色 #262626——AlertDialog 默认用它做容器，
+ * TelePilot 主题（0.2.2，Turrit 干净感）。
+ * - 唯一强调色 Telegram 蓝 #5288C1（深/浅共用）
+ * - 深色页面底深蓝灰渐变（见 Background.kt），surface 三档白半透明
+ * - surfaceContainerHigh 保持实色——AlertDialog 默认用它做容器，
  *   半透明会让对话框透底。
  */
 private val DarkColorScheme = darkColorScheme(
     primary = TelePilotColors.Primary,
     onPrimary = TelePilotColors.OnPrimary,
-    primaryContainer = TelePilotColors.PrimaryContainer,
-    onPrimaryContainer = TelePilotColors.Primary,
+    primaryContainer = TelePilotColors.PrimaryContainerDark,
+    onPrimaryContainer = TelePilotColors.OnPrimaryContainerDark,
     secondary = TelePilotColors.Primary,
     onSecondary = TelePilotColors.OnPrimary,
-    secondaryContainer = TelePilotColors.PrimaryContainer,
-    onSecondaryContainer = TelePilotColors.Primary,
+    secondaryContainer = TelePilotColors.PrimaryContainerDark,
+    onSecondaryContainer = TelePilotColors.OnPrimaryContainerDark,
     tertiary = TelePilotColors.Primary,
     onTertiary = TelePilotColors.OnPrimary,
-    tertiaryContainer = TelePilotColors.PrimaryContainer,
-    onTertiaryContainer = TelePilotColors.Primary,
+    tertiaryContainer = TelePilotColors.PrimaryContainerDark,
+    onTertiaryContainer = TelePilotColors.OnPrimaryContainerDark,
     background = TelePilotColors.Background,
     onBackground = TelePilotColors.OnSurface,
     surface = TelePilotColors.Surface,
@@ -36,8 +36,8 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerLowest = TelePilotColors.Background,
     surfaceContainerLow = TelePilotColors.Surface,
     surfaceContainer = TelePilotColors.SurfaceContainer,
-    surfaceContainerHigh = Color(0xFF262626),
-    surfaceContainerHighest = Color(0xFF2E2E2E),
+    surfaceContainerHigh = TelePilotColors.SolidSurfaceHigh,
+    surfaceContainerHighest = Color(0xFF2B3948),
     surfaceDim = TelePilotColors.Background,
     surfaceBright = TelePilotColors.SurfaceBright,
     surfaceTint = TelePilotColors.SolidSurface,
@@ -50,38 +50,38 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 /**
- * 浅色方案：与深色同一套强调色（终端绿 #00E676），其余全部实色。
+ * 浅色方案：与深色同一套强调蓝，其余全部实色。
  * 注意：TelePilotColors.Surface / SurfaceContainer / Outline 是白半透明，
- * 只在深色紫渐变底上才看得见，浅色下绝不能用——这里 surfaceContainer*
+ * 只在深色底上才看得见，浅色下绝不能用——这里 surfaceContainer*
  * 各档、outline、surfaceDim/Bright/Tint 全部给浅色实色值。
  */
 private val LightColorScheme = lightColorScheme(
     primary = TelePilotColors.Primary,
     onPrimary = TelePilotColors.OnPrimary,
-    primaryContainer = Color(0xFFC8F7DC),
-    onPrimaryContainer = Color(0xFF00512E),
+    primaryContainer = TelePilotColors.PrimaryContainerLight,
+    onPrimaryContainer = TelePilotColors.OnPrimaryContainerLight,
     secondary = TelePilotColors.Primary,
     onSecondary = TelePilotColors.OnPrimary,
-    secondaryContainer = Color(0xFFC8F7DC),
-    onSecondaryContainer = Color(0xFF00512E),
+    secondaryContainer = TelePilotColors.PrimaryContainerLight,
+    onSecondaryContainer = TelePilotColors.OnPrimaryContainerLight,
     tertiary = TelePilotColors.Primary,
     onTertiary = TelePilotColors.OnPrimary,
-    tertiaryContainer = Color(0xFFC8F7DC),
-    onTertiaryContainer = Color(0xFF00512E),
+    tertiaryContainer = TelePilotColors.PrimaryContainerLight,
+    onTertiaryContainer = TelePilotColors.OnPrimaryContainerLight,
     background = Color(0xFFFFFFFF),
-    onBackground = Color(0xFF1A1A1A),
-    surface = Color(0xFFF2F2F2),
-    onSurface = Color(0xFF1A1A1A),
-    surfaceVariant = Color(0xFFE8E8E8),
-    onSurfaceVariant = Color(0xFF666666),
+    onBackground = TelePilotColors.OnSurfaceLight,
+    surface = TelePilotColors.SolidSurfaceContainerLight,
+    onSurface = TelePilotColors.OnSurfaceLight,
+    surfaceVariant = TelePilotColors.SolidSurfaceContainerLight,
+    onSurfaceVariant = TelePilotColors.OnSurfaceSecondaryLight,
     surfaceContainerLowest = Color(0xFFFFFFFF),
     surfaceContainerLow = Color(0xFFF7F7F7),
-    surfaceContainer = Color(0xFFE8E8E8),
-    surfaceContainerHigh = Color(0xFFDDDDDD),
+    surfaceContainer = TelePilotColors.SolidSurfaceContainerLight,
+    surfaceContainerHigh = TelePilotColors.SolidSurfaceHighLight,
     surfaceContainerHighest = Color(0xFFD2D2D2),
     surfaceDim = Color(0xFFEDEDED),
     surfaceBright = Color(0xFFFFFFFF),
-    surfaceTint = Color(0xFFF2F2F2),
+    surfaceTint = TelePilotColors.SolidSurfaceContainerLight,
     outline = Color(0xFFDDDDDD),
     outlineVariant = Color(0xFFE8E8E8),
     error = Color(0xFFD32F2F),

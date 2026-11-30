@@ -5,23 +5,36 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,8 +44,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.AuthState
+import com.chan.telepilot.data.ChatItem
+import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.ui.AccountsScreen
 import com.chan.telepilot.ui.ChatListScreen
 import com.chan.telepilot.ui.ChatScreen
@@ -56,6 +75,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
  *   再按返回就退出应用。
  * - 返回栈只放登录后的屏：Chat / Settings / Accounts。
  * - 主题按 settings.themeMode 传 darkTheme（system→跟随系统，light→false，dark→true）。
+ * - 底部导航（0.2.2）：官方 Telegram 浮动胶囊样式——悬浮圆角胶囊条
+ *   （两侧 16dp、底部 12dp 留边距，28dp 大圆角，深色实底 + 8dp 阴影），
+ *   四个 tab 聊天/联系人/设置/个人资料；选中项是蓝色胶囊底 + 白色图标文字
+ *   （蓝底上白字才看得清，官方也是这个做法），未选中是灰色；
+ *   聊天 tab 有未读角标（未选中时蓝底白字，选中时白底蓝字，蓝胶囊上才看得清）。
  */
 sealed class Screen {
     object LoginPhone : Screen()
@@ -116,6 +140,19 @@ private fun MainContent(app: TelePilotApp) {
     var selectedTab by remember { mutableStateOf(MainTab.Chats) }
     // 登录流程内的返回覆盖：null 表示按 authState 派生，否则强制显示该登录屏。
     var loginOverride by remember { mutableStateOf<Screen?>(null) }
+
+    // 浮动导航的未读角标：单独一个 ChatRepository 拉对话列表求未读总数
+    // （ChatListScreen 内部也有自己的仓库实例，各自订阅更新，互不干扰）。
+    val navRepository = remember(client) { client?.let { ChatRepository(it) } }
+    DisposableEffect(navRepository) { onDispose { navRepository?.close() } }
+    // client 为空（启动瞬间）时的兜底空流：remember 必须无条件调用，不能放 ?: 分支里。
+    val fallbackChats = remember { MutableStateFlow<List<ChatItem>>(emptyList()) }
+    val navChats by (navRepository?.chats ?: fallbackChats).collectAsState()
+    val totalUnread = navChats.sumOf { it.unreadCount }
+    val showUnreadBadge by settings.showUnreadBadge.collectAsState()
+    LaunchedEffect(navRepository) {
+        navRepository?.loadChats()
+    }
 
     LaunchedEffect(authState) {
         if (authState !is AuthState.Ready) {
@@ -203,8 +240,20 @@ private fun MainContent(app: TelePilotApp) {
         }
         authState is AuthState.Ready -> {
             // 根路由：底部导航四 tab；Chat / Accounts 压进 backStack、盖在 tab 之上。
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(1f)) {
+            // Scaffold 的 bottomBar 留出浮动胶囊条的空间，内容不会被胶囊盖住。
+            Scaffold(
+                modifier = Modifier.fillMaxSize().appBackground(),
+                containerColor = Color.Transparent,
+                bottomBar = {
+                    FloatingNavBar(
+                        selectedTab = selectedTab,
+                        unreadCount = totalUnread,
+                        showBadge = showUnreadBadge,
+                        onSelect = { selectedTab = it },
+                    )
+                },
+            ) { padding ->
+                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                     when (selectedTab) {
                         MainTab.Chats -> ChatListScreen(
                             client = client,
@@ -235,32 +284,6 @@ private fun MainContent(app: TelePilotApp) {
                         )
                     }
                 }
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = selectedTab == MainTab.Chats,
-                        onClick = { selectedTab = MainTab.Chats },
-                        icon = { Icon(Icons.Default.Chat, contentDescription = "聊天") },
-                        label = { Text("聊天") },
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == MainTab.Contacts,
-                        onClick = { selectedTab = MainTab.Contacts },
-                        icon = { Icon(Icons.Default.People, contentDescription = "联系人") },
-                        label = { Text("联系人") },
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == MainTab.Settings,
-                        onClick = { selectedTab = MainTab.Settings },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = "设置") },
-                        label = { Text("设置") },
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == MainTab.Profile,
-                        onClick = { selectedTab = MainTab.Profile },
-                        icon = { Icon(Icons.Default.Person, contentDescription = "个人资料") },
-                        label = { Text("个人资料") },
-                    )
-                }
             }
         }
         else -> {
@@ -290,6 +313,133 @@ private fun MainContent(app: TelePilotApp) {
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * 浮动胶囊导航条（0.2.2，官方 Telegram 样式）：
+ * 悬浮圆角胶囊（两侧 16dp、底部 12dp 留边距，28dp 大圆角，
+ * surfaceContainerHigh 实底 + 8dp 阴影），四个 tab 均分；
+ * 选中项是蓝色胶囊底（图标+文字整个包进蓝胶囊）+ 白色图标文字，
+ * 未选中是灰色图标文字；聊天 tab 有未读角标。
+ */
+@Composable
+private fun FloatingNavBar(
+    selectedTab: MainTab,
+    unreadCount: Int,
+    showBadge: Boolean,
+    onSelect: (MainTab) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            for (tab in MainTab.entries) {
+                FloatingNavTab(
+                    tab = tab,
+                    selected = selectedTab == tab,
+                    unreadCount = if (tab == MainTab.Chats) unreadCount else 0,
+                    showBadge = showBadge,
+                    onClick = { onSelect(tab) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingNavTab(
+    tab: MainTab,
+    selected: Boolean,
+    unreadCount: Int,
+    showBadge: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val icon: ImageVector
+    val label: String
+    when (tab) {
+        MainTab.Chats -> {
+            icon = Icons.Default.Chat
+            label = "聊天"
+        }
+        MainTab.Contacts -> {
+            icon = Icons.Default.People
+            label = "联系人"
+        }
+        MainTab.Settings -> {
+            icon = Icons.Default.Settings
+            label = "设置"
+        }
+        MainTab.Profile -> {
+            icon = Icons.Default.Person
+            label = "个人资料"
+        }
+    }
+    val contentColor = if (selected) {
+        Color.White
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BadgedBox(
+                badge = {
+                    if (showBadge && unreadCount > 0) {
+                        Badge(
+                            // 未选中时蓝底白字；选中时白底蓝字（蓝胶囊上要看得清）。
+                            containerColor = if (selected) {
+                                Color.White
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                Color.White
+                            },
+                        ) {
+                            Text(
+                                text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                },
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = contentColor,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor,
+            )
         }
     }
 }

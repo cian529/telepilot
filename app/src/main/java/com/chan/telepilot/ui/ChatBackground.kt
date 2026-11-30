@@ -19,7 +19,7 @@ import com.chan.telepilot.ui.theme.AppBackgroundBrush
 
 /**
  * 聊天背景（解释 SettingsStore.chatBackground 的值）：
- * - "default" → 现有紫渐变（复用 AppBackgroundBrush）
+ * - "default" → 现有深蓝灰渐变（复用 AppBackgroundBrush）
  * - "green"   → 纯色深绿底 #0B2E1F
  * - "blue"    → 纯色深蓝底 #0B1E33
  * - "purple"  → 纯色深紫底 #1D1528
@@ -48,7 +48,7 @@ fun Modifier.chatBackground(value: String): Modifier = composed {
                     contentScale = ContentScale.Crop,
                 )
             } else {
-                // 解失败（文件删了 / 授权丢了）回落默认紫渐变。
+                // 解失败（文件删了 / 授权丢了）回落默认深蓝灰渐变。
                 this.background(brush = AppBackgroundBrush)
             }
         }

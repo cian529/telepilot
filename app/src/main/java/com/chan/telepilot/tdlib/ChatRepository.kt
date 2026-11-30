@@ -1,6 +1,7 @@
 package com.chan.telepilot.tdlib
 
 import android.util.Log
+import com.chan.telepilot.data.ActiveSessionInfo
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
@@ -61,6 +62,31 @@ class ChatRepository(private val client: TdLibClient) {
     /** 正在向上分页加载旧消息的对话 id 集合（ChatScreen 的上滑守卫用）。 */
     private val _loadingMoreIds = MutableStateFlow<Set<Long>>(emptySet())
     val loadingMoreIds: StateFlow<Set<Long>> = _loadingMoreIds.asStateFlow()
+
+    /**
+     * 各对话已读到的最后一条发出消息 id（chatId -> lastReadOutboxMessageId，
+     * 0.2.2 气泡内已读双勾用）。来源：打开对话时 GetChat 取一次初值，
+     * 之后 UpdateChatReadOutbox 实时更新；值只增不减（取 max）。
+     */
+    private val _readOutboxIds = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    val readOutboxIds: StateFlow<Map<Long, Long>> = _readOutboxIds.asStateFlow()
+
+    /** 打开对话时取该对话的已读水位（GetChat.lastReadOutboxMessageId）。 */
+    fun loadReadState(chatId: Long) {
+        val targetId = chatId
+        scope.launch {
+            val chat = fetchChat(targetId) ?: return@launch
+            val readId = chat.lastReadOutboxMessageId
+            if (readId != 0L) {
+                stateMutex.withLock {
+                    val current = _readOutboxIds.value[targetId] ?: 0L
+                    if (readId > current) {
+                        _readOutboxIds.value = _readOutboxIds.value + (targetId to readId)
+                    }
+                }
+            }
+        }
+    }
 
     /** 每个打开过的对话一条消息流（正序展示，id 升序）。 */
     private val messageFlows = ConcurrentHashMap<Long, MutableStateFlow<List<ChatMessage>>>()
@@ -267,7 +293,29 @@ class ChatRepository(private val client: TdLibClient) {
             phone = user.phoneNumber ?: "",
             avatarFileId = user.profilePhoto?.small?.id ?: 0,
             isBot = user.type is TdApi.UserTypeBot,
+            username = user.usernames?.activeUsername ?: "",
         )
+    }
+
+    /**
+     * 个人简介（0.2.2 设置页账号头用）：GetUserFullInfo 的 bio（FormattedText，
+     * 可空；失败/无简介返回空串）。只取文本，格式标签丢掉。
+     */
+    suspend fun loadUserBio(userId: Long): String {
+        val targetUserId = userId
+        val result = sendAwait(TdApi.GetUserFullInfo().apply { this.userId = targetUserId })
+        val fullInfo = result as? TdApi.UserFullInfo
+        if (fullInfo == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "loadUserBio userId=$targetUserId failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+            return ""
+        }
+        return fullInfo.bio?.text ?: ""
     }
 
     /** 该用户是不是机器人（User.type 是 UserTypeBot），只查一次，结果缓存。 */
@@ -306,6 +354,112 @@ class ChatRepository(private val client: TdLibClient) {
             ids
         }
     }
+
+    // ------------------------------------------------------------ 设备与存储（0.2.2 设置页用）
+
+    /**
+     * 已登录会话列表（设备页用）：GetActiveSessions，按 TDLib 返回顺序展示
+     * （当前会话在最前）。失败返回空列表。
+     */
+    suspend fun loadActiveSessions(): List<ActiveSessionInfo> {
+        val result = sendAwait(TdApi.GetActiveSessions())
+        val sessions = result as? TdApi.Sessions
+        if (sessions == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "loadActiveSessions failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+            return emptyList()
+        }
+        return sessions.sessions?.map { session ->
+            ActiveSessionInfo(
+                id = session.id,
+                deviceModel = session.deviceModel ?: "",
+                applicationName = session.applicationName ?: "",
+                platform = session.platform ?: "",
+                ipAddress = session.ipAddress ?: "",
+                location = session.location ?: "",
+                logInDate = session.logInDate.toLong(),
+                lastActiveDate = session.lastActiveDate.toLong(),
+                isCurrent = session.isCurrent,
+            )
+        } ?: emptyList()
+    }
+
+    /** 终止一个会话（不能是当前会话，UI 层挡掉）；成功返回 true。 */
+    suspend fun terminateSession(sessionId: Long): Boolean {
+        val targetSessionId = sessionId
+        val result = sendAwait(
+            TdApi.TerminateSession().apply { this.sessionId = targetSessionId },
+        )
+        return result is TdApi.Ok
+    }
+
+    /** 终止除当前会话外的所有会话；成功返回 true。 */
+    suspend fun terminateAllOtherSessions(): Boolean {
+        val result = sendAwait(TdApi.TerminateAllOtherSessions())
+        return result is TdApi.Ok
+    }
+
+    /**
+     * 缓存统计（数据与存储页用）：GetStorageStatistics(chatLimit=100)，
+     * 返回总大小/文件数/按对话拆分。失败返回 null。
+     */
+    suspend fun loadStorageStatistics(): TdApi.StorageStatistics? {
+        val result = sendAwait(TdApi.GetStorageStatistics().apply { chatLimit = 100 })
+        val stats = result as? TdApi.StorageStatistics
+        if (stats == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "loadStorageStatistics failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+        }
+        return stats
+    }
+
+    /**
+     * 清理缓存（数据与存储页用）：OptimizeStorage(size=0，删到 0 字节为止，
+     * immunityDelay=0，新文件也不豁免；fileTypes 为空走默认——缩略图/头像/
+     * 贴纸/壁纸不删，秘密聊天缩略图删不掉）。
+     * returnDeletedFileStatistics=true 时返回的是被删文件的统计，
+     * 成功返回（删掉的字节数，删掉的文件数），失败返回 null。
+     */
+    suspend fun clearCache(): Pair<Long, Int>? {
+        val result = sendAwait(
+            TdApi.OptimizeStorage().apply {
+                size = 0
+                ttl = -1
+                count = -1
+                immunityDelay = 0
+                fileTypes = null
+                chatIds = null
+                excludeChatIds = null
+                returnDeletedFileStatistics = true
+                chatLimit = 0
+            },
+        )
+        val stats = result as? TdApi.StorageStatistics
+        if (stats == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "clearCache failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+            return null
+        }
+        return stats.size to stats.count
+    }
+
+    /** 对话标题（存储页按 chatId 查分聊缓存的归属名；缓存里没有返回空串）。 */
+    fun chatTitle(chatId: Long): String = chatCache[chatId]?.title ?: ""
 
     // ------------------------------------------------------------------ 消息流
 
@@ -441,7 +595,19 @@ class ChatRepository(private val client: TdLibClient) {
             val flow = messageFlows.getOrPut(targetId) { MutableStateFlow(emptyList()) }
             val byId = LinkedHashMap<Long, ChatMessage>(flow.value.size + incoming.size)
             flow.value.forEach { byId[it.id] = it }
-            incoming.forEach { byId[it.id] = it }
+            incoming.forEach { newMsg ->
+                // 0.2.2 自动翻译缓存：分页重取会把同 id 消息换成新实例，旧实例上的
+                // 翻译结果（message.translation）不能丢——新实例没译文时从旧实例带过来，
+                // 同一条消息只翻一次。
+                val old = byId[newMsg.id]
+                byId[newMsg.id] = if (old != null && newMsg.translation == null &&
+                    old.translation != null
+                ) {
+                    newMsg.copy(translation = old.translation)
+                } else {
+                    newMsg
+                }
+            }
             flow.value = byId.values.sortedBy { it.id }
         }
     }
@@ -670,6 +836,17 @@ class ChatRepository(private val client: TdLibClient) {
                         val next = current.toMutableList()
                         next[idx] = current[idx].copy(unreadCount = targetUnread)
                         _chats.value = next
+                    }
+                }
+            }
+            is TdApi.UpdateChatReadOutbox -> {
+                // 0.2.2：对方读了我的消息，已读水位前进，气泡内双勾变已读态。
+                val targetId = update.chatId
+                val readId = update.lastReadOutboxMessageId
+                stateMutex.withLock {
+                    val current = _readOutboxIds.value[targetId] ?: 0L
+                    if (readId > current) {
+                        _readOutboxIds.value = _readOutboxIds.value + (targetId to readId)
                     }
                 }
             }

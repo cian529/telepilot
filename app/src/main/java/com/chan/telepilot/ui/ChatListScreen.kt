@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
@@ -22,15 +23,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,7 +61,7 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 /**
- * 聊天列表（0.2.1，官方 Telegram 样式）。
+ * 聊天列表（0.2.2，Turrit 干净感：行与行之间没有分隔线，只用留白区分）。
  * 顶栏：TelePilot 标题；标题下方是搜索框（本地过滤标题/最后消息）；
  * 再下方是分类标签行（所有 / 联系人 / 群组 / 机器人 / 频道 / 陌生人，带未读角标）；
  * 右下角新建消息悬浮按钮，点开联系人选择对话框。
@@ -96,6 +96,7 @@ fun ChatListScreen(
     val repository = remember(client) { ChatRepository(client) }
     DisposableEffect(repository) { onDispose { repository.close() } }
     val chats by repository.chats.collectAsState()
+    val showUnreadBadge by settings.showUnreadBadge.collectAsState()
 
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(ChatFilter.All) }
@@ -129,40 +130,80 @@ fun ChatListScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            OutlinedTextField(
+            // 0.2.2：搜索框是无边框圆角胶囊（官方样式），不要 OutlinedTextField 的描边方框。
+            TextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索聊天") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                placeholder = {
+                    Text(
+                        "搜索聊天",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
                 singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                    cursorColor = MaterialTheme.colorScheme.primary,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                textStyle = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             )
+            // 0.2.2：分类标签是无框文字 + 小圆角标（官方样式），不要 FilterChip 的带框方块。
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 for (f in ChatFilter.entries) {
                     val unread = unreadByFilter[f] ?: 0
-                    FilterChip(
-                        selected = filter == f,
-                        onClick = { filter = f },
-                        label = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(f.label)
-                                if (unread > 0) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Badge(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    ) {
-                                        Text(if (unread > 99) "99+" else unread.toString())
-                                    }
-                                }
+                    val selected = filter == f
+                    Row(
+                        modifier = Modifier.clickable { filter = f }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = f.label,
+                            style = if (selected) {
+                                MaterialTheme.typography.titleSmall
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        if (showUnreadBadge && unread > 0) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Badge(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ) {
+                                Text(
+                                    if (unread > 99) "99+" else unread.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
                             }
-                        },
-                    )
+                        }
+                    }
                 }
             }
             if (filtered.isEmpty()) {
@@ -179,7 +220,12 @@ fun ChatListScreen(
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(filtered, key = { it.id }) { chat ->
-                        ChatRow(chat = chat, repository = repository, onClick = { onOpenChat(chat) })
+                        ChatRow(
+                            chat = chat,
+                            repository = repository,
+                            showUnreadBadge = showUnreadBadge,
+                            onClick = { onOpenChat(chat) },
+                        )
                     }
                 }
             }
@@ -288,64 +334,66 @@ private fun ContactItem.toChatItem(chatId: Long): ChatItem = ChatItem(
 )
 
 @Composable
-private fun ChatRow(chat: ChatItem, repository: ChatRepository, onClick: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AvatarImage(chat = chat, repository = repository, size = 48.dp)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+private fun ChatRow(
+    chat: ChatItem,
+    repository: ChatRepository,
+    showUnreadBadge: Boolean,
+    onClick: () -> Unit,
+) {
+    // 0.2.2：行与行之间没有分隔线（官方/Turrit 样式），只用 12dp 纵向留白区分。
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AvatarImage(chat = chat, repository = repository, size = 48.dp)
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = chat.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    // 0.2.2：名字显式白色（深色底上要看得清），预览显式浅灰。
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (chat.lastMessageTime > 0) {
                     Text(
-                        text = chat.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (chat.lastMessageTime > 0) {
-                        Text(
-                            text = formatChatTime(chat.lastMessageTime),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = chat.lastMessageText,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = formatChatTime(chat.lastMessageTime),
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (chat.unreadCount > 0) {
-                        Badge(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ) {
-                            Text(if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString())
-                        }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = chat.lastMessageText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (showUnreadBadge && chat.unreadCount > 0) {
+                    Badge(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ) {
+                        Text(if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString())
                     }
                 }
             }
         }
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 72.dp),
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-        )
     }
 }
 

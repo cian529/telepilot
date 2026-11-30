@@ -12,10 +12,13 @@ import kotlinx.coroutines.flow.asStateFlow
  * - themeMode：system（跟随系统）| light（浅色）| dark（深色），默认 system。
  * - chatBackground：default（紫渐变）| green | blue | purple | image:<content uri>，
  *   默认 default。聊天背景模块负责解释这个值。
- * - translateEnabled：自动翻译开关，默认开。
+ * - translateEnabled：翻译总开关，默认开。
+ * - autoTranslate：自动翻译开关（0.2.2），默认开；开着时外语消息进聊天自动翻。
  * - translateTargetLang：翻译目标语言，默认 zh-CN。
  * - translateApiKey：用户自己的翻译 key，默认空（空时走免 key 免费端点）。
  * - adBlockEnabled：去广告开关，默认开。
+ * - showUnreadBadge：显示未读角标（0.2.2，通知-标记），默认开；关了聊天列表、
+ *   分类标签与底部导航的未读角标都不显示。
  */
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("telepilot_settings", Context.MODE_PRIVATE)
@@ -48,6 +51,10 @@ class SettingsStore(context: Context) {
     val translateEnabled: StateFlow<Boolean> = _translateEnabled.asStateFlow()
     fun setTranslateEnabled(value: Boolean) = putBoolean("translate_enabled", value, _translateEnabled)
 
+    private val _autoTranslate = booleanFlow("auto_translate", true)
+    val autoTranslate: StateFlow<Boolean> = _autoTranslate.asStateFlow()
+    fun setAutoTranslate(value: Boolean) = putBoolean("auto_translate", value, _autoTranslate)
+
     private val _translateTargetLang = stringFlow("translate_target_lang", "zh-CN")
     val translateTargetLang: StateFlow<String> = _translateTargetLang.asStateFlow()
     fun setTranslateTargetLang(lang: String) = putString("translate_target_lang", lang, _translateTargetLang)
@@ -59,4 +66,8 @@ class SettingsStore(context: Context) {
     private val _adBlockEnabled = booleanFlow("ad_block_enabled", true)
     val adBlockEnabled: StateFlow<Boolean> = _adBlockEnabled.asStateFlow()
     fun setAdBlockEnabled(value: Boolean) = putBoolean("ad_block_enabled", value, _adBlockEnabled)
+
+    private val _showUnreadBadge = booleanFlow("show_unread_badge", true)
+    val showUnreadBadge: StateFlow<Boolean> = _showUnreadBadge.asStateFlow()
+    fun setShowUnreadBadge(value: Boolean) = putBoolean("show_unread_badge", value, _showUnreadBadge)
 }
