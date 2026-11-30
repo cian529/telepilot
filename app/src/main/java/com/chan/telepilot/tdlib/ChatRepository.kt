@@ -89,7 +89,12 @@ class ChatRepository(private val client: TdLibClient) {
                 },
             )
             val chatsResult = result as? TdApi.Chats ?: return@launch
-            val fetched = chatsResult.chatIds.mapNotNull { fetchChat(it) }
+            // chatIds 是 LongArray，没有 mapNotNull；fetchChat 又是挂起函数，
+            // 不能放进 mapNotNull 的 lambda，改成挂起上下文里的 for 循环逐个取。
+            val fetched = ArrayList<TdApi.Chat>()
+            for (id in chatsResult.chatIds) {
+                fetchChat(id)?.let { fetched.add(it) }
+            }
             stateMutex.withLock {
                 fetched.forEach { chatCache[it.id] = it }
                 _chats.value = fetched.map { toChatItem(it) }.sortedForList()
@@ -197,7 +202,8 @@ class ChatRepository(private val client: TdLibClient) {
             val ids = stateMutex.withLock {
                 val cached = messageFlows[targetChatId]?.value
                     ?.map { it.id }?.toLongArray()
-                if (!cached.isNullOrEmpty()) {
+                // LongArray 没有 isNullOrEmpty（只有 isEmpty/isNotEmpty），直接判空。
+                if (cached != null && cached.isNotEmpty()) {
                     cached
                 } else {
                     val lastId = chatCache[targetChatId]?.lastMessage?.id ?: 0L
@@ -235,7 +241,7 @@ class ChatRepository(private val client: TdLibClient) {
             completedFilePaths[targetFileId] = local.path
             return File(local.path)
         }
-        return withTimeoutOrNull(30_000) {
+        return withTimeoutOrNull<File?>(30_000) {
             while (true) {
                 completedFilePaths[targetFileId]?.let { return@withTimeoutOrNull File(it) }
                 val done = fileUpdates.first {
@@ -247,6 +253,10 @@ class ChatRepository(private val client: TdLibClient) {
                     return@withTimeoutOrNull File(path)
                 }
             }
+            // while (true) 本身是 Unit，lambda 须返回 File?：正常退出只走上面的
+            // return@withTimeoutOrNull，这里补 null 让类型对齐（超时返回 null 时走 ?: 兜底）。
+            // 编译器会把这行报成 unreachable 警告，不影响构建。
+            null
         } ?: completedFilePaths[targetFileId]?.let { File(it) }
     }
 
