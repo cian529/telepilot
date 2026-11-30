@@ -1,0 +1,35 @@
+# TelePilot GitLab CI — builds the signed debug + release APKs (arm64-v8a).
+# Mirrors the NetPilot / WatchPilot / GitPilot / ShellPilot CI file (same image, same JDK 17, same layout).
+# Signing needs no secrets: app/debug.keystore is committed in the repo,
+# so every build carries the same signature.
+image: mingc/android-build-box:latest
+
+variables:
+  JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+  ANDROID_HOME: /opt/android-sdk
+  ANDROID_SDK_ROOT: /opt/android-sdk
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false"
+
+cache:
+  key: gradle
+  paths:
+    - .gradle/
+
+stages:
+  - build
+
+build:
+  stage: build
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  before_script:
+    - java -version
+    - chmod +x gradlew
+  script:
+    - ./gradlew assembleDebug --stacktrace
+    - ./gradlew assembleRelease --stacktrace
+  artifacts:
+    paths:
+      - app/build/outputs/apk/
+    expire_in: 7 days

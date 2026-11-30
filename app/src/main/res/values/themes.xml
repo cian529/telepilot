@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TelePilot" parent="android:Theme.Material.NoActionBar">
+        <!-- 冷启动窗口底改紫渐变最深档，避免黑闪（与 ShellPilot / GitPilot / WatchPilot 同款） -->
+        <item name="android:windowBackground">#0C0A12</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+    </style>
+</resources>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- TelePilot: three network nodes connected by links. -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.5"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M34,38 L74,38" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.5"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M34,38 L54,72" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.5"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M74,38 L54,72" />
+    <path
+        android:fillColor="#00E676"
+        android:pathData="M25,38 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" />
+    <path
+        android:fillColor="#00E676"
+        android:pathData="M65,38 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M45,72 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" />
+</vector>

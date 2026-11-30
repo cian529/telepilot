@@ -1,0 +1,118 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.chan.telepilot"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.chan.telepilot"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 1
+        versionName = "0.1.0"
+
+        vectorDrawables {
+            useSupportLibrary = true
+        }
+
+        // TDLib AAR 含四架构 .so，只出 arm64-v8a 包须限定，否则 APK 白带其余三架构。
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a")
+            isUniversalApk = false
+        }
+    }
+
+    // 固定 debug 签名：keystore 提交在仓库里，每次构建签名一致，
+    // 用户才能覆盖升级安装（否则 runner 每次生成不同的 debug.keystore，
+    // Android 会报签名不一致拒绝安装）。与 ShellPilot / GitPilot / WatchPilot 同款做法。
+    // 注意：AGP 默认已创建 debug 配置，这里用 getByName 修改，不能 create。
+    // keystore 是 openssl 生成的 PKCS12（沙箱无 keytool），须显式声明 storeType。
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            storeType = "PKCS12"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+        debug {
+            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    packaging {
+        resources {
+            excludes += "META-INF/DEPENDENCIES"
+            excludes += "META-INF/LICENSE*"
+            excludes += "META-INF/NOTICE*"
+            excludes += "META-INF/*.SF"
+            excludes += "META-INF/*.DSA"
+            excludes += "META-INF/*.RSA"
+        }
+    }
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
+    implementation(composeBom)
+    androidTestImplementation(composeBom)
+
+    // Compose UI
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.5")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.5")
+    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+
+    // Coroutines
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // TDLib — 第三方 Telegram 客户端核心（官方 TDLib 预编译 AAR，含 libtdjni.so）。
+    // tdlib-android 0.1.3（Maven Central，内置 TDLib 1.8.71，2026-11-27 发布，VPS 实测下载解包验证）。
+    // 备选是 JitPack 的 tdlibx/td 1.8.56（TDLib 1.8.56，落后约一年，暂不用）。
+    implementation("io.github.tdlib-android:core:0.1.3")
+    implementation("io.github.tdlib-android:ktx:0.1.3")
+
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+
+    testImplementation("junit:junit:4.13.2")
+}
