@@ -205,7 +205,6 @@ fun ChatScreen(
                         unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                     ),
                     textStyle = MaterialTheme.typography.bodyLarge,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 // 发送按钮：有文字时实心强调蓝圆 + 白纸飞机；没文字时灰圆，不可点。
