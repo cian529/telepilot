@@ -14,13 +14,12 @@ import org.drinkless.tdlib.TdApi
 /**
  * TDLib 骨架接入：只初始化 + 上报版本与授权状态，不做登录/聊天。
  *
- * api_id / api_hash 目前是 Telegram 公开的测试凭证（走 test DC），
- * chan 从 my.telegram.org 申请到自己的正式凭证后再替换。
+ * api_id / api_hash 是从 my.telegram.org 申请的正式凭证（走正式 DC）。
  */
 object TdLibConfig {
-    const val API_ID = 94575
-    const val API_HASH = "a3406de8d171bb422bb6ddf3bbd800e2"
-    const val USE_TEST_DC = true
+    const val API_ID = 38067533
+    const val API_HASH = "a85686e9682a3b10405c4650f1de21f9"
+    const val USE_TEST_DC = false
     const val APP_VERSION = "0.1.0"
 }
 
