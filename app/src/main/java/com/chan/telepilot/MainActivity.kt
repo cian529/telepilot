@@ -1,5 +1,6 @@
 package com.chan.telepilot
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -36,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -48,7 +50,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.tdlib.ChatRepository
@@ -115,6 +119,17 @@ class MainActivity : ComponentActivity() {
             }
 
             TelePilotTheme(darkTheme = darkTheme) {
+                // 0.2.3：状态栏/导航栏图标跟随 App 自己的主题走（深色浅字、浅色深字），
+                // 别跟系统走——用户在 App 里切了浅色、系统还是深色时图标会糊。
+                // 栏本身是透明的，颜色就是底下的 App 背景，整屏一个色。
+                val view = LocalView.current
+                SideEffect {
+                    val window = (view.context as? Activity)?.window ?: return@SideEffect
+                    WindowCompat.getInsetsController(window, view).apply {
+                        isAppearanceLightStatusBars = !darkTheme
+                        isAppearanceLightNavigationBars = !darkTheme
+                    }
+                }
                 MainContent(app)
             }
         }

@@ -1,18 +1,12 @@
 package com.chan.telepilot.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -28,14 +22,15 @@ import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.tdlib.needsTranslation
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
- * 带翻译的气泡文本（v1 翻译模块，全新实现；0.2.2 加自动翻译）。
+ * 带翻译的气泡文本（v1 翻译模块，全新实现；0.2.2 加自动翻译；0.2.3 抽状态）。
  *
- * 显示原文；翻译开关开着、且消息非己方发出、原文非空时，右下角给“翻译”按钮。
- * 点后调 translator.translate，译文显示在原文下方（同时填 message.translation，
- * 供以后复用）；再点收起。翻译失败显示“翻译失败”，按钮可重试。
+ * 显示原文；翻译开关开着、且消息非己方发出、原文非空时，自动翻译把译文
+ * 显示在原文下方（同时填 message.translation，供以后复用）；点译文收起。
+ * 翻译失败显示“翻译失败”，手动按钮可重试。
  * 翻译在协程里跑、失败只置状态，不抛异常、不卡界面、不闪退。
  *
  * 自动翻译（0.2.2，Turrit 式）：设置里“自动翻译”开关默认开；打开聊天时，
@@ -47,67 +42,147 @@ import kotlinx.coroutines.launch
  * 一次把 50 条全并发翻出去；自动失败静默留原文、不报错不刷屏。
  * 翻译失败不影响聊天加载：翻译全在后台协程跑，打开聊天不等待翻译。
  *
+ * 0.2.3：翻译状态抽成 [TranslationState]（rememberTranslationState 创建），
+ * 气泡内的译文显示与气泡下方的小翻译按钮共用同一份态——按钮移出气泡后
+ * 不能再各记一份 remember，否则自动翻译和手动按钮会各翻各的。
+ * 按钮行原来是 fillMaxWidth（撑满气泡到最宽 75%），译文分隔线也是满宽，
+ * 这就是 0.2.2 气泡臃肿的根因；0.2.3 起气泡里不再放满宽元素。
+ *
  * @param secondaryColor 气泡内次级文字色（时间戳同色）：在气泡底色上要看得清；
  * 不传时用主题的 onSurfaceVariant / primary（列表等非气泡场景）。
  */
-@Composable
-fun MessageTextWithTranslation(
-    message: ChatMessage,
-    settings: SettingsStore,
-    translator: Translator,
-    modifier: Modifier = Modifier,
-    secondaryColor: Color? = null,
+class TranslationState internal constructor(
+    val message: ChatMessage,
+    private val translator: Translator,
+    private val scope: CoroutineScope,
 ) {
-    val translateEnabled by settings.translateEnabled.collectAsState()
-    val autoTranslate by settings.autoTranslate.collectAsState()
-    val targetLang by settings.translateTargetLang.collectAsState()
-    val scope = rememberCoroutineScope()
+    var translated by mutableStateOf<String?>(message.translation)
+        private set
+    var showTranslation by mutableStateOf(false)
+        private set
+    var translating by mutableStateOf(false)
+        private set
+    var failed by mutableStateOf(false)
+        private set
 
-    // 文本变了（消息被编辑）就重置翻译态，避免旧译文挂在新文本下。
-    val stateKey = message.id to message.text
-    var translated by remember(stateKey) { mutableStateOf(message.translation) }
-    var showTranslation by remember(stateKey) { mutableStateOf(false) }
-    var translating by remember(stateKey) { mutableStateOf(false) }
-    var failed by remember(stateKey) { mutableStateOf(false) }
     // 自动翻译是否已试过（失败后不再自动重试，手动按钮仍可重试）。
-    var autoAttempted by remember(stateKey) { mutableStateOf(false) }
+    private var autoAttempted = false
 
-    // 纯链接/纯 URL 的消息不显示翻译按钮：去掉 URL 后剩余内容里没有任何字母就不翻译。
-    val canTranslate = translateEnabled && !message.isOutgoing &&
-        message.text.isNotBlank() && hasTranslatableText(message.text)
+    /** 纯链接/纯 URL 的消息不翻译：去掉 URL 后剩余内容里没有任何字母就不翻译。 */
+    fun canTranslate(translateEnabled: Boolean): Boolean =
+        translateEnabled && !message.isOutgoing &&
+            message.text.isNotBlank() && hasTranslatableText(message.text)
 
-    // 自动翻译：气泡进入组合（滚动到可见）时触发一次。
-    LaunchedEffect(stateKey, autoTranslate, targetLang) {
-        if (!autoTranslate || !canTranslate) return@LaunchedEffect
-        if (!needsTranslation(message.text, targetLang)) return@LaunchedEffect
+    /** 点译文切回只看原文（再点“翻译”按钮可重新展开缓存的译文）。 */
+    fun collapse() {
+        showTranslation = false
+    }
+
+    /** 已有缓存译文（滚动回来 / 分页保留），自动展开显示。 */
+    fun expandCached() {
         if (translated != null) {
-            // 已有缓存译文（滚动回来 / 分页保留），自动展开显示。
+            failed = false
             showTranslation = true
-            return@LaunchedEffect
         }
-        if (autoAttempted || translating) return@LaunchedEffect
+    }
+
+    /** 手动翻译按钮的点击逻辑：收起译文 / 展开缓存译文 / 开始翻译。 */
+    fun onTranslateClick(targetLang: String) {
+        when {
+            showTranslation -> showTranslation = false
+            translated != null -> {
+                failed = false
+                showTranslation = true
+            }
+            translating -> { /* 翻译进行中，忽略重复点 */ }
+            else -> startTranslate(targetLang)
+        }
+    }
+
+    /** 手动翻译：失败置 failed 显示“翻译失败”，成功缓存并展开。 */
+    fun startTranslate(targetLang: String) {
+        translating = true
+        failed = false
+        scope.launch {
+            val result = try {
+                translator.translate(message.text, targetLang)
+            } catch (_: Exception) {
+                null
+            }
+            translating = false
+            if (result.isNullOrBlank()) {
+                failed = true
+            } else {
+                message.translation = result
+                translated = result
+                showTranslation = true
+            }
+        }
+    }
+
+    /** 自动翻译的一次尝试：失败静默，不置 failed、不显示“翻译失败”。 */
+    fun tryAutoTranslate(targetLang: String) {
+        if (autoAttempted || translating) return
         autoAttempted = true
         translating = true
-        try {
+        scope.launch {
             val result = runCatching {
                 translator.translate(message.text, targetLang)
             }.getOrNull()
+            translating = false
             if (!result.isNullOrBlank()) {
                 message.translation = result
                 translated = result
                 showTranslation = true
             }
-        } finally {
-            // 取消（滚出可见/切目标语言）也要复位，否则按钮会一直卡“翻译中…”。
-            translating = false
         }
+    }
+}
+
+/**
+ * 创建并持有翻译状态；消息文本变了（被编辑）就重建，旧译文不挂在新文本下。
+ * 自动翻译在这里触发（气泡进入组合即滚动到可见时跑一次）。
+ */
+@Composable
+fun rememberTranslationState(
+    message: ChatMessage,
+    settings: SettingsStore,
+    translator: Translator,
+    enableAutoTranslate: Boolean = true,
+): TranslationState {
+    val scope = rememberCoroutineScope()
+    // 文本变了（消息被编辑）就重置翻译态，避免旧译文挂在新文本下。
+    val stateKey = message.id to message.text
+    val state = remember(stateKey) { TranslationState(message, translator, scope) }
+    val translateEnabled by settings.translateEnabled.collectAsState()
+    val autoTranslate by settings.autoTranslate.collectAsState()
+    val targetLang by settings.translateTargetLang.collectAsState()
+    val canTranslate = state.canTranslate(translateEnabled)
+
+    // 自动翻译：气泡进入组合（滚动到可见）时触发一次。
+    LaunchedEffect(stateKey, autoTranslate, targetLang) {
+        if (!enableAutoTranslate || !autoTranslate || !canTranslate) return@LaunchedEffect
+        if (!needsTranslation(message.text, targetLang)) return@LaunchedEffect
+        if (state.translated != null) {
+            // 已有缓存译文（滚动回来 / 分页保留），自动展开显示。
+            state.expandCached()
+            return@LaunchedEffect
+        }
+        state.tryAutoTranslate(targetLang)
         // 自动失败静默：不置 failed、不显示“翻译失败”，留原文；手动按钮仍可重试。
     }
+    return state
+}
 
+/** 气泡内的原文 + 译文显示（0.2.3：只负责显示，不放翻译按钮，气泡里不留满宽元素）。 */
+@Composable
+fun MessageTextWithTranslation(
+    state: TranslationState,
+    secondaryColor: Color? = null,
+    modifier: Modifier = Modifier,
+) {
+    val message = state.message
     val translatedTextColor = secondaryColor ?: MaterialTheme.colorScheme.onSurfaceVariant
-    val buttonTextColor = secondaryColor ?: MaterialTheme.colorScheme.primary
-    val dividerColor = secondaryColor?.copy(alpha = 0.4f)
-        ?: MaterialTheme.colorScheme.outline
 
     Column(modifier = modifier) {
         Text(
@@ -115,80 +190,49 @@ fun MessageTextWithTranslation(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        if (canTranslate) {
-            if (showTranslation && translated != null) {
-                Spacer(modifier = Modifier.height(4.dp))
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = dividerColor,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                // 点译文切回只看原文（再点“翻译”按钮可重新展开缓存的译文）。
-                Text(
-                    text = translated!!,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = translatedTextColor,
-                    modifier = Modifier.clickable { showTranslation = false },
-                )
-            }
-            if (failed) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "翻译失败",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(
-                    onClick = {
-                        when {
-                            showTranslation -> showTranslation = false
-                            translated != null -> {
-                                failed = false
-                                showTranslation = true
-                            }
-                            translating -> { /* 翻译进行中，忽略重复点 */ }
-                            else -> {
-                                translating = true
-                                failed = false
-                                scope.launch {
-                                    val result = try {
-                                        translator.translate(message.text, targetLang)
-                                    } catch (_: Exception) {
-                                        null
-                                    }
-                                    translating = false
-                                    if (result.isNullOrBlank()) {
-                                        failed = true
-                                    } else {
-                                        message.translation = result
-                                        translated = result
-                                        showTranslation = true
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    enabled = !translating,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                ) {
-                    Text(
-                        text = when {
-                            translating -> "翻译中…"
-                            showTranslation -> "收起译文"
-                            else -> "翻译"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = buttonTextColor,
-                    )
-                }
-            }
+        if (state.showTranslation && state.translated != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            // 点译文切回只看原文（再点气泡下的“翻译”按钮可重新展开缓存的译文）。
+            Text(
+                text = state.translated!!,
+                style = MaterialTheme.typography.bodyMedium,
+                color = translatedTextColor,
+                modifier = Modifier.clickable { state.collapse() },
+            )
+        }
+        if (state.failed) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "翻译失败",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
+}
+
+/**
+ * 气泡下方的小翻译按钮（0.2.3）：放气泡外面、贴在气泡下方，小一点，
+ * 不撑宽气泡。文案随状态变：翻译 / 翻译中… / 收起译文。
+ */
+@Composable
+fun TranslateButton(
+    state: TranslationState,
+    targetLang: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = when {
+            state.translating -> "翻译中…"
+            state.showTranslation -> "收起译文"
+            else -> "翻译"
+        },
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier
+            .clickable(enabled = !state.translating) { state.onTranslateClick(targetLang) }
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    )
 }
 
 /** 去掉文本里的 URL（http(s)://…、www.…）后还剩字母（\p{L}）才值得翻译。 */

@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -121,7 +122,14 @@ fun ChatListScreen(
         modifier = Modifier.fillMaxSize().appBackground(),
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(title = { Text("TelePilot") })
+            // 0.2.3：顶栏透明，露出深蓝灰渐变底——整屏一个色，别像 0.2.2 那样顶上一块纯黑。
+            TopAppBar(
+                title = { Text("TelePilot") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                ),
+            )
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showNewMessage = true }) {

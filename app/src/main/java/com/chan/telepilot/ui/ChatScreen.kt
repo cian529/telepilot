@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.SettingsStore
@@ -76,10 +78,12 @@ import kotlinx.coroutines.launch
 /**
  * 对话页（0.2.2，Turrit 干净感）。
  * 内部 remember { ChatRepository(client) } 与 remember { MediaRepository(client) }（按契约）。
- * 消息气泡：官方 Telegram 式——按内容宽度自适应、最宽 75%、圆角 18dp、底部说话侧小圆角收口；
- * 己方右对齐蓝紫底、对方左对齐深灰底；对方气泡顶显示按人着色的发送者名；时间戳在气泡内右下角；
- * 己方消息带已读双勾（单勾=已发、双勾=已读）；日期分隔是居中胶囊条。
- * 文本用 D 的 MessageTextWithTranslation（原文 + 自动翻译/点按翻译），
+ * 消息气泡：官方 Telegram 式——按内容宽度自适应、最宽 65%、圆角 16dp、底部说话侧小圆角收口；
+ * 己方右对齐蓝紫底、对方左对齐深灰底；对方气泡顶显示按人着色的发送者名；
+ * 时间戳 inline 跟在正文最后一行末尾（己方带已读双勾）；翻译按钮在气泡下方、
+ * 不撑宽气泡；日期分隔是居中胶囊条。
+ * 文本用 D 的 MessageTextWithTranslation（原文 + 自动翻译），翻译状态只创建一次、
+ * 气泡内译文与气泡外小按钮共用；
  * photoFileId != 0 的用 C 的 PhotoMessageContent；根部用 E 的 chatBackground。
  * 打开对话时调 markChatRead；对话开着收到对方新消息时也再清一次未读。
  * 附件按钮用 GetContent 选图 -> MediaRepository.sendPhoto。
@@ -154,6 +158,7 @@ fun ChatScreen(
         modifier = Modifier.fillMaxSize().chatBackground(background).imePadding(),
         containerColor = Color.Transparent,
         topBar = {
+            // 0.2.3：顶栏透明，露出聊天背景——整屏一个色，别像 0.2.2 那样顶上一块纯黑。
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
@@ -161,6 +166,10 @@ fun ChatScreen(
                         Icon(Icons.Default.ArrowBack, contentDescription = "返回")
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                ),
             )
         },
         bottomBar = {
@@ -299,87 +308,141 @@ private fun MessageBubble(
     } else {
         if (isDark) BubbleColors.OtherDark else BubbleColors.OtherLight
     }
-    // 气泡内次级文字色（时间戳、已读勾、翻译按钮、译文）：在气泡底色上要看得清，
+    // 气泡内次级文字色（时间戳、已读勾、译文）：在气泡底色上要看得清，
     // 不能直接用主题的 onSurfaceVariant（深色己方气泡是蓝紫底，蓝灰字会糊）。
     val bubbleSecondary = if (own) {
         if (isDark) Color(0xFFD8D3F5) else Color(0xFF1F4E79)
     } else {
         if (isDark) BubbleColors.OtherDarkTime else BubbleColors.OtherLightTime
     }
-    // 气泡最大宽 = 屏幕宽的 75%（内容自适应，不足时按内容收窄）。
+    // 0.2.3：翻译状态只创建一次，气泡内译文与气泡外小按钮共用同一份态。
+    // 图片消息不走翻译（说明文字不翻译），也不跑自动翻译。
+    val translationState = rememberTranslationState(
+        message = message,
+        settings = settings,
+        translator = translator,
+        enableAutoTranslate = message.photoFileId == 0,
+    )
+    val translateEnabled by settings.translateEnabled.collectAsState()
+    val targetLang by settings.translateTargetLang.collectAsState()
+    val showTranslateButton = message.photoFileId == 0 &&
+        translationState.canTranslate(translateEnabled)
+
+    // 0.2.3：气泡最宽从 75% 收到 65%，按内容收紧，不再通栏宽。
+    // 0.2.2 气泡臃肿的根因是气泡里有满宽元素（翻译按钮行 fillMaxWidth、
+    // 译文分隔线满宽），把气泡撑到最宽；0.2.3 起气泡里不留满宽元素，
+    // 翻译按钮移出气泡、放气泡下方。
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val maxBubbleWidth = maxWidth * 0.75f
+        val maxBubbleWidth = maxWidth * 0.65f
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
             horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = maxBubbleWidth)
-                    .background(color = bubbleColor, shape = bubbleShape(own))
-                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
-            ) {
-                if (!own && message.senderName.isNotEmpty()) {
-                    Text(
-                        text = message.senderName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SenderNameColors.colorFor(message.senderName, isDark),
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                }
-                if (message.photoFileId != 0) {
-                    // 图片消息（含说明文字）由 C 的 PhotoMessageContent 全权渲染。
-                    PhotoMessageContent(message = message, client = client)
-                } else {
-                    // 纯文本消息用 D 的 MessageTextWithTranslation：原文 + 自动翻译/点按翻译。
-                    MessageTextWithTranslation(
-                        message = message,
-                        settings = settings,
-                        translator = translator,
-                        secondaryColor = bubbleSecondary,
-                    )
-                }
-                Row(
-                    modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            // 外层 Column 只卡宽度上限、不撑满：气泡 + 气泡下方的小按钮/失败提示。
+            Column(modifier = Modifier.widthIn(max = maxBubbleWidth)) {
+                Column(
+                    modifier = Modifier
+                        .background(color = bubbleColor, shape = bubbleShape(own))
+                        // 0.2.3：内边距收小（横 10dp、纵 7/5dp）。
+                        .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 5.dp),
                 ) {
-                    if (failed) {
+                    if (!own && message.senderName.isNotEmpty()) {
                         Text(
-                            text = "发送失败",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
+                            text = message.senderName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SenderNameColors.colorFor(message.senderName, isDark),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                     }
-                    Text(
-                        text = formatMessageTime(message.time),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = bubbleSecondary,
+                    if (message.photoFileId != 0) {
+                        // 图片消息（含说明文字）由 C 的 PhotoMessageContent 全权渲染。
+                        PhotoMessageContent(message = message, client = client)
+                        // 图片消息：时间戳仍在气泡内右下角单独一行——图片宽度固定，
+                        // 这行不撑宽气泡；只有纯文本才用 inline 时间戳。
+                        Row(
+                            modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = formatMessageTime(message.time),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = bubbleSecondary,
+                            )
+                            if (own) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
+                                    contentDescription = if (isRead) "已读" else "已发送",
+                                    tint = bubbleSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        // 0.2.3：时间戳 inline——跟在正文最后一行末尾，不单独占一行。
+                        // 内容右侧预留时间戳宽度，时间戳行贴在 Box 右下角。
+                        Box {
+                            MessageTextWithTranslation(
+                                state = translationState,
+                                secondaryColor = bubbleSecondary,
+                                modifier = Modifier.padding(end = timeReserveWidth(own)),
+                            )
+                            Row(
+                                modifier = Modifier.align(Alignment.BottomEnd),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = formatMessageTime(message.time),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = bubbleSecondary,
+                                )
+                                if (own) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
+                                        contentDescription = if (isRead) "已读" else "已发送",
+                                        tint = bubbleSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                // 0.2.3：翻译按钮移出气泡、放气泡下方，小一点，不撑宽气泡。
+                if (showTranslateButton) {
+                    TranslateButton(
+                        state = translationState,
+                        targetLang = targetLang,
+                        modifier = Modifier.padding(top = 2.dp),
                     )
-                    if (own) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
-                            contentDescription = if (isRead) "已读" else "已发送",
-                            tint = bubbleSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+                }
+                // 发送失败提示也放气泡下方（原来在时间戳行里）。
+                if (failed) {
+                    Text(
+                        text = "发送失败",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
+                    )
                 }
             }
         }
     }
 }
 
+/** inline 时间戳预留宽度：己方“22:07 + 双勾”约 53dp、对方“22:07”约 33dp，各留一点余量。 */
+private fun timeReserveWidth(own: Boolean): Dp = if (own) 60.dp else 40.dp
+
 /**
- * 气泡形状：四角 18dp，底部说话侧收成 4dp 小圆角（官方 Telegram 的收口感）。
- * 己方右下收、对方左下收。
+ * 气泡形状：四角 16dp（0.2.3 从 18dp 略收），底部说话侧收成 4dp 小圆角
+ * （官方 Telegram 的收口感）。己方右下收、对方左下收。
  */
 private fun bubbleShape(own: Boolean): Shape = RoundedCornerShape(
-    topStart = 18.dp,
-    topEnd = 18.dp,
-    bottomStart = if (own) 18.dp else 4.dp,
-    bottomEnd = if (own) 4.dp else 18.dp,
+    topStart = 16.dp,
+    topEnd = 16.dp,
+    bottomStart = if (own) 16.dp else 4.dp,
+    bottomEnd = if (own) 4.dp else 16.dp,
 )
 
 /** ChatMessage.time 是 Unix 秒，气泡里只显示 HH:mm。 */
