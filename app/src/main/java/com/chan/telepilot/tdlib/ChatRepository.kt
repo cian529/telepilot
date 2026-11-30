@@ -252,7 +252,7 @@ class ChatRepository(private val client: TdLibClient) {
 
     // ------------------------------------------------------------------ 消息映射
 
-    private fun toChatMessage(msg: TdApi.Message): ChatMessage? {
+    private fun toChatMessage(msg: TdApi.Message): ChatMessage {
         val content = msg.content
         val photoFileId = if (content is TdApi.MessagePhoto) {
             content.photo?.sizes?.maxByOrNull { it.width }?.photo?.id ?: 0
@@ -487,11 +487,9 @@ class ChatRepository(private val client: TdLibClient) {
                 val current = flow.value
                     .filter { it.id != update.oldMessageId }
                     .toMutableList()
-                if (mapped != null) {
-                    val idx = current.indexOfFirst { it.id == mapped.id }
-                    if (idx >= 0) current[idx] = mapped else current.add(mapped)
-                    current.sortBy { it.id }
-                }
+                val idx = current.indexOfFirst { it.id == mapped.id }
+                if (idx >= 0) current[idx] = mapped else current.add(mapped)
+                current.sortBy { it.id }
                 flow.value = current
             }
         }
@@ -507,11 +505,9 @@ class ChatRepository(private val client: TdLibClient) {
                 val current = flow.value
                     .filter { it.id != update.oldMessageId }
                     .toMutableList()
-                if (mapped != null) {
-                    val idx = current.indexOfFirst { it.id == mapped.id }
-                    if (idx >= 0) current[idx] = mapped else current.add(mapped)
-                    current.sortBy { it.id }
-                }
+                val idx = current.indexOfFirst { it.id == mapped.id }
+                if (idx >= 0) current[idx] = mapped else current.add(mapped)
+                current.sortBy { it.id }
                 flow.value = current
             }
         }
