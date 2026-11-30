@@ -19,10 +19,8 @@ android {
             useSupportLibrary = true
         }
 
-        // TDLib AAR 含四架构 .so，只出 arm64-v8a 包须限定，否则 APK 白带其余三架构。
-        ndk {
-            abiFilters += "arm64-v8a"
-        }
+        // 只出 arm64-v8a 单包由下面 splits 控制；不要再加 ndk abiFilters，
+        // 两处同时写 AGP 会在 checkSplitsConflicts 抛错（2026-11-30 首版 CI 实证）。
     }
 
     splits {
