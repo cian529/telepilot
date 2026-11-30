@@ -50,6 +50,11 @@ import org.drinkless.tdlib.TdApi
  */
 class ChatRepository(private val client: TdLibClient) {
 
+    companion object {
+        /** 首屏/每页拉取的目标条数（GetChatHistory 的 limit 上限是 100）。 */
+        private const val HISTORY_PAGE_SIZE = 50
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val stateMutex = Mutex()
 
@@ -58,6 +63,10 @@ class ChatRepository(private val client: TdLibClient) {
 
     private val _failedIds = MutableStateFlow<Set<Long>>(emptySet())
     val failedIds: StateFlow<Set<Long>> = _failedIds.asStateFlow()
+
+    /** 各对话在线人数（chatId -> onlineMemberCount），UpdateChatOnlineMemberCount 更新。 */
+    private val _onlineMemberCounts = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    val onlineMemberCounts: StateFlow<Map<Long, Int>> = _onlineMemberCounts.asStateFlow()
 
     /** 正在向上分页加载旧消息的对话 id 集合（ChatScreen 的上滑守卫用）。 */
     private val _loadingMoreIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -99,6 +108,8 @@ class ChatRepository(private val client: TdLibClient) {
     private val messageUserSenders = ConcurrentHashMap<Long, Long>()
     /** messageId -> 发消息的 chatId（频道帖子用，发送者名取对话标题）。 */
     private val messageChatSenders = ConcurrentHashMap<Long, Long>()
+    /** (chatId, messageId) -> 单条消息（getMessage 补查引用/置顶原消息的缓存）。 */
+    private val repliedMessageCache = ConcurrentHashMap<Pair<Long, Long>, ChatMessage>()
     /** userId -> 是不是机器人（GetUser.type 是 UserTypeBot），只查一次。 */
     private val userIsBotCache = ConcurrentHashMap<Long, Boolean>()
     /** GetContacts 的 userId 集合，只加载一次并缓存；失败缓存空集（isContact 全 false）。 */
@@ -463,73 +474,169 @@ class ChatRepository(private val client: TdLibClient) {
     /** 对话标题（存储页按 chatId 查分聊缓存的归属名；缓存里没有返回空串）。 */
     fun chatTitle(chatId: Long): String = chatCache[chatId]?.title ?: ""
 
+    // ------------------------------------------------------------ 对话页顶栏 / 置顶 / 引用（0.2.4）
+
+    /** 告诉 TDLib 该对话正在屏幕上（官方客户端打开对话即调）：触发 UpdateChatOnlineMemberCount 等。 */
+    fun openChat(chatId: Long) {
+        val targetId = chatId
+        client.send(TdApi.OpenChat().apply { this.chatId = targetId }) { }
+    }
+
+    /** 离开对话时调（fire-and-forget，不等结果，界面销毁时也能发出去）。 */
+    fun closeChat(chatId: Long) {
+        val targetId = chatId
+        client.send(TdApi.CloseChat().apply { this.chatId = targetId }) { }
+    }
+
+    /** 取该对话的 ChatItem（标题/头像/type/isChannel，顶栏用）；失败返回 null。 */
+    suspend fun chatItem(chatId: Long): ChatItem? {
+        val chat = fetchChat(chatId) ?: return null
+        return toChatItem(chat)
+    }
+
+    /**
+     * 群成员数：超大群组/频道走 GetSupergroupFullInfo.memberCount；
+     * 普通群组走 GetBasicGroupFullInfo.members.size；其他返回 0。
+     */
+    suspend fun loadGroupMemberCount(chatId: Long): Int {
+        val targetId = chatId
+        val chat = fetchChat(targetId) ?: return 0
+        return when (val type = chat.type) {
+            is TdApi.ChatTypeSupergroup -> {
+                // 注意：apply 里 RHS 与 receiver 字段同名会自赋值，必须改名。
+                val targetSupergroupId = type.supergroupId
+                val result = sendAwait(
+                    TdApi.GetSupergroupFullInfo().apply {
+                        this.supergroupId = targetSupergroupId
+                    },
+                )
+                (result as? TdApi.SupergroupFullInfo)?.memberCount ?: 0
+            }
+            is TdApi.ChatTypeBasicGroup -> {
+                val targetBasicGroupId = type.basicGroupId
+                val result = sendAwait(
+                    TdApi.GetBasicGroupFullInfo().apply {
+                        this.basicGroupId = targetBasicGroupId
+                    },
+                )
+                (result as? TdApi.BasicGroupFullInfo)?.members?.size ?: 0
+            }
+            else -> 0
+        }
+    }
+
+    /** 最新一条置顶消息；没有置顶（404）或失败返回 null。 */
+    suspend fun loadPinnedMessage(chatId: Long): ChatMessage? {
+        val targetId = chatId
+        val result = sendAwait(TdApi.GetChatPinnedMessage().apply { this.chatId = targetId })
+        val message = result as? TdApi.Message ?: return null
+        return toChatMessage(message)
+    }
+
+    /** 按 id 取单条消息（引用块、置顶跳转后补查用）；取不到返回 null，结果缓存。 */
+    suspend fun getMessage(chatId: Long, messageId: Long): ChatMessage? {
+        val key = chatId to messageId
+        repliedMessageCache[key]?.let { return it }
+        val targetChatId = chatId
+        val targetMessageId = messageId
+        val result = sendAwait(
+            TdApi.GetMessage().apply {
+                this.chatId = targetChatId
+                this.messageId = targetMessageId
+            },
+        )
+        val message = result as? TdApi.Message ?: return null
+        val mapped = toChatMessage(message)
+        repliedMessageCache[key] = mapped
+        return mapped
+    }
+
     // ------------------------------------------------------------------ 消息流
 
     fun messagesFor(chatId: Long): StateFlow<List<ChatMessage>> =
         messageFlows.getOrPut(chatId) { MutableStateFlow(emptyList()) }
 
     /**
-     * 拉首屏历史。Bug 1 的修法（0.2.1）：
-     * - 合并不替换：GetChatHistory 的结果与流里已有的按 id 去重合并，绝不整体替换——
-     *   旧代码整段替换，初始同步期若回包为空/报错、随后 UpdateNewMessage 又追加一条，
-     *   流里就只剩那 1 条；即使“只剩 1 条”的 TDLib 内因另有他说，替换语义本身就是
-     *   能稳定复现该现象的机制（后到的回包会把已追加的新消息整个抹掉）。
-     * - 空结果/报错/超时都重试，最多 3 次，间隔约 1s、2s、4s，每次失败记 Log。
+     * 拉首屏历史（0.2.4 重写，根因见下）。
+     *
+     * 根因（0.2.3 实测 + 官方文档）：TDLib 文档明言 getChatHistory 回的条数由它定，
+     * “can be smaller than the specified limit”，且“even if the end of the message
+     * history has not been reached”——要 50 条只回 1 条是合法行为（刚升级完、
+     * TDLib 还在同步时尤其容易出现）。0.2.1 的修法只修了“合并不替换”，
+     * 却把“首个非空页即成功”当成结束条件：一页只回 1 条就直接 return，
+     * 首屏永远只有最新那 1 条；随后 loadMoreHistory 又被“不足一页即到头”
+     * 的旧规则堵死（见 loadMoreHistory）。0.2.3 的 CloudCone 群截图正是这样：
+     * 流里只有最新一条 02:49 的消息，下面全空。
+     *
+     * 新规则：循环拉页，直到流里攒满 50 条，或某页连续两次都没带来新消息
+     * （中间隔 1.5s 再拉同一锚点确认——同步中的 0 新可能是暂时的），
+     * 才停。报错/超时连续 3 次才放弃。正常情况（本地库已热）第一页就是 50 条，
+     * 循环只跑一轮，不多花请求。
      */
     fun loadHistory(chatId: Long) {
         val targetId = chatId
         scope.launch {
-            val retryDelays = longArrayOf(1_000L, 2_000L, 4_000L)
-            var attempt = 0
+            var fromId = 0L
+            var consecutiveEmptyPages = 0
+            var consecutiveErrors = 0
             while (true) {
-                attempt++
+                val currentSize = messageFlows[targetId]?.value?.size ?: 0
+                if (currentSize >= HISTORY_PAGE_SIZE) return@launch
                 val result = sendAwait(
                     TdApi.GetChatHistory().apply {
                         this.chatId = targetId
-                        fromMessageId = 0
+                        fromMessageId = fromId
                         offset = 0
-                        limit = 50
+                        limit = HISTORY_PAGE_SIZE
                         onlyLocal = false
                     },
                 )
                 val history = result as? TdApi.Messages
-                if (history != null) {
-                    // TDLib 返回倒序（最新在前），展示用正序（id 升序）。
-                    val mapped = history.messages
-                        ?.mapNotNull { toChatMessage(it) }
-                        ?.sortedBy { it.id }
-                        ?: emptyList()
-                    if (mapped.isNotEmpty()) {
-                        mergeHistory(targetId, mapped)
+                if (history == null) {
+                    val error = result as? TdApi.Error
+                    consecutiveErrors++
+                    Log.d(
+                        "ChatRepository",
+                        "loadHistory chatId=$targetId fromId=$fromId error#$consecutiveErrors: " +
+                            (error?.let { "Error code=${it.code} message=${it.message}" }
+                                ?: "timeout/no response"),
+                    )
+                    if (consecutiveErrors >= 3) {
+                        Log.d(
+                            "ChatRepository",
+                            "loadHistory chatId=$targetId: giving up after 3 errors",
+                        )
                         return@launch
                     }
-                    Log.d(
-                        "ChatRepository",
-                        "loadHistory chatId=$targetId attempt=$attempt: empty result (0 messages)",
-                    )
-                } else {
-                    val error = result as? TdApi.Error
-                    if (error != null) {
-                        Log.d(
-                            "ChatRepository",
-                            "loadHistory chatId=$targetId attempt=$attempt: " +
-                                "Error code=${error.code} message=${error.message}",
-                        )
-                    } else {
-                        Log.d(
-                            "ChatRepository",
-                            "loadHistory chatId=$targetId attempt=$attempt: timeout/no response",
-                        )
-                    }
+                    delay(1_000L * consecutiveErrors)
+                    continue
                 }
-                if (attempt >= 3) {
-                    Log.d(
-                        "ChatRepository",
-                        "loadHistory chatId=$targetId: giving up after $attempt attempts",
-                    )
-                    return@launch
+                consecutiveErrors = 0
+                // TDLib 返回倒序（最新在前），展示用正序（id 升序）。
+                val mapped = history.messages
+                    ?.mapNotNull { toChatMessage(it) }
+                    ?.sortedBy { it.id }
+                    ?: emptyList()
+                val before = messageFlows[targetId]?.value?.size ?: 0
+                mergeHistory(targetId, mapped)
+                val after = messageFlows[targetId]?.value?.size ?: 0
+                val newCount = after - before
+                Log.d(
+                    "ChatRepository",
+                    "loadHistory chatId=$targetId fromId=$fromId got=${mapped.size} " +
+                        "totalCount=${history.totalCount} new=$newCount flow=$after",
+                )
+                if (newCount == 0) {
+                    // 这一页没带来新消息：真到头，或同步未完成。等 1.5s 再拉一次
+                    // 同一锚点确认；两次都 0 新才停——不在这里写死到头标记。
+                    consecutiveEmptyPages++
+                    if (consecutiveEmptyPages >= 2) return@launch
+                    delay(1_500L)
+                    continue
                 }
-                delay(retryDelays[attempt - 1])
+                consecutiveEmptyPages = 0
+                // 下一页锚点 = 当前最老一条；offset=0 含锚点本身，mergeHistory 按 id 去重。
+                fromId = messageFlows[targetId]?.value?.minOfOrNull { it.id } ?: return@launch
             }
         }
     }
@@ -539,7 +646,14 @@ class ChatRepository(private val client: TdLibClient) {
      * 按 TDLib 文档 offset=0 表示“从 fromMessageId 这条消息本身开始取”（含锚点），
      * 所以锚点会重复出现一次，mergeHistory 按 id 去重兜住；即使另一种理解
      * （锚点不含）也一样去重合并，不丢不重。
-     * 同对话的重复调用由 _loadingMoreIds 挡掉；已到头（上次不足一页）的不再拉。
+     * 同对话的重复调用由 _loadingMoreIds 挡掉。
+     *
+     * 0.2.4 修正到头判定（0.2.3 的 bug）：旧规则“本页不足 50 条即到头”违反
+     * TDLib 文档——短页也可能是同步未完成（要 50 只回 1 条是合法的），
+     * 一页短就把对话永久标记 exhausted，之后再也不拉，首屏卡在 1 条消息上。
+     * 新规则：只有连续两次拉到 0 条新消息（中间隔 1.5s 再确认一次）才算到头；
+     * 短页（1–49 条新消息）不标记，下次上滑继续拉；报错/超时不标记，
+     * 下次上滑再试。
      */
     fun loadMoreHistory(chatId: Long) {
         val targetId = chatId
@@ -555,40 +669,71 @@ class ChatRepository(private val client: TdLibClient) {
             }
             if (alreadyLoading) return@launch
             try {
-                val oldestId = stateMutex.withLock {
-                    messageFlows[targetId]?.value?.minOfOrNull { it.id }
-                } ?: return@launch
-                val result = sendAwait(
-                    TdApi.GetChatHistory().apply {
-                        this.chatId = targetId
-                        fromMessageId = oldestId
-                        offset = 0
-                        limit = 50
-                        onlyLocal = false
-                    },
-                )
-                val history = result as? TdApi.Messages
-                if (history == null) {
-                    val error = result as? TdApi.Error
+                var emptyStreak = 0
+                while (true) {
+                    val oldestId = stateMutex.withLock {
+                        messageFlows[targetId]?.value?.minOfOrNull { it.id }
+                    } ?: return@launch
+                    val result = sendAwait(
+                        TdApi.GetChatHistory().apply {
+                            this.chatId = targetId
+                            fromMessageId = oldestId
+                            offset = 0
+                            limit = HISTORY_PAGE_SIZE
+                            onlyLocal = false
+                        },
+                    )
+                    val history = result as? TdApi.Messages
+                    if (history == null) {
+                        val error = result as? TdApi.Error
+                        Log.d(
+                            "ChatRepository",
+                            "loadMoreHistory chatId=$targetId fromMessageId=$oldestId failed: " +
+                                (error?.let { "Error code=${it.code} message=${it.message}" }
+                                    ?: "timeout/no response") +
+                                " (not marking exhausted)",
+                        )
+                        return@launch
+                    }
+                    val mapped = history.messages
+                        ?.mapNotNull { toChatMessage(it) }
+                        ?.sortedBy { it.id }
+                        ?: emptyList()
+                    val before = messageFlows[targetId]?.value?.size ?: 0
+                    mergeHistory(targetId, mapped)
+                    val after = messageFlows[targetId]?.value?.size ?: 0
+                    val newCount = after - before
                     Log.d(
                         "ChatRepository",
-                        "loadMoreHistory chatId=$targetId fromMessageId=$oldestId failed: " +
-                            (error?.let { "Error code=${it.code} message=${it.message}" }
-                                ?: "timeout/no response"),
+                        "loadMoreHistory chatId=$targetId fromMessageId=$oldestId " +
+                            "got=${mapped.size} totalCount=${history.totalCount} " +
+                            "new=$newCount flow=$after",
                     )
+                    if (newCount == 0) {
+                        emptyStreak++
+                        if (emptyStreak >= 2) {
+                            exhaustedHistoryIds.add(targetId)
+                            Log.d(
+                                "ChatRepository",
+                                "loadMoreHistory chatId=$targetId: marked exhausted " +
+                                    "(0 new messages twice)",
+                            )
+                            return@launch
+                        }
+                        delay(1_500L)
+                        continue
+                    }
+                    // 拉到新消息就停，等用户再上滑；短页不标记到头。
                     return@launch
                 }
-                val mapped = history.messages
-                    ?.mapNotNull { toChatMessage(it) }
-                    ?.sortedBy { it.id }
-                    ?: emptyList()
-                if (mapped.size < 50) exhaustedHistoryIds.add(targetId)
-                mergeHistory(targetId, mapped)
             } finally {
                 stateMutex.withLock { _loadingMoreIds.value = _loadingMoreIds.value - targetId }
             }
         }
     }
+
+    /** 该对话是不是已确认到头（ChatScreen 的置顶/引用跳转用，省得空转翻页）。 */
+    fun isHistoryExhausted(chatId: Long): Boolean = chatId in exhaustedHistoryIds
 
     /** 历史页与流里已有的按 id 去重合并（新取到的同 id 覆盖旧映射），再按 id 升序。 */
     private suspend fun mergeHistory(chatId: Long, incoming: List<ChatMessage>) {
@@ -666,10 +811,27 @@ class ChatRepository(private val client: TdLibClient) {
     suspend fun avatarFile(chat: ChatItem): File? {
         val targetFileId = chat.avatarFileId
         if (targetFileId == 0) return null
+        return downloadFileById(targetFileId)
+    }
+
+    /** 发送者头像：GetUser 取 profilePhoto.small.id，再走同一套下载等待。失败返回 null（画首字母）。 */
+    suspend fun userAvatarFile(userId: Long): File? {
+        val targetUserId = userId
+        if (targetUserId == 0L) return null
+        val result = sendAwait(TdApi.GetUser().apply { this.userId = targetUserId })
+        val user = result as? TdApi.User ?: return null
+        val fileId = user.profilePhoto?.small?.id ?: 0
+        if (fileId == 0) return null
+        return downloadFileById(fileId)
+    }
+
+    /** fileId -> 本地文件：缓存命中直接回，没有就 DownloadFile 下下来等 UpdateFile 完成（最多 30s）。 */
+    private suspend fun downloadFileById(fileId: Int): File? {
+        val targetFileId = fileId
         completedFilePaths[targetFileId]?.let { return File(it) }
         val result = sendAwait(
             TdApi.DownloadFile().apply {
-                fileId = targetFileId
+                this.fileId = targetFileId
                 priority = 1
                 offset = 0
                 limit = 0
@@ -721,6 +883,10 @@ class ChatRepository(private val client: TdLibClient) {
             is TdApi.MessageSenderChat -> messageChatSenders[msg.id] = sender.chatId
             else -> { /* 不记录 */ }
         }
+        // 0.2.4：引用回复（msg.replyTo 是 MessageReplyToMessage，带 chatId + messageId；
+        // 1.8.26 起的新字段，旧的 reply_to_message_id 已删）、浏览数
+        // （msg.interactionInfo.viewCount，私聊没有，天然为 0）。
+        val replyTo = msg.replyTo as? TdApi.MessageReplyToMessage
         return ChatMessage(
             id = msg.id,
             chatId = msg.chatId,
@@ -732,6 +898,10 @@ class ChatRepository(private val client: TdLibClient) {
             // 1.8.71 的 TdApi.Message 没有赞助标记字段（javap 全字段核对过）；
             // 本版不做去广告过滤，该字段恒为 false，留给以后扩展。
             isSponsored = false,
+            replyToChatId = replyTo?.chatId ?: 0L,
+            replyToMessageId = replyTo?.messageId ?: 0L,
+            viewCount = msg.interactionInfo?.viewCount ?: 0,
+            senderUserId = (msg.senderId as? TdApi.MessageSenderUser)?.userId ?: 0L,
         )
     }
 
@@ -862,6 +1032,15 @@ class ChatRepository(private val client: TdLibClient) {
                 }
             }
             is TdApi.UpdateChatPhoto -> refreshChat(update.chatId)
+            is TdApi.UpdateChatOnlineMemberCount -> {
+                // 0.2.4：群聊顶栏“X 人在线”用（TDLib 没有 getChatOnlineMemberCount
+                // 这样的函数，在线数只靠这个更新推；打开对话后 OpenChat 会触发它）。
+                val targetId = update.chatId
+                val count = update.onlineMemberCount
+                stateMutex.withLock {
+                    _onlineMemberCounts.value = _onlineMemberCounts.value + (targetId to count)
+                }
+            }
             is TdApi.UpdateNewMessage -> onNewMessage(update.message)
             is TdApi.UpdateMessageContent ->
                 onMessageContentChanged(update.chatId, update.messageId, update.newContent)

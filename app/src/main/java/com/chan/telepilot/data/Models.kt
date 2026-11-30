@@ -77,6 +77,14 @@ data class ChatMessage(
     val isOutgoing: Boolean,
     val photoFileId: Int,
     val isSponsored: Boolean,
+    /** 引用回复的原消息所属对话，0 表示没有引用（msg.replyTo）。 */
+    val replyToChatId: Long = 0,
+    /** 引用回复的原消息 id，0 表示没有引用（msg.replyTo）。 */
+    val replyToMessageId: Long = 0,
+    /** 频道/群组消息的浏览数（msg.interactionInfo.viewCount），0 表示无/不显示。 */
+    val viewCount: Int = 0,
+    /** 发送者的 userId（MessageSenderUser 时），0 表示非用户发送者；发消息人头像用。 */
+    val senderUserId: Long = 0,
     /** 翻译模块填：自动翻译后的文本，null 表示未翻译/翻译失败。 */
     var translation: String? = null,
 )

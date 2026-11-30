@@ -1,5 +1,6 @@
 package com.chan.telepilot.ui
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -21,6 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,7 +34,10 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,10 +54,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,9 +67,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
+import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
@@ -69,11 +82,14 @@ import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.ui.chatBackground
 import com.chan.telepilot.ui.theme.BubbleColors
 import com.chan.telepilot.ui.theme.SenderNameColors
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 对话页（0.2.2，Turrit 干净感）。
@@ -100,17 +116,32 @@ fun ChatScreen(
 ) {
     val repository = remember(client) { ChatRepository(client) }
     val mediaRepository = remember(client) { MediaRepository(client) }
-    DisposableEffect(repository) { onDispose { repository.close() } }
+    DisposableEffect(repository) {
+        onDispose {
+            // 先告诉 TDLib 对话关了，再停仓库（closeChat 是 fire-and-forget，不等结果）。
+            repository.closeChat(chatId)
+            repository.close()
+        }
+    }
 
     val messages by repository.messagesFor(chatId).collectAsState()
     val failedIds by repository.failedIds.collectAsState()
     val loadingMoreIds by repository.loadingMoreIds.collectAsState()
     val readOutboxIds by repository.readOutboxIds.collectAsState()
+    val onlineMemberCounts by repository.onlineMemberCounts.collectAsState()
     val background by settings.chatBackground.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
+    var showEmoji by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    // 0.2.4：顶栏信息（头像/type/成员数）与置顶消息，进对话时一次取好。
+    var headerItem by remember { mutableStateOf<ChatItem?>(null) }
+    var memberCount by remember { mutableStateOf(0) }
+    var pinned by remember { mutableStateOf<ChatMessage?>(null) }
+    // 引用原消息的补查缓存（不在已加载列表里的引用，按 id 取一次放这里）。
+    val quotedCache = remember { mutableStateMapOf<Long, ChatMessage>() }
+    val isGroup = headerItem?.type == ChatType.Group
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -119,9 +150,31 @@ fun ChatScreen(
     }
 
     LaunchedEffect(chatId) {
+        repository.openChat(chatId)
         repository.loadHistory(chatId)
         repository.loadReadState(chatId)
         repository.markChatRead(chatId)
+        headerItem = repository.chatItem(chatId)
+        memberCount = repository.loadGroupMemberCount(chatId)
+        pinned = repository.loadPinnedMessage(chatId)
+    }
+    // 跳到指定消息（置顶栏/引用块点按）：已加载直接滚；没加载就向上翻页找，
+    // 最多翻 6 页，到头或 6 页都没找到就停。
+    val scrollToMessage: (Long) -> Unit = { targetId ->
+        scope.launch {
+            fun indexOf(id: Long) = messages.indexOfFirst { it.id == id }
+            var idx = indexOf(targetId)
+            var tries = 0
+            while (idx < 0 && tries < 6 && !repository.isHistoryExhausted(chatId)) {
+                tries++
+                repository.loadMoreHistory(chatId)
+                withTimeoutOrNull(3_000L) {
+                    snapshotFlow { messages }.first { list -> list.any { it.id == targetId } }
+                }
+                idx = indexOf(targetId)
+            }
+            if (idx >= 0) listState.animateScrollToItem(idx)
+        }
     }
     // 对话开着收到对方新消息时也清未读（只盯最后一条对方消息的 id，避免每次重组都发请求）。
     val lastIncomingId = messages.lastOrNull { !it.isOutgoing }?.id
@@ -159,8 +212,55 @@ fun ChatScreen(
         containerColor = Color.Transparent,
         topBar = {
             // 0.2.3：顶栏透明，露出聊天背景——整屏一个色，别像 0.2.2 那样顶上一块纯黑。
+            // 0.2.4：群聊顶栏加头像 + 成员数/在线数（官方样式），别只有光秃秃一个标题。
             TopAppBar(
-                title = { Text(title) },
+                title = {
+                    val item = headerItem
+                    if (item != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AvatarImage(
+                                chat = item,
+                                repository = repository,
+                                size = 40.dp,
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val subtitle = when (item.type) {
+                                    ChatType.Group -> {
+                                        val online = onlineMemberCounts[chatId]
+                                        when {
+                                            memberCount > 0 && online != null ->
+                                                "$memberCount 位成员，$online 人在线"
+                                            memberCount > 0 -> "$memberCount 位成员"
+                                            else -> null
+                                        }
+                                    }
+                                    ChatType.Channel -> {
+                                        if (memberCount > 0) "$memberCount 位订阅者" else null
+                                    }
+                                    else -> null
+                                }
+                                if (subtitle != null) {
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(title)
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "返回")
@@ -173,98 +273,187 @@ fun ChatScreen(
             )
         },
         bottomBar = {
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                IconButton(
-                    onClick = { photoPicker.launch("image/*") },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        Icons.Default.AttachFile,
-                        contentDescription = "附件",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(24.dp),
-                    )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (showEmoji) {
+                    EmojiPanel(onPick = { emoji -> input += emoji })
                 }
-                TextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    placeholder = {
-                        Text(
-                            "发消息…",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(24.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                        cursorColor = MaterialTheme.colorScheme.primary,
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    textStyle = MaterialTheme.typography.bodyLarge,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                // 发送按钮：有文字时实心强调蓝圆 + 白纸飞机；没文字时灰圆，不可点。
-                Box(
-                    modifier = Modifier.size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (input.isNotBlank()) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                        )
-                        .clickable(enabled = input.isNotBlank()) { send() },
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
                 ) {
-                    Icon(
-                        Icons.Default.Send,
-                        contentDescription = "发送",
-                        tint = if (input.isNotBlank()) {
-                            Color.White
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                    // 0.2.4：表情按钮放最左（官方样式），点开表情面板。
+                    IconButton(
+                        onClick = { showEmoji = !showEmoji },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Mood,
+                            contentDescription = "表情",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    TextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        placeholder = {
+                            Text(
+                                "发消息…",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         },
-                        modifier = Modifier.size(24.dp),
+                        maxLines = 4,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                            cursorColor = MaterialTheme.colorScheme.primary,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        textStyle = MaterialTheme.typography.bodyLarge,
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
+                        onClick = { photoPicker.launch("image/*") },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.AttachFile,
+                            contentDescription = "附件",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    // 0.2.4：有文字时实心强调蓝圆 + 白纸飞机；没文字时蓝色圆形语音按钮（官方样式）。
+                    if (input.isNotBlank()) {
+                        Box(
+                            modifier = Modifier.size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .clickable { send() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.Send,
+                                contentDescription = "发送",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .clickable {
+                                    Toast.makeText(context, "语音消息即将推出", Toast.LENGTH_SHORT).show()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.Mic,
+                                contentDescription = "语音",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
                 }
             }
         },
     ) { padding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(vertical = 8.dp),
-        ) {
-            itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
-                // 同一天的第一条消息前放一个日期胶囊（今天/昨天/月日/年月日）。
-                val showDate = index == 0 ||
-                    messageDateKey(message.time) != messageDateKey(messages[index - 1].time)
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    if (showDate) {
-                        DateSeparator(label = formatMessageDate(message.time))
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            // 0.2.4：置顶消息栏（顶栏下面一条，点它跳到那条消息）。
+            val pinnedMessage = pinned
+            if (pinnedMessage != null) {
+                PinnedMessageBar(
+                    message = pinnedMessage,
+                    onClick = { scrollToMessage(pinnedMessage.id) },
+                )
+            }
+            LazyColumn(
+                state = listState,
+                // 0.2.4：消息列左右留边、整体往中间收（官方样式），气泡不贴屏幕边。
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                    // 同一天的第一条消息前放一个日期胶囊（今天/昨天/月日/年月日）。
+                    val showDate = index == 0 ||
+                        messageDateKey(message.time) != messageDateKey(messages[index - 1].time)
+                    // 引用原消息：先找已加载的，没有就按 id 补查一次（缓存进 quotedCache）。
+                    val quotedFromList = if (message.replyToMessageId != 0L) {
+                        messages.firstOrNull { it.id == message.replyToMessageId }
+                    } else {
+                        null
                     }
-                    MessageBubble(
-                        message = message,
-                        failed = message.id in failedIds,
-                        isRead = message.isOutgoing && message.id <= readWaterline,
-                        client = client,
-                        settings = settings,
-                        translator = translator,
-                    )
+                    val quoted = quotedFromList ?: quotedCache[message.replyToMessageId]
+                    LaunchedEffect(message.replyToMessageId) {
+                        if (message.replyToMessageId != 0L && quotedFromList == null &&
+                            !quotedCache.containsKey(message.replyToMessageId)
+                        ) {
+                            val targetChat =
+                                if (message.replyToChatId != 0L) message.replyToChatId else chatId
+                            repository.getMessage(targetChat, message.replyToMessageId)?.let {
+                                quotedCache[message.replyToMessageId] = it
+                            }
+                        }
+                    }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (showDate) {
+                            DateSeparator(label = formatMessageDate(message.time))
+                        }
+                        if (isGroup) {
+                            // 0.2.4：群聊每条消息左侧显示发送者头像（官方样式），头像列也给了左留边。
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                SenderAvatar(message = message, repository = repository)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(modifier = Modifier.weight(1f)) {
+                                    MessageBubble(
+                                        message = message,
+                                        failed = message.id in failedIds,
+                                        isRead = message.isOutgoing && message.id <= readWaterline,
+                                        client = client,
+                                        settings = settings,
+                                        translator = translator,
+                                        quotedMessage = quoted,
+                                        onQuoteClick = {
+                                            if (message.replyToMessageId != 0L) {
+                                                scrollToMessage(message.replyToMessageId)
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        } else {
+                            MessageBubble(
+                                message = message,
+                                failed = message.id in failedIds,
+                                isRead = message.isOutgoing && message.id <= readWaterline,
+                                client = client,
+                                settings = settings,
+                                translator = translator,
+                                quotedMessage = quoted,
+                                onQuoteClick = {
+                                    if (message.replyToMessageId != 0L) {
+                                        scrollToMessage(message.replyToMessageId)
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -292,6 +481,137 @@ private fun DateSeparator(label: String) {
     }
 }
 
+/**
+ * 置顶消息栏（0.2.4，官方样式）：顶栏下面一条，左侧竖线 + “置顶消息”标题 +
+ * 内容预览，点它跳到那条消息。
+ */
+@Composable
+private fun PinnedMessageBar(message: ChatMessage, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.width(2.dp).height(32.dp)
+                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(1.dp)),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "置顶消息",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            val preview = message.text.ifEmpty {
+                if (message.photoFileId != 0) "[图片]" else ""
+            }
+            if (preview.isNotEmpty()) {
+                Text(
+                    text = preview,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 群聊消息左侧的发送者头像（0.2.4）：有照片显示照片，没有画名字首字母圆块。 */
+@Composable
+private fun SenderAvatar(message: ChatMessage, repository: ChatRepository) {
+    var file by remember(message.id, message.senderUserId) { mutableStateOf<File?>(null) }
+    LaunchedEffect(message.id, message.senderUserId) {
+        file = null
+        if (message.senderUserId != 0L) {
+            file = repository.userAvatarFile(message.senderUserId)
+        }
+    }
+    AvatarImage(
+        file = file,
+        name = message.senderName.ifEmpty { "?" },
+        size = 36.dp,
+    )
+}
+
+/** 表情面板（0.2.4）：点表情插进输入框，面板保持打开可连续选；再点表情按钮收起。 */
+@Composable
+private fun EmojiPanel(onPick: (String) -> Unit) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(8),
+        modifier = Modifier.fillMaxWidth().height(192.dp).padding(horizontal = 8.dp),
+    ) {
+        items(EMOJI_LIST) { emoji ->
+            Box(
+                modifier = Modifier.size(44.dp).clickable { onPick(emoji) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = emoji, fontSize = 24.sp)
+            }
+        }
+    }
+}
+
+private val EMOJI_LIST = listOf(
+    "😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😎",
+    "🤔", "😅", "😭", "😡", "😴", "🤯", "🥳", "😇",
+    "👍", "👎", "🙏", "👏", "💪", "👀", "🙌", "🤝",
+    "❤️", "💔", "🔥", "✨", "⭐", "🎉", "🎂", "🌹",
+    "☕", "🍺", "⚽", "🎮", "🚗", "✈️", "💡", "🎵",
+    "✅", "❌", "❓", "❗", "💯", "📷", "🎁", "👋",
+)
+
+/**
+ * 引用块（0.2.4，官方样式）：被引用的那段，左侧竖线 + 引用人名字 + 内容（最多两行），
+ * 点它跳到原消息。放在气泡内正文上方，不撑宽气泡（外层已卡 65% 上限）。
+ */
+@Composable
+private fun QuoteBlock(
+    quoted: ChatMessage,
+    isDark: Boolean,
+    secondaryColor: Color,
+    onClick: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier.padding(bottom = 4.dp)
+            .clickable(enabled = onClick != null) { onClick?.invoke() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.width(2.dp).height(28.dp)
+                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(1.dp)),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Column {
+            Text(
+                text = quoted.senderName.ifEmpty { "消息" },
+                style = MaterialTheme.typography.labelMedium,
+                color = SenderNameColors.colorFor(quoted.senderName, isDark),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val preview = quoted.text.ifEmpty {
+                if (quoted.photoFileId != 0) "[图片]" else ""
+            }
+            if (preview.isNotEmpty()) {
+                Text(
+                    text = preview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondaryColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
@@ -300,6 +620,8 @@ private fun MessageBubble(
     client: TdLibClient,
     settings: SettingsStore,
     translator: Translator,
+    quotedMessage: ChatMessage? = null,
+    onQuoteClick: (() -> Unit)? = null,
 ) {
     val own = message.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -346,6 +668,15 @@ private fun MessageBubble(
                         // 0.2.3：内边距收小（横 10dp、纵 7/5dp）。
                         .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 5.dp),
                 ) {
+                    // 0.2.4：引用块放正文上方（有引用才显示）。
+                    if (quotedMessage != null) {
+                        QuoteBlock(
+                            quoted = quotedMessage,
+                            isDark = isDark,
+                            secondaryColor = bubbleSecondary,
+                            onClick = onQuoteClick,
+                        )
+                    }
                     if (!own && message.senderName.isNotEmpty()) {
                         Text(
                             text = message.senderName,
@@ -363,6 +694,11 @@ private fun MessageBubble(
                             modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            // 0.2.4：浏览数（👁 158）显示在时间戳旁边。
+                            if (message.viewCount > 0) {
+                                ViewCount(viewCount = message.viewCount, color = bubbleSecondary)
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
                             Text(
                                 text = formatMessageTime(message.time),
                                 style = MaterialTheme.typography.labelSmall,
@@ -385,12 +721,19 @@ private fun MessageBubble(
                             MessageTextWithTranslation(
                                 state = translationState,
                                 secondaryColor = bubbleSecondary,
-                                modifier = Modifier.padding(end = timeReserveWidth(own)),
+                                modifier = Modifier.padding(
+                                    end = timeReserveWidth(own, message.viewCount > 0),
+                                ),
                             )
                             Row(
                                 modifier = Modifier.align(Alignment.BottomEnd),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                // 0.2.4：浏览数（👁 158）显示在时间戳旁边。
+                                if (message.viewCount > 0) {
+                                    ViewCount(viewCount = message.viewCount, color = bubbleSecondary)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
                                 Text(
                                     text = formatMessageTime(message.time),
                                     style = MaterialTheme.typography.labelSmall,
@@ -431,8 +774,32 @@ private fun MessageBubble(
     }
 }
 
-/** inline 时间戳预留宽度：己方“22:07 + 双勾”约 53dp、对方“22:07”约 33dp，各留一点余量。 */
-private fun timeReserveWidth(own: Boolean): Dp = if (own) 60.dp else 40.dp
+/** 浏览数（0.2.4，官方样式）：👁 158，跟在时间戳旁边。 */
+@Composable
+private fun ViewCount(viewCount: Int, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = Icons.Default.Visibility,
+            contentDescription = "浏览数",
+            tint = color,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(modifier = Modifier.width(2.dp))
+        Text(
+            text = viewCount.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+        )
+    }
+}
+
+/** inline 时间戳预留宽度：己方“22:07 + 双勾”约 53dp、对方“22:07”约 33dp，各留一点余量；有浏览数时再加约 45dp。 */
+private fun timeReserveWidth(own: Boolean, showViews: Boolean): Dp = when {
+    own && showViews -> 105.dp
+    own -> 60.dp
+    showViews -> 85.dp
+    else -> 40.dp
+}
 
 /**
  * 气泡形状：四角 16dp（0.2.3 从 18dp 略收），底部说话侧收成 4dp 小圆角

@@ -73,7 +73,7 @@ class FreeTranslator(private val apiKeyProvider: () -> String = { "" }) : Transl
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "TelePilot/0.2.3")
+                setRequestProperty("User-Agent", "TelePilot/0.2.4")
             }
             try {
                 val code = conn.responseCode
@@ -132,7 +132,7 @@ class FreeTranslator(private val apiKeyProvider: () -> String = { "" }) : Transl
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "TelePilot/0.2.3")
+                setRequestProperty("User-Agent", "TelePilot/0.2.4")
             }
             try {
                 val code = conn.responseCode
@@ -191,7 +191,7 @@ class FreeTranslator(private val apiKeyProvider: () -> String = { "" }) : Transl
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "TelePilot/0.2.3")
+                setRequestProperty("User-Agent", "TelePilot/0.2.4")
             }
             try {
                 val code = conn.responseCode
