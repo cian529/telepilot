@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <!-- GitPilot launcher background: indigo -> deep purple, top-left to bottom-right.
-         Android angle 315 = TL->BR (135 is the reverse). -->
-    <gradient
-        android:angle="315"
-        android:startColor="#2E2A7A"
-        android:endColor="#12102F"
-        android:type="linear" />
+    <!-- TelePilot 启动器底色：3 号图标四角均值深藏青，与前景图的底无缝衔接。 -->
+    <solid android:color="#070A28" />
 </shape>

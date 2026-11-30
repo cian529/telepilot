@@ -1,0 +1,54 @@
+package com.chan.telepilot.data
+
+/**
+ * 一个 Telegram 账号：对应一个独立的 TDLib 实例 + 独立数据库目录。
+ * 账号列表由 AccountStore（核心模块）持久化，只存 id / 手机号 / 显示名，
+ * 不存任何登录凭证——登录态由 TDLib 自己存在各账号的数据库目录里。
+ */
+data class TdLibAccount(
+    val id: String,
+    val phone: String,
+    val displayName: String,
+)
+
+/**
+ * 登录授权状态（TDLib AuthorizationState 的精简版，供 UI 观察）。
+ * 核心模块把 TdApi.AuthorizationState 翻译成这个。
+ */
+sealed class AuthState {
+    object WaitingParameters : AuthState()
+    object WaitPhoneNumber : AuthState()
+    object WaitCode : AuthState()
+    object WaitPassword : AuthState()
+    object WaitRegistration : AuthState()
+    object Ready : AuthState()
+    object LoggingOut : AuthState()
+    object Closed : AuthState()
+    data class Error(val message: String) : AuthState()
+}
+
+/** 聊天列表里的一行对话。lastMessageTime 是 Unix 秒，0 表示没有消息。 */
+data class ChatItem(
+    val id: Long,
+    val title: String,
+    val lastMessageText: String,
+    val lastMessageTime: Long,
+    val unreadCount: Int,
+    /** 对方/群头像小图的 TDLib file id，0 表示没有头像。 */
+    val avatarFileId: Int,
+    val isChannel: Boolean,
+)
+
+/** 一条消息。photoFileId 非 0 表示是图片消息（取最大的那个尺寸的 file id）。 */
+data class ChatMessage(
+    val id: Long,
+    val chatId: Long,
+    val senderName: String,
+    val text: String,
+    val time: Long,
+    val isOutgoing: Boolean,
+    val photoFileId: Int,
+    val isSponsored: Boolean,
+    /** 翻译模块填：自动翻译后的文本，null 表示未翻译/翻译失败。 */
+    var translation: String? = null,
+)
