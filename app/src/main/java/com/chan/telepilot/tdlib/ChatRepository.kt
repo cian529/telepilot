@@ -293,7 +293,9 @@ class ChatRepository(private val client: TdLibClient) {
             phone = user.phoneNumber ?: "",
             avatarFileId = user.profilePhoto?.small?.id ?: 0,
             isBot = user.type is TdApi.UserTypeBot,
-            username = user.usernames?.activeUsername ?: "",
+            // TDLib 1.8.71 的 Usernames 没有 activeUsername 字段（只有
+            // activeUsernames 数组）：取第一个在用的用户名。
+            username = user.usernames?.activeUsernames?.firstOrNull() ?: "",
         )
     }
 
