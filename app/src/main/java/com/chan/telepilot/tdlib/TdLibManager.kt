@@ -118,25 +118,26 @@ class TdLibManager(private val context: Context) {
 
     private fun sendTdlibParameters() {
         val dir = File(context.filesDir, "tdlib").apply { mkdirs() }
-        val params = TdApi.SetTdlibParameters(
-            TdApi.TdlibParameters(
-                TdLibConfig.USE_TEST_DC,
-                dir.absolutePath,
-                dir.absolutePath,
-                true, // useFileDatabase
-                true, // useChatInfoDatabase
-                true, // useMessageDatabase
-                true, // useSecretChats
-                TdLibConfig.API_ID,
-                TdLibConfig.API_HASH,
-                "zh-CN", // systemLanguageCode
-                "Redmi K70", // deviceModel
-                "Android 14", // systemVersion
-                TdLibConfig.APP_VERSION,
-                true, // enableStorageOptimizer
-                false, // ignoreBackgroundUpdates
-            ),
-        )
+        // 1.8.71 的 SetTdlibParameters 只有无参和 14 参两个构造，没有 TdlibParameters
+        // 嵌套类，也没有 enableStorageOptimizer / ignoreBackgroundUpdates 字段
+        // （CI 报错原文 + core.telegram.org 的 setTdlibParameters 文档核对过）。
+        // 用无参构造 + 逐字段赋值，只写 1.8.71 真实存在的 14 个字段。
+        val params = TdApi.SetTdlibParameters().apply {
+            useTestDc = TdLibConfig.USE_TEST_DC
+            databaseDirectory = dir.absolutePath
+            filesDirectory = dir.absolutePath
+            databaseEncryptionKey = ByteArray(0)
+            useFileDatabase = true
+            useChatInfoDatabase = true
+            useMessageDatabase = true
+            useSecretChats = true
+            apiId = TdLibConfig.API_ID
+            apiHash = TdLibConfig.API_HASH
+            systemLanguageCode = "zh-CN"
+            deviceModel = "Redmi K70"
+            systemVersion = "Android 14"
+            applicationVersion = TdLibConfig.APP_VERSION
+        }
         client?.send(params) { result ->
             if (result is TdApi.Error) {
                 appendLog("参数被拒：" + result.message)
