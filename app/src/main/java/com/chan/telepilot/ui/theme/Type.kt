@@ -113,21 +113,24 @@ val ChatQuotePreviewStyle = TextStyle(
 /**
  * 主页字阶（0.2.6，照官方 Telegram 主页比例放大）：只主页用，
  * 全局 Typography 别动——对话页（0.2.5 的字阶）与设置页保持原字号。
+ * 0.2.17：用户反馈主页字太小，名字/预览/时间各加 2sp。
+ * 官方对照（DialogCell.java）：名字 17sp、预览 16sp；我们现在名字 19sp、
+ * 预览 17sp、时间 15sp，比官方各大 2sp。
  */
 val HomeChatNameStyle = TextStyle(
-    fontSize = 17.sp, lineHeight = 24.sp,
+    fontSize = 19.sp, lineHeight = 26.sp,
     fontWeight = FontWeight.SemiBold, letterSpacing = 0.15.sp,
 )
 
-/** 主页最后一条消息预览：15sp。 */
+/** 主页最后一条消息预览：17sp（0.2.17：15sp→17sp）。 */
 val HomePreviewStyle = TextStyle(
-    fontSize = 15.sp, lineHeight = 21.sp,
+    fontSize = 17.sp, lineHeight = 23.sp,
     fontWeight = FontWeight.Normal, letterSpacing = 0.25.sp,
 )
 
-/** 主页右边时间（03:02 / 昨天 / 11-27）：13sp。 */
+/** 主页右边时间（03:02 / 昨天 / 11-27）：15sp（0.2.17：13sp→15sp）。 */
 val HomeTimeStyle = TextStyle(
-    fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
+    fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
 )
 
 /** 主页分类标签（所有 / 联系人 / 群组 / 机器人 / 频道 / 陌生人）与文件夹 chip：15sp。 */

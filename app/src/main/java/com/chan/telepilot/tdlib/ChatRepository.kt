@@ -1694,25 +1694,56 @@ class ChatRepository(
                 else -> false
             }
         }
-        // 没定过规则按默认处理：多数项默认是所有人，返回 all，别返回 custom。
-        if (effective.isEmpty()) return "all"
+        // 0.2.17 根因（TDLib 源码实证，见 UserPrivacySettingRule.cpp）：
+        // TDLib 在“服务端规则 → td_api”转换时把末尾的 RestrictAll 删掉
+        // （get_user_privacy_setting_rules 末尾 pop_back），因为按
+        // td_api.tl 的语义“没有规则匹配时动作不被允许”，末尾的 RestrictAll
+        // 是冗余的。所以服务端是 [DisallowAll]（关闭）时，App 读到的是 []。
+        // 空规则 = 关闭，不是所有人：服务端把“所有人”存成显式的 [AllowAll]，
+        // 从不存裸 []（官方客户端 PrivacySettingsActivity.formatRulesString
+        // 同样把空规则判为 Nobody）。但音乐/礼物/语音/消息/通过电话号码找到我
+        // 这几项是新版设置，服务端未设时就是 []（默认所有人），空规则仍按
+        // 所有人处理。
+        if (effective.isEmpty()) {
+            return if (isClassicPrivacySetting(targetSetting)) "nobody" else "all"
+        }
+        // 首条是 RestrictAll = 先匹配到“拒绝所有人”，后面的规则够不着，
+        // 就是关闭（写侧发 [RestrictAll, AllowAll] 时读回即此组合）。
+        if (effective[0] is TdApi.UserPrivacySettingRuleRestrictAll) return "nobody"
         if (effective.size == 1) {
             return when (effective[0]) {
                 is TdApi.UserPrivacySettingRuleAllowAll -> "all"
                 is TdApi.UserPrivacySettingRuleAllowContacts -> "contacts"
-                is TdApi.UserPrivacySettingRuleRestrictAll -> "nobody"
                 else -> "custom"
             }
         }
-        // 两条以上有效规则 = 混杂（RestrictAll + 非空 AllowUsers、
-        // AllowContacts + 非空 RestrictUsers、AllowAll + 非空 RestrictUsers
-        // 或其他组合），一律 custom。
+        // 两条以上有效规则 = 混杂（AllowContacts + 非空 RestrictUsers、
+        // AllowAll + 非空 RestrictUsers 或其他组合），一律 custom。
         return "custom"
+    }
+
+    /** 0.2.17：经典隐私项（服务端把“所有人”存成显式 [AllowAll]，空规则
+     * 只能是 TDLib 剥掉末尾 RestrictAll 后的 [DisallowAll]，即“关闭”）。
+     * 新版设置（音乐/礼物/语音/消息/通过电话号码找到我）服务端未设时
+     * 就是 []，空规则按默认所有人处理。 */
+    private fun isClassicPrivacySetting(setting: TdApi.UserPrivacySetting): Boolean {
+        return setting is TdApi.UserPrivacySettingShowStatus ||
+            setting is TdApi.UserPrivacySettingShowPhoneNumber ||
+            setting is TdApi.UserPrivacySettingShowProfilePhoto ||
+            setting is TdApi.UserPrivacySettingShowBio ||
+            setting is TdApi.UserPrivacySettingShowBirthdate ||
+            setting is TdApi.UserPrivacySettingShowLinkInForwardedMessages ||
+            setting is TdApi.UserPrivacySettingAllowChatInvites ||
+            setting is TdApi.UserPrivacySettingAllowCalls
     }
 
     /**
      * 通用隐私可见性写（0.2.7；0.2.8 改返回服务端原话）：
-     * 单条规则（AllowAll / AllowContacts / RestrictAll）。
+     * contacts 发单条 AllowContacts，all 发单条 AllowAll；
+     * nobody 发 [RestrictAll, AllowAll]（0.2.17 根因：TDLib 在“td_api →
+     * 服务端”转换时也把末尾的 DisallowAll 删掉，单条 [RestrictAll] 发
+     * 出去就变成 []，服务端收到空规则直接忽略，Ok 是假的；DisallowAll
+     * 不在末尾就不会被剥掉，服务端按顺序匹配、首条先命中所有人，即关闭）。
      * 成功返回 null；失败返回 TDLib 的错误文案（页面直接显示在 Toast 里），
      * 并记 Log（code + message），不再只回 Boolean。
      * 注意：不是所有 setting 都接受三档——UserPrivacySettingAllowFindingByPhoneNumber
@@ -1725,16 +1756,20 @@ class ChatRepository(
         mode: String,
     ): String? {
         val targetSetting = setting
-        val rule: TdApi.UserPrivacySettingRule = when (mode) {
-            "contacts" -> TdApi.UserPrivacySettingRuleAllowContacts()
-            "nobody" -> TdApi.UserPrivacySettingRuleRestrictAll()
-            else -> TdApi.UserPrivacySettingRuleAllowAll()
+        val ruleArray: Array<TdApi.UserPrivacySettingRule> = when (mode) {
+            "contacts" -> arrayOf(TdApi.UserPrivacySettingRuleAllowContacts())
+            "nobody" -> arrayOf(
+                TdApi.UserPrivacySettingRuleRestrictAll(),
+                TdApi.UserPrivacySettingRuleAllowAll(),
+            )
+            else -> arrayOf(TdApi.UserPrivacySettingRuleAllowAll())
         }
+        val rulesText = ruleArray.joinToString(", ") { it::class.simpleName ?: "?" }
         val result = sendAwait(
             TdApi.SetUserPrivacySettingRules().apply {
                 this.setting = targetSetting
                 rules = TdApi.UserPrivacySettingRules().apply {
-                    this.rules = arrayOf(rule)
+                    this.rules = ruleArray
                 }
             },
         )
@@ -1746,11 +1781,11 @@ class ChatRepository(
             Log.d(
                 "ChatRepository",
                 "setPrivacyVisibility ${targetSetting::class.simpleName}: Ok, mode=$mode, " +
-                    "rules=[${rule::class.simpleName}]",
+                    "rules=[$rulesText]",
             )
             CrashLogger.log(
                 "privacy set ${targetSetting::class.simpleName}: Ok mode=$mode " +
-                    "rules=[${rule::class.simpleName}]",
+                    "rules=[$rulesText]",
             )
             // 0.2.15：写成功先按新值更新缓存（子页随后的重读比对会再纠正一次，
             // 万一重读超时，列表也不会把刚设好的值丢回旧值）。
@@ -1763,7 +1798,7 @@ class ChatRepository(
         Log.d("ChatRepository", "setPrivacyVisibility failed: $detail")
         CrashLogger.log(
             "privacy set ${targetSetting::class.simpleName} failed: $detail " +
-                "rules=[${rule::class.simpleName}]",
+                "rules=[$rulesText]",
         )
         return error?.message ?: "未知错误"
     }
