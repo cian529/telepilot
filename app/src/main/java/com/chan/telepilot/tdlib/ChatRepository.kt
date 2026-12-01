@@ -88,6 +88,10 @@ class ChatRepository(
     /** 正在向上分页加载旧消息的对话 id 集合（ChatScreen 的上滑守卫用）。 */
     private val _loadingMoreIds = MutableStateFlow<Set<Long>>(emptySet())
     val loadingMoreIds: StateFlow<Set<Long>> = _loadingMoreIds.asStateFlow()
+    // 0.2.25：首载进行中标记——ChatScreen 的初次滚动要等首载稳了（窗口盖住未读分割线）
+    // 再滚，拿这个信号区分“还在循环取页”和“首载停了”。
+    private val _loadingHistoryIds = MutableStateFlow<Set<Long>>(emptySet())
+    val loadingHistoryIds: StateFlow<Set<Long>> = _loadingHistoryIds.asStateFlow()
 
     /**
      * 各对话已读到的最后一条发出消息 id（chatId -> lastReadOutboxMessageId，
@@ -751,67 +755,72 @@ class ChatRepository(
     fun loadHistory(chatId: Long) {
         val targetId = chatId
         scope.launch {
-            var fromId = 0L
-            var consecutiveEmptyPages = 0
-            var consecutiveErrors = 0
-            while (true) {
-                val currentSize = messageFlows[targetId]?.value?.size ?: 0
-                if (currentSize >= HISTORY_PAGE_SIZE) return@launch
-                val result = sendAwait(
-                    TdApi.GetChatHistory().apply {
-                        this.chatId = targetId
-                        fromMessageId = fromId
-                        offset = 0
-                        limit = HISTORY_PAGE_SIZE
-                        onlyLocal = false
-                    },
-                )
-                val history = result as? TdApi.Messages
-                if (history == null) {
-                    val error = result as? TdApi.Error
-                    consecutiveErrors++
-                    Log.d(
-                        "ChatRepository",
-                        "loadHistory chatId=$targetId fromId=$fromId error#$consecutiveErrors: " +
-                            (error?.let { "Error code=${it.code} message=${it.message}" }
-                                ?: "timeout/no response"),
+            stateMutex.withLock { _loadingHistoryIds.value = _loadingHistoryIds.value + targetId }
+            try {
+                var fromId = 0L
+                var consecutiveEmptyPages = 0
+                var consecutiveErrors = 0
+                while (true) {
+                    val currentSize = messageFlows[targetId]?.value?.size ?: 0
+                    if (currentSize >= HISTORY_PAGE_SIZE) return@launch
+                    val result = sendAwait(
+                        TdApi.GetChatHistory().apply {
+                            this.chatId = targetId
+                            fromMessageId = fromId
+                            offset = 0
+                            limit = HISTORY_PAGE_SIZE
+                            onlyLocal = false
+                        },
                     )
-                    if (consecutiveErrors >= 3) {
+                    val history = result as? TdApi.Messages
+                    if (history == null) {
+                        val error = result as? TdApi.Error
+                        consecutiveErrors++
                         Log.d(
                             "ChatRepository",
-                            "loadHistory chatId=$targetId: giving up after 3 errors",
+                            "loadHistory chatId=$targetId fromId=$fromId error#$consecutiveErrors: " +
+                                (error?.let { "Error code=${it.code} message=${it.message}" }
+                                    ?: "timeout/no response"),
                         )
-                        return@launch
+                        if (consecutiveErrors >= 3) {
+                            Log.d(
+                                "ChatRepository",
+                                "loadHistory chatId=$targetId: giving up after 3 errors",
+                            )
+                            return@launch
+                        }
+                        delay(1_000L * consecutiveErrors)
+                        continue
                     }
-                    delay(1_000L * consecutiveErrors)
-                    continue
+                    consecutiveErrors = 0
+                    // TDLib 返回倒序（最新在前），展示用正序（id 升序）。
+                    val mapped = history.messages
+                        ?.mapNotNull { toChatMessage(it) }
+                        ?.sortedBy { it.id }
+                        ?: emptyList()
+                    val before = messageFlows[targetId]?.value?.size ?: 0
+                    mergeHistory(targetId, mapped)
+                    val after = messageFlows[targetId]?.value?.size ?: 0
+                    val newCount = after - before
+                    Log.d(
+                        "ChatRepository",
+                        "loadHistory chatId=$targetId fromId=$fromId got=${mapped.size} " +
+                            "totalCount=${history.totalCount} new=$newCount flow=$after",
+                    )
+                    if (newCount == 0) {
+                        // 这一页没带来新消息：真到头，或同步未完成。等 1.5s 再拉一次
+                        // 同一锚点确认；两次都 0 新才停——不在这里写死到头标记。
+                        consecutiveEmptyPages++
+                        if (consecutiveEmptyPages >= 2) return@launch
+                        delay(1_500L)
+                        continue
+                    }
+                    consecutiveEmptyPages = 0
+                    // 下一页锚点 = 当前最老一条；offset=0 含锚点本身，mergeHistory 按 id 去重。
+                    fromId = messageFlows[targetId]?.value?.minOfOrNull { it.id } ?: return@launch
                 }
-                consecutiveErrors = 0
-                // TDLib 返回倒序（最新在前），展示用正序（id 升序）。
-                val mapped = history.messages
-                    ?.mapNotNull { toChatMessage(it) }
-                    ?.sortedBy { it.id }
-                    ?: emptyList()
-                val before = messageFlows[targetId]?.value?.size ?: 0
-                mergeHistory(targetId, mapped)
-                val after = messageFlows[targetId]?.value?.size ?: 0
-                val newCount = after - before
-                Log.d(
-                    "ChatRepository",
-                    "loadHistory chatId=$targetId fromId=$fromId got=${mapped.size} " +
-                        "totalCount=${history.totalCount} new=$newCount flow=$after",
-                )
-                if (newCount == 0) {
-                    // 这一页没带来新消息：真到头，或同步未完成。等 1.5s 再拉一次
-                    // 同一锚点确认；两次都 0 新才停——不在这里写死到头标记。
-                    consecutiveEmptyPages++
-                    if (consecutiveEmptyPages >= 2) return@launch
-                    delay(1_500L)
-                    continue
-                }
-                consecutiveEmptyPages = 0
-                // 下一页锚点 = 当前最老一条；offset=0 含锚点本身，mergeHistory 按 id 去重。
-                fromId = messageFlows[targetId]?.value?.minOfOrNull { it.id } ?: return@launch
+            } finally {
+                stateMutex.withLock { _loadingHistoryIds.value = _loadingHistoryIds.value - targetId }
             }
         }
     }

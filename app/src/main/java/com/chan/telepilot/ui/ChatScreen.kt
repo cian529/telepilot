@@ -1,7 +1,9 @@
 package com.chan.telepilot.ui
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -184,6 +186,7 @@ fun ChatScreen(
     val messages by repository.messagesFor(chatId).collectAsState()
     val failedIds by repository.failedIds.collectAsState()
     val loadingMoreIds by repository.loadingMoreIds.collectAsState()
+    val loadingHistoryIds by repository.loadingHistoryIds.collectAsState()
     val readOutboxIds by repository.readOutboxIds.collectAsState()
     val onlineMemberCounts by repository.onlineMemberCounts.collectAsState()
     val background by settings.chatBackground.collectAsState()
@@ -216,6 +219,10 @@ fun ChatScreen(
     // remember(chatId)：换对话时清掉，别把上一个对话的未读数带过来。
     var entryUnreadCount by remember(chatId) { mutableStateOf(0) }
     var initialScrollDone by remember(chatId) { mutableStateOf(false) }
+    // 0.2.25：初次滚动往上翻页时的防空转计数——连续 3 次翻页没带来新消息
+    // （报错/超时）就先滚到分割线，不再刷服务器。
+    var initialPagingStall by remember(chatId) { mutableStateOf(0) }
+    var initialPagedSize by remember(chatId) { mutableStateOf(-1) }
     // 列表项 = 消息 +（有未读时）第一条未读消息前的分割线。
     val displayItems: List<DisplayItem> = remember(messages, unreadDividerId) {
         if (unreadDividerId == 0L) {
@@ -255,9 +262,16 @@ fun ChatScreen(
     // 0.2.7：看图翻页用的全部图片消息（按 id 升序，即时间顺序）。
     val photoMessages = messages.filter { it.photoFileId != 0 }
 
+    // 0.2.25：发图配文字——选完图先出预览+配文框，点发送才发（之前是选完直接发，
+    // 配文写死 ""，没地方输文字）。
+    var photoToSend by remember { mutableStateOf<Uri?>(null) }
+    var photoCaption by remember { mutableStateOf("") }
+    var sendingPhoto by remember { mutableStateOf(false) }
+
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            scope.launch { mediaRepository.sendPhoto(chatId, uri, "", context) }
+            photoToSend = uri
+            photoCaption = ""
         }
     }
 
@@ -314,30 +328,82 @@ fun ChatScreen(
     LaunchedEffect(lastIncomingId) {
         if (lastIncomingId != null) repository.markChatRead(chatId)
     }
-    // 0.2.14：首次打开——有未读分割线就滚到它（让他一眼看到未读从哪开始），
-    // 没分割线滚到底；之后新消息到达再滚到底。等 dividerLoaded 先到手，
-    // 避免水位还没回来就先滚到底、分割线白插了。上滑分页 prepend 旧消息时
-    // 最新 id 不变，不把用户拽到底部。
+    // 0.2.25：首次打开跳到第一条未读（照官方）。
+    // 初次滚动要等首载窗口真正盖住分割线再滚：最老一条已加载消息的 id <=
+    // unreadDividerId（分割线前后都有消息，第一条未读是真在窗口里），或
+    // 首载已到 50 条/已到头；窗口盖不住就继续往上翻页，直到第一条未读进
+    // 了窗口再停。0.2.14-0.2.24 的 bug：第一页刚到就滚，之后摞上来的旧
+    // 消息把分割线往下顶，视口留在窗口顶，落不到分割线那儿；未读超 50 条
+    // 时第一条未读根本不在窗口里。
+    // 新消息到达时：只有用户已在底部附近（最后可见项离末尾 ≤3 项）或刚发
+    // 的是自己的消息才跟到底；停在上面看历史时不拽走，回到底用一键到底按钮。
     val lastMessageId = messages.lastOrNull()?.id
-    LaunchedEffect(lastMessageId, dividerLoaded) {
+    val oldestLoadedId = messages.firstOrNull()?.id
+    LaunchedEffect(lastMessageId, oldestLoadedId, dividerLoaded, loadingHistoryIds, loadingMoreIds) {
         if (messages.isEmpty() || !dividerLoaded) return@LaunchedEffect
-        if (!initialScrollDone) {
-            val dividerIndex = displayItems.indexOfFirst { it is DisplayItem.UnreadDivider }
+        if (initialScrollDone) {
+            val lastIndex = displayItems.size - 1
+            if (lastIndex < 0) return@LaunchedEffect
+            val newestOutgoing = messages.lastOrNull()?.isOutgoing == true
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val nearBottom = newestOutgoing || lastVisible >= lastIndex - 3
+            if (nearBottom) {
+                listState.animateScrollToItem(lastIndex)
+            }
+            return@LaunchedEffect
+        }
+        if (unreadDividerId == 0L) {
+            // 没未读：滚到底，完事。
+            val lastIndex = displayItems.size - 1
+            if (lastIndex >= 0) {
+                listState.scrollToItem(lastIndex)
+            }
+            initialScrollDone = true
+            return@LaunchedEffect
+        }
+        val oldestId = messages.firstOrNull()?.id ?: return@LaunchedEffect
+        if (oldestId <= unreadDividerId) {
+            // 窗口盖住了分割线：滚到分割线，完事。
             // 0.2.16：下标必须 >= 0 才能传给 scrollToItem——displayItems 为空时
-            // size - 1 = -1，Compose 直接抛 IllegalArgumentException（真机
-            // 16:33:41 闪退堆栈 ChatScreen.kt:319）。没有未读就滚到底部最后一条；
-            // 列表为空就不滚（没东西可滚）。
+            // size - 1 = -1，Compose 直接抛 IllegalArgumentException。
+            val dividerIndex = displayItems.indexOfFirst { it is DisplayItem.UnreadDivider }
+            if (dividerIndex >= 0) {
+                listState.scrollToItem(dividerIndex)
+                initialScrollDone = true
+            }
+            return@LaunchedEffect
+        }
+        // 窗口还没盖住分割线（未读太多，第一条未读在窗口上面）：继续往上翻页。
+        // 首载循环或翻页还在跑就等它；停了就主动拉一页；到头时最老一条就是
+        // 全对话第一条，一定盖得住，走到上面那个分支就滚了。
+        if (chatId in loadingHistoryIds || chatId in loadingMoreIds) return@LaunchedEffect
+        if (repository.isHistoryExhausted(chatId)) {
+            val dividerIndex = displayItems.indexOfFirst { it is DisplayItem.UnreadDivider }
             val targetIndex = if (dividerIndex >= 0) dividerIndex else displayItems.size - 1
             if (targetIndex >= 0) {
                 listState.scrollToItem(targetIndex)
             }
             initialScrollDone = true
-        } else {
-            val lastIndex = displayItems.size - 1
-            if (lastIndex >= 0) {
-                listState.animateScrollToItem(lastIndex)
-            }
+            return@LaunchedEffect
         }
+        // 防空转：连续 3 次翻页都没带来新消息（报错/超时），先滚到分割线
+        // （或底），别一直刷服务器。
+        if (messages.size == initialPagedSize) {
+            initialPagingStall++
+        } else {
+            initialPagingStall = 0
+            initialPagedSize = messages.size
+        }
+        if (initialPagingStall >= 3) {
+            val dividerIndex = displayItems.indexOfFirst { it is DisplayItem.UnreadDivider }
+            val targetIndex = if (dividerIndex >= 0) dividerIndex else displayItems.size - 1
+            if (targetIndex >= 0) {
+                listState.scrollToItem(targetIndex)
+            }
+            initialScrollDone = true
+            return@LaunchedEffect
+        }
+        repository.loadMoreHistory(chatId)
     }
     // 滑到顶部加载更多旧消息。只盯 firstVisibleItemIndex：翻页后它仍是 0，
     // effect 不重跑，不会一页接一页连锁拉；loadingMoreIds 守卫防重复触发，
@@ -1005,6 +1071,35 @@ fun ChatScreen(
                     }
                 }
             },
+        )
+    }
+
+    // 0.2.25：发图配文字预览。
+    val pendingPhoto = photoToSend
+    if (pendingPhoto != null) {
+        PhotoCaptionDialog(
+            uri = pendingPhoto,
+            caption = photoCaption,
+            onCaptionChange = { photoCaption = it },
+            sending = sendingPhoto,
+            onSend = {
+                sendingPhoto = true
+                scope.launch {
+                    val ok = mediaRepository.sendPhoto(chatId, pendingPhoto, photoCaption.trim(), context)
+                    sendingPhoto = false
+                    if (ok) {
+                        photoToSend = null
+                        photoCaption = ""
+                    } else {
+                        Toast.makeText(context, text.sendFailed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = {
+                photoToSend = null
+                photoCaption = ""
+            },
+            text = text,
         )
     }
 
@@ -1826,6 +1921,91 @@ private fun BubbleTimestampRow(
     ) {
         BubbleFooterContent(message = message, own = own, isRead = isRead, color = color)
     }
+}
+
+/**
+ * 0.2.25：发图配文字预览（照官方）：选完图先看图、写配文，点发送才发；
+ * 配文留空就直接发图。预览图按最长边 1024 解码，防大图 OOM；预览解不出来
+ * 也不拦发送（发图走原图 Uri，不走这张预览位图）。发送中禁用按钮，
+ * 失败 Toast 后留在对话框里可重试。
+ */
+@Composable
+private fun PhotoCaptionDialog(
+    uri: Uri,
+    caption: String,
+    onCaptionChange: (String) -> Unit,
+    sending: Boolean,
+    onSend: () -> Unit,
+    onDismiss: () -> Unit,
+    text: AppText,
+) {
+    val context = LocalContext.current
+    var bitmap by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uri) {
+        bitmap = withContext(Dispatchers.IO) {
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+                var sample = 1
+                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxSide / sample > 1024) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!sending) onDismiss() },
+        confirmButton = {
+            TextButton(onClick = onSend, enabled = !sending) {
+                Text(if (sending) text.sending else text.send)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !sending) { Text(text.cancel) }
+        },
+        text = {
+            Column {
+                val bmp = bitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(160.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.AttachFile,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(48.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = caption,
+                    onValueChange = onCaptionChange,
+                    placeholder = { Text(text.addCaption) },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4,
+                    enabled = !sending,
+                )
+            }
+        },
+    )
 }
 
 /** 媒体消息的说明文字（caption，不翻译，和图片消息一致）。 */
