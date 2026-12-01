@@ -247,12 +247,12 @@ fun ChatBackgroundSettings(settings: SettingsStore) {
     }
 }
 
-/** 内置背景（0.2.7 三张 + 0.2.14 十张科幻图）：key 存 chatBackground，label 显示用，图在 drawable-nodpi。 */
+/** 内置背景（0.2.7 三张 + 0.2.14 十张科幻图 + 0.2.28 五张真人图）：key 存 chatBackground，label 显示用，图在 drawable-nodpi。 */
 private val BuiltinBackgrounds = listOf(
     Triple("plane", "纸飞机夜空", R.drawable.bg_plane),
     Triple("aurora", "暗色极光", R.drawable.bg_aurora),
     Triple("geo", "深色几何", R.drawable.bg_geo),
-) + SciFiBackgrounds
+) + SciFiBackgrounds + RealBackgrounds
 
 @Composable
 private fun ThemeOptionRow(label: String, selected: Boolean, onClick: () -> Unit) {

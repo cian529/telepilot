@@ -80,7 +80,7 @@ fun Modifier.chatBackground(value: String): Modifier = composed {
     }
 }
 
-/** 内置背景 key → drawable（0.2.7 三张 + 0.2.14 十张科幻图）。 */
+/** 内置背景 key → drawable（0.2.7 三张 + 0.2.14 十张科幻图 + 0.2.28 五张真人图）。 */
 fun builtinResId(key: String): Int = when (key) {
     "plane" -> R.drawable.bg_plane
     "aurora" -> R.drawable.bg_aurora
@@ -95,6 +95,11 @@ fun builtinResId(key: String): Int = when (key) {
     "scifi_08" -> R.drawable.bg_scifi_08
     "scifi_09" -> R.drawable.bg_scifi_09
     "scifi_10" -> R.drawable.bg_scifi_10
+    "real_01" -> R.drawable.bg_real_01
+    "real_02" -> R.drawable.bg_real_02
+    "real_03" -> R.drawable.bg_real_03
+    "real_04" -> R.drawable.bg_real_04
+    "real_05" -> R.drawable.bg_real_05
     else -> 0
 }
 
@@ -110,6 +115,15 @@ val SciFiBackgrounds = listOf(
     Triple("scifi_08", "赛博歌手", R.drawable.bg_scifi_08),
     Triple("scifi_09", "未来都市女警", R.drawable.bg_scifi_09),
     Triple("scifi_10", "机械花园", R.drawable.bg_scifi_10),
+)
+
+/** 5 张真人内置背景（key / 显示名 / drawable），0.2.28：白人 2、黑人 1、亚洲人 2，均为暗调。 */
+val RealBackgrounds = listOf(
+    Triple("real_01", "暮色鎏金", R.drawable.bg_real_01),
+    Triple("real_02", "霓虹夜色", R.drawable.bg_real_02),
+    Triple("real_03", "陶土暖阳", R.drawable.bg_real_03),
+    Triple("real_04", "暮紫佳人", R.drawable.bg_real_04),
+    Triple("real_05", "雾林翡翠", R.drawable.bg_real_05),
 )
 
 /**
