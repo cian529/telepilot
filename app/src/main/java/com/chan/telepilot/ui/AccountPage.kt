@@ -360,7 +360,7 @@ fun AccountPage(
     if (phoneDialog && repository != null) {
         ChangePhoneDialog(
             repository = repository,
-            currentPhone = current?.phone ?: "",
+            currentPhone = me?.phone ?: "",
             onDismiss = { phoneDialog = false },
             onDone = {
                 phoneDialog = false
@@ -372,7 +372,7 @@ fun AccountPage(
     if (usernameDialog && repository != null) {
         UsernameDialog(
             repository = repository,
-            currentUsername = current?.username ?: "",
+            currentUsername = me?.username ?: "",
             onDismiss = { usernameDialog = false },
             onDone = {
                 usernameDialog = false

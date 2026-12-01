@@ -89,8 +89,10 @@ fun PrivacyPage(
 
     LaunchedEffect(repository) {
         if (repository == null) return@LaunchedEffect
-        passwordHasPassword = repository.loadPasswordState().hasPassword
-        loginEmailPattern = repository.loadPasswordState().loginEmailAddressPattern
+        // loadPasswordState() 可能返回 null（读不到时），只调一次、安全调用。
+        val state = repository.loadPasswordState()
+        passwordHasPassword = state?.hasPassword ?: false
+        loginEmailPattern = state?.loginEmailAddressPattern ?: ""
         autoDeleteSeconds = repository.loadAutoDeleteDefault()
         blockedCount = repository.loadBlockedCount()
         devicesCount = repository.loadDevicesCount()
@@ -275,9 +277,11 @@ fun PrivacyPage(
                 emailDialog = false
                 scope.launch {
                     val state = repository.loadPasswordState()
-                    passwordHasPassword = state.hasPassword
-                    // 以服务端返回的掩码为准（如 c•••@gmail.com），不要直接显示原邮箱。
-                    loginEmailPattern = state.loginEmailAddressPattern.ifEmpty { _ }
+                    passwordHasPassword = state?.hasPassword ?: false
+                    // 以服务端返回的掩码为准（如 c•••@gmail.com），不要直接显示原邮箱；
+                    // 读不到/掩码为空时保留旧显示。
+                    loginEmailPattern = state?.loginEmailAddressPattern
+                        ?.ifEmpty { loginEmailPattern } ?: loginEmailPattern
                 }
                 Toast.makeText(context, "邮箱登录已设置", Toast.LENGTH_SHORT).show()
             },
@@ -285,22 +289,21 @@ fun PrivacyPage(
     }
 }
 
-/** 隐私项定义：key 唯一、标题、TDLib setting 构造、是否支持“关闭”档。 */
+/** 隐私项定义：key 唯一、标题、是否支持“关闭”档、TDLib setting 构造。
+ * 注意参数顺序：setting 必须放最后，调用点才能用尾随 lambda。 */
 data class PrivacySettingDef(
     val key: String,
     val title: String,
-    val setting: () -> TdApi.UserPrivacySetting,
     val allowNobody: Boolean = true,
+    val setting: () -> TdApi.UserPrivacySetting,
 )
 
 private val PRIVACY_SETTINGS = listOf(
     PrivacySettingDef("status", "最后上线时间") { TdApi.UserPrivacySettingShowStatus() },
     PrivacySettingDef("phone", "电话号码") { TdApi.UserPrivacySettingShowPhoneNumber() },
-    PrivacySettingDef(
-        "find_by_phone", "通过电话号码找到我",
-        { TdApi.UserPrivacySettingAllowFindingByPhoneNumber() },
-        allowNobody = false,
-    ),
+    PrivacySettingDef("find_by_phone", "通过电话号码找到我", allowNobody = false) {
+        TdApi.UserPrivacySettingAllowFindingByPhoneNumber()
+    },
     PrivacySettingDef("photo", "头像") { TdApi.UserPrivacySettingShowProfilePhoto() },
     PrivacySettingDef("bio", "简介") { TdApi.UserPrivacySettingShowBio() },
     PrivacySettingDef("birthdate", "出生日期") { TdApi.UserPrivacySettingShowBirthdate() },
@@ -504,23 +507,43 @@ private fun ArchiveSettingsPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var autoArchive by remember { mutableStateOf(false) }
-    var autoMute by remember { mutableStateOf(false) }
+    // 修正：TDLib 的 ArchiveChatListSettings 只有三个字段（javap 核过），
+    // 没有独立的“新聊天静音”开关——归档陌生人新聊天本身就带静音。
+    // 三开关各改一个字段、整体写回，其余字段原样保留。
+    var archiveMuteUnknown by remember { mutableStateOf(false) }
+    var keepUnmutedArchived by remember { mutableStateOf(false) }
+    var keepFolderChatsArchived by remember { mutableStateOf(false) }
+    var loadedSettings by remember { mutableStateOf<TdApi.ArchiveChatListSettings?>(null) }
     var loaded by remember { mutableStateOf(false) }
 
     LaunchedEffect(repository) {
-        repository.loadArchiveSettings()?.let { (archive, mute) ->
-            autoArchive = archive
-            autoMute = mute
+        val s = repository.loadArchiveSettings()
+        loadedSettings = s
+        if (s != null) {
+            archiveMuteUnknown = s.archiveAndMuteNewChatsFromUnknownUsers
+            keepUnmutedArchived = s.keepUnmutedChatsArchived
+            keepFolderChatsArchived = s.keepChatsFromFoldersArchived
         }
         loaded = true
     }
 
-    fun save(archive: Boolean, mute: Boolean) {
-        autoArchive = archive
-        autoMute = mute
+    fun save(
+        archiveMute: Boolean = archiveMuteUnknown,
+        keepUnmuted: Boolean = keepUnmutedArchived,
+        keepFolders: Boolean = keepFolderChatsArchived,
+    ) {
+        archiveMuteUnknown = archiveMute
+        keepUnmutedArchived = keepUnmuted
+        keepFolderChatsArchived = keepFolders
+        // 三个字段就是对象的全部，整体写回即保留原值。
+        val next = TdApi.ArchiveChatListSettings().apply {
+            archiveAndMuteNewChatsFromUnknownUsers = archiveMute
+            keepUnmutedChatsArchived = keepUnmuted
+            keepChatsFromFoldersArchived = keepFolders
+        }
+        loadedSettings = next
         scope.launch {
-            if (!repository.setArchiveSettings(archive, mute)) {
+            if (!repository.setArchiveSettings(next)) {
                 Toast.makeText(context, "设置失败", Toast.LENGTH_SHORT).show()
             }
         }
@@ -538,23 +561,34 @@ private fun ArchiveSettingsPage(
         }
         SettingsGroup(title = "新建聊天") {
             SettingsRow(
-                title = "自动归档新聊天",
-                subtitle = "新聊天自动移入“已归档”",
+                title = "归档并静音陌生人新聊天",
+                subtitle = "来自非联系人的新聊天自动归档并静音",
                 trailing = {
                     Switch(
-                        checked = autoArchive,
-                        onCheckedChange = { save(it, autoMute) },
+                        checked = archiveMuteUnknown,
+                        onCheckedChange = { save(archiveMute = it) },
                     )
                 },
             )
             SettingsDivider()
             SettingsRow(
-                title = "新聊天静音",
-                subtitle = "新聊天默认不提醒",
+                title = "未静音的聊天保持归档",
+                subtitle = "开启后，未静音的聊天也会留在已归档列表",
                 trailing = {
                     Switch(
-                        checked = autoMute,
-                        onCheckedChange = { save(autoArchive, it) },
+                        checked = keepUnmutedArchived,
+                        onCheckedChange = { save(keepUnmuted = it) },
+                    )
+                },
+            )
+            SettingsDivider()
+            SettingsRow(
+                title = "文件夹里的聊天保持归档",
+                subtitle = "开启后，文件夹中的聊天也会留在已归档列表",
+                trailing = {
+                    Switch(
+                        checked = keepFolderChatsArchived,
+                        onCheckedChange = { save(keepFolders = it) },
                     )
                 },
             )

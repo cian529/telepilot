@@ -2315,7 +2315,9 @@ class ChatRepository(private val client: TdLibClient) {
         val result = sendAwait(TdApi.GetChatActiveStories().apply { chatId = me })
         val active = result as? TdApi.ChatActiveStories ?: return emptyList()
         val items = ArrayList<StoryItem>()
-        for (info in active.list ?: emptyArray()) {
+        // 修正：ChatActiveStories 的列表字段是 stories: StoryInfo[]；
+        // list 是 StoryList（枚举对象），不能 for 循环。
+        for (info in active.stories ?: emptyArray()) {
             val storyResult = sendAwait(
                 TdApi.GetStory().apply {
                     storyPosterChatId = me
@@ -2622,7 +2624,8 @@ class ChatRepository(private val client: TdLibClient) {
     suspend fun loadRecommendedFolders(): List<TdApi.RecommendedChatFolder> {
         val result = sendAwait(TdApi.GetRecommendedChatFolders())
         val recommended = result as? TdApi.RecommendedChatFolders ?: return emptyList()
-        return recommended.folders?.toList() ?: emptyList()
+        // 修正：字段名是 chatFolders，不是 folders。
+        return recommended.chatFolders?.toList() ?: emptyList()
     }
 
     /** 按推荐定义建文件夹（CreateChatFolder）。 */
@@ -2814,28 +2817,24 @@ class ChatRepository(private val client: TdLibClient) {
         return (result as? TdApi.Chats)?.totalCount ?: 0
     }
 
-    /** ScopeNotificationSettings 的全字段复制（只改指定项，其余原样带回）。 */
+    /** ScopeNotificationSettings 的全字段复制（只改指定项，其余原样带回）。
+     * 修正：TDLib 1.8.71 的 ScopeNotificationSettings 只有 9 个字段，没有
+     * useDefaultMuteFor / useDefaultSound / useDefaultShowPreview 等
+     * “useDefault*”字段（javap 核过 AAR）；只有 muteStories 有
+     * useDefaultMuteStories，改它时要把 useDefault 关掉。 */
     private fun copyScopeSettings(
         s: TdApi.ScopeNotificationSettings,
         muteStories: Boolean? = null,
         disablePinned: Boolean? = null,
     ): TdApi.ScopeNotificationSettings = TdApi.ScopeNotificationSettings().apply {
-        useDefaultMuteFor = s.useDefaultMuteFor
         muteFor = s.muteFor
-        useDefaultSound = s.useDefaultSound
         soundId = s.soundId
-        useDefaultShowPreview = s.useDefaultShowPreview
         showPreview = s.showPreview
         useDefaultMuteStories = if (muteStories != null) false else s.useDefaultMuteStories
         this.muteStories = muteStories ?: s.muteStories
-        useDefaultStorySound = s.useDefaultStorySound
         storySoundId = s.storySoundId
-        useDefaultShowStoryPoster = s.useDefaultShowStoryPoster
         showStoryPoster = s.showStoryPoster
-        useDefaultDisablePinnedMessageNotifications =
-            if (disablePinned != null) false else s.useDefaultDisablePinnedMessageNotifications
         disablePinnedMessageNotifications = disablePinned ?: s.disablePinnedMessageNotifications
-        useDefaultDisableMentionNotifications = s.useDefaultDisableMentionNotifications
         disableMentionNotifications = s.disableMentionNotifications
     }
 
@@ -2919,23 +2918,22 @@ class ChatRepository(private val client: TdLibClient) {
 
     /**
      * 新聊天自动归档设置（Get/SetArchiveChatListSettings）。
-     * 返回 (自动归档, 新聊天静音)；读不到返回 null。
+     * 修正：TDLib 1.8.71 的 ArchiveChatListSettings 只有三个字段，没有
+     * autoArchive/autoMute（javap 核过 AAR）：
+     * archiveAndMuteNewChatsFromUnknownUsers（归档并静音陌生人新聊天）、
+     * keepUnmutedChatsArchived、keepChatsFromFoldersArchived。
+     * 直接返回整个对象，页面三开关各自改一个字段、整体写回。
      */
-    suspend fun loadArchiveSettings(): Pair<Boolean, Boolean>? {
+    suspend fun loadArchiveSettings(): TdApi.ArchiveChatListSettings? {
         val result = sendAwait(TdApi.GetArchiveChatListSettings())
-        return (result as? TdApi.ArchiveChatListSettings)?.let {
-            it.autoArchive to it.autoMute
-        }
+        return result as? TdApi.ArchiveChatListSettings
     }
 
-    /** 设置新聊天自动归档（自动归档 / 新聊天静音）。 */
-    suspend fun setArchiveSettings(autoArchive: Boolean, autoMute: Boolean): Boolean {
+    /** 设置新聊天自动归档（整体写回，调用方先改好要改的字段）。 */
+    suspend fun setArchiveSettings(settings: TdApi.ArchiveChatListSettings): Boolean {
         val result = sendAwait(
             TdApi.SetArchiveChatListSettings().apply {
-                settings = TdApi.ArchiveChatListSettings().apply {
-                    this.autoArchive = autoArchive
-                    this.autoMute = autoMute
-                }
+                this.settings = settings
             },
         )
         return result is TdApi.Ok
