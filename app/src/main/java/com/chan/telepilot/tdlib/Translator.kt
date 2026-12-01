@@ -294,18 +294,18 @@ fun translationSkipReason(text: String, targetLang: String): String? {
     val needs = when {
         target.startsWith("zh") -> {
             // 日/韩/俄/阿/其他字母脚本翻；纯中文系只在拉丁文占比够大时翻（中英混合）。
-            p.hasKana || p.hasHangul || p.hasCyrillic || p.hasArabic || p.hasOtherLetter ||
+            p.hasKana || p.hasHangul || p.hasCyrillic || p.hasArabic || p.otherLetters > 0 ||
                 !p.hasCjk || isSubstantialLatin(p)
         }
         target.startsWith("en") -> {
             // 非拉丁脚本翻；拉丁文看法/德/西/意/葡/荷特征或英文证据。
             p.hasCjk || p.hasKana || p.hasHangul || p.hasCyrillic || p.hasArabic ||
-                p.hasOtherLetter || isNonEnglishLatin(p)
+                p.otherLetters > 0 || isNonEnglishLatin(p)
         }
         target.startsWith("ja") -> {
             // 韩/俄/阿/其他字母脚本翻；日文（有假名，或纯 CJK）不翻；
             // 中日混合只在拉丁文占比够大时翻。
-            p.hasHangul || p.hasCyrillic || p.hasArabic || p.hasOtherLetter ||
+            p.hasHangul || p.hasCyrillic || p.hasArabic || p.otherLetters > 0 ||
                 (!p.hasKana && (!p.hasCjk || isSubstantialLatin(p)))
         }
         else -> true
