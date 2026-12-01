@@ -435,6 +435,9 @@ private fun MainContent(app: TelePilotApp) {
     }
     // 0.2.5：页面切换走 AnimatedContent——动画开关开着时淡入+右滑进场，
     // 关掉（或省电模式开着、平滑过渡关着）时瞬时切换，一眼能看出区别。
+    // 0.2.15：主页（聊天列表）不带动画——进出聊天直接切换，不要转场动画。
+    // 0.2.14 的淡入+右滑在从聊天返回列表时两屏重叠发花、随即闪退回桌面，
+    // 转场是最大嫌疑；用户也明确主页不该有动画。其他页（设置等）仍按开关走动画。
     val animationsOn by settings.animationsEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
     val smoothTransitions by settings.smoothTransitions.collectAsState()
@@ -466,7 +469,13 @@ private fun MainContent(app: TelePilotApp) {
     AnimatedContent(
         targetState = screenTarget,
         transitionSpec = {
-            if (animEnabled) {
+            // 0.2.15：只要一边是主页（tab，聊天列表）或聊天（chat），就直接切换、
+            // 不要转场动画（两屏同时合成 + 聊天销毁撞上列表刷新，是闪退最大嫌疑）。
+            if (initialState.kind == "chat" || initialState.kind == "tab" ||
+                targetState.kind == "chat" || targetState.kind == "tab"
+            ) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else if (animEnabled) {
                 (fadeIn(animationSpec = tween(220)) +
                     slideInHorizontally(animationSpec = tween(220)) { it / 5 }) togetherWith
                     (fadeOut(animationSpec = tween(220)) +

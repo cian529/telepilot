@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -44,7 +43,7 @@ import com.chan.telepilot.ui.theme.AppBackgroundBrush
  * 设置页里的主题 + 聊天背景（0.2.2，拆成两个独立小节，供设置菜单的子页面复用）。
  *
  * 主题四选：跟随系统（system）/ 浅色（light）/ 深色（dark）/ 纯黑（pureblack），调
- * settings.applyThemeMode（0.2.14：换主题 +（开关开着）换配套壁纸）；
+ * settings.setThemeMode（0.2.15：只换模式，不换壁纸）；
  * MainActivity 按 themeMode 决定传给
  * TelePilotTheme 的 darkTheme / pureBlack（纯黑 = 背景 #000000，对方气泡
  * 提亮到 #25364A，见 BubbleColors.OtherPureBlack）。
@@ -55,53 +54,35 @@ import com.chan.telepilot.ui.theme.AppBackgroundBrush
  * 0.2.7：再加三张内置背景（纸飞机夜空/暗色极光/深色几何，drawable-nodpi，
  * 存 `builtin:plane|aurora|geo`），点缩略图就换上，选中描边。
  * 0.2.14：再加十张科幻内置图（`builtin:scifi_01..10`，美女+机械人+科幻风），
- * 动态视差只对这十张生效；纯黑主题配纯黑壁纸，主题页有“选主题时同时换壁纸”开关。
+ * 动态视差只对这十张生效。
  */
 @Composable
 fun ThemeModeSettings(settings: SettingsStore) {
     val themeMode by settings.themeMode.collectAsState()
-    // 0.2.14：选主题时同时换配套壁纸（默认开）——关了只换颜色，壁纸不动。
-    val followWallpaper by settings.themeFollowWallpaper.collectAsState()
 
     SettingsGroup(title = "主题") {
         ThemeOptionRow(
             label = "跟随系统",
             selected = themeMode == "system",
-            onClick = { settings.applyThemeMode("system") },
+            onClick = { settings.setThemeMode("system") },
         )
         SettingsDivider()
         ThemeOptionRow(
             label = "浅色",
             selected = themeMode == "light",
-            onClick = { settings.applyThemeMode("light") },
+            onClick = { settings.setThemeMode("light") },
         )
         SettingsDivider()
         ThemeOptionRow(
             label = "深色",
             selected = themeMode == "dark",
-            onClick = { settings.applyThemeMode("dark") },
+            onClick = { settings.setThemeMode("dark") },
         )
         SettingsDivider()
         ThemeOptionRow(
             label = "纯黑",
             selected = themeMode == "pureblack",
-            onClick = { settings.applyThemeMode("pureblack") },
-        )
-        SettingsDivider()
-        SettingsRow(
-            title = "选主题时同时换壁纸",
-            subtitle = if (followWallpaper) {
-                "换主题会换上配套壁纸（纯黑主题配纯黑壁纸）"
-            } else {
-                "已关：只换颜色，壁纸不动"
-            },
-            onClick = { settings.setThemeFollowWallpaper(!followWallpaper) },
-            trailing = {
-                Switch(
-                    checked = followWallpaper,
-                    onCheckedChange = { settings.setThemeFollowWallpaper(it) },
-                )
-            },
+            onClick = { settings.setThemeMode("pureblack") },
         )
     }
 }

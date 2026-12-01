@@ -59,8 +59,10 @@ fun StickerSetsPage(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         } else {
-            SettingsGroup(title = "已安装（${installed!!.size}）") {
-                if (installed!!.isEmpty()) {
+            // 0.2.15：installed 是 var，取本地 val 再用，不用 !!。
+            val installedSets = installed.orEmpty()
+            SettingsGroup(title = "已安装（${installedSets.size}）") {
+                if (installedSets.isEmpty()) {
                     Text(
                         text = "没有已安装的贴纸包。",
                         style = MaterialTheme.typography.bodyMedium,
@@ -68,7 +70,7 @@ fun StickerSetsPage(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
-                for (set in installed!!) {
+                for (set in installedSets) {
                     StickerSetRow(
                         item = set,
                         actions = listOf(

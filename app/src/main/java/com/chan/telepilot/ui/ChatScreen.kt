@@ -378,8 +378,10 @@ fun ChatScreen(
         }
         return
     }
-    if (showChannelInfo && headerItem != null) {
-        val item = headerItem!!
+    // 0.2.15：headerItem 是 var，取本地 val 再判空，不用 !!。
+    val channelItem = headerItem
+    if (showChannelInfo && channelItem != null) {
+        val item = channelItem
         LinkUriHandlerProvider(settings) {
             ChannelInfoScreen(
                 item = item,

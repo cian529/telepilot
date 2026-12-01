@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BatterySaver
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Folder
@@ -88,6 +89,7 @@ sealed interface SettingsSubPage {
     data object PowerSaver : SettingsSubPage
     data object Language : SettingsSubPage
     data object About : SettingsSubPage
+    data object Diagnostics : SettingsSubPage
     data object Proxy : SettingsSubPage
 }
 
@@ -202,6 +204,9 @@ fun SettingsScreen(
                 onBack = { subPage = null },
             )
             SettingsSubPage.About -> AboutPage(
+                onBack = { subPage = null },
+            )
+            SettingsSubPage.Diagnostics -> DiagnosticsPage(
                 onBack = { subPage = null },
             )
         }
@@ -421,6 +426,14 @@ fun SettingsScreen(
                     icon = Icons.Default.Info,
                     iconBackground = Color(0xFF607D8B),
                     onClick = { subPage = SettingsSubPage.About },
+                )
+                SettingsDivider()
+                SettingsMenuRow(
+                    title = "诊断日志",
+                    subtitle = "闪退记录与隐私诊断，可复制/分享",
+                    icon = Icons.Default.BugReport,
+                    iconBackground = Color(0xFF795548),
+                    onClick = { subPage = SettingsSubPage.Diagnostics },
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))

@@ -207,12 +207,14 @@ fun MessageTextWithTranslation(
             style = ChatBodyStyle,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        if (state.showTranslation && state.translated != null) {
+        // 0.2.15：translated 取本地 val 再判空，不用 !!（state 是 var，编译器
+        // 不知道上一行的 null 检查还成立）。
+        val translated = state.translated
+        if (state.showTranslation && translated != null) {
             Spacer(modifier = Modifier.height(4.dp))
             // 点译文切回只看原文（再点气泡下的“翻译”按钮可重新展开缓存的译文）。
             // 0.2.7：译文里带链接时不挂整行点击——链接点击和收回点击会抢手势，
             // 有链接的译文用气泡下的“收起译文”按钮收回。
-            val translated = state.translated!!
             Text(
                 text = linkifyText(translated, linkColor),
                 style = ChatBodyStyle,

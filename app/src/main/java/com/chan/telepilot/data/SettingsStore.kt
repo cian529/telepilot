@@ -70,18 +70,29 @@ class SettingsStore(context: Context) {
         flow.value = value
     }
 
+    /**
+     * 同步落盘版（0.2.15）：主题四项（模式/夜间模式/背景/强调色）点完立刻写盘，
+     * 不用 apply() 的异步——0.2.14 上用户点颜色后闪退，apply() 还没落盘，
+     * 重启后读回旧值，看着像“点颜色不生效”。commit() 在主线程是毫秒级小写，
+     * 只给这四项用，其他偏好仍走 apply()。
+     */
+    private fun putStringSync(key: String, value: String, flow: MutableStateFlow<String>) {
+        prefs.edit().putString(key, value).commit()
+        flow.value = value
+    }
+
     private val _themeMode = stringFlow("theme_mode", "system")
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
-    fun setThemeMode(mode: String) = putString("theme_mode", mode, _themeMode)
+    fun setThemeMode(mode: String) = putStringSync("theme_mode", mode, _themeMode)
 
     /** 0.2.11：日间/夜间切换时记住上一次的夜间模式（dark/pureblack，默认 dark），切回夜间时恢复它。 */
     private val _themeNightMode = stringFlow("theme_night_mode", "dark")
     val themeNightMode: StateFlow<String> = _themeNightMode.asStateFlow()
-    fun setThemeNightMode(mode: String) = putString("theme_night_mode", mode, _themeNightMode)
+    fun setThemeNightMode(mode: String) = putStringSync("theme_night_mode", mode, _themeNightMode)
 
     private val _chatBackground = stringFlow("chat_background", "default")
     val chatBackground: StateFlow<String> = _chatBackground.asStateFlow()
-    fun setChatBackground(value: String) = putString("chat_background", value, _chatBackground)
+    fun setChatBackground(value: String) = putStringSync("chat_background", value, _chatBackground)
 
     private val _translateEnabled = booleanFlow("translate_enabled", true)
     val translateEnabled: StateFlow<Boolean> = _translateEnabled.asStateFlow()
@@ -128,18 +139,11 @@ class SettingsStore(context: Context) {
     /** 主题强调色：blue（默认，Telegram 蓝 #5288C1）| green | purple | pink | orange。 */
     private val _accentColor = stringFlow("accent_color", "blue")
     val accentColor: StateFlow<String> = _accentColor.asStateFlow()
-    fun setAccentColor(color: String) = putString("accent_color", color, _accentColor)
+    fun setAccentColor(color: String) = putStringSync("accent_color", color, _accentColor)
 
-    /**
-     * 0.2.14：选主题/主题颜色时同时换配套壁纸（默认开）。
-     * 关了只换颜色，壁纸不动——这是“只换颜色、不换壁纸”的办法，主题页有开关。
-     * 配对关系见 ChatBackground.kt 的 ThemeWallpaper（TDLib ThemeSettings.background
-     * 的本地版：主题自带一张壁纸，javap 核过 1.8.71 的 ThemeSettings 确实有 background 字段）。
-     */
-    private val _themeFollowWallpaper = booleanFlow("theme_follow_wallpaper", true)
-    val themeFollowWallpaper: StateFlow<Boolean> = _themeFollowWallpaper.asStateFlow()
-    fun setThemeFollowWallpaper(value: Boolean) =
-        putBoolean("theme_follow_wallpaper", value, _themeFollowWallpaper)
+    // 0.2.15：主题配壁纸整个拿掉（用户：主题颜色不应该有壁纸）——换主题模式
+    // 只换模式，换颜色只换颜色，壁纸只在聊天背景页里手动换。
+    // 旧的 theme_follow_wallpaper 偏好键不再读写，留在磁盘上无害。
 
     /** 消息气泡圆角（dp，默认 16，可调 4~24，聊天设置滑条改，改了立刻生效）。 */
     private val _bubbleRadius = intFlow("bubble_radius", 16)
@@ -580,4 +584,28 @@ class SettingsStore(context: Context) {
     private val _bizAwayShortcut = intFlow("biz_away_shortcut", 0)
     val bizAwayShortcut: StateFlow<Int> = _bizAwayShortcut.asStateFlow()
     fun setBizAwayShortcut(v: Int) = putInt("biz_away_shortcut", v, _bizAwayShortcut)
+
+    // ---- 0.2.15：隐私可见性缓存（按账号持久化上次已知值） ----
+
+    /**
+     * 隐私缓存：key 是 TDLib setting 类名（如 UserPrivacySettingShowStatus），
+     * value 是 all / contacts / nobody / custom。进隐私页先显示这份缓存，
+     * 再后台静默刷新；保存后立刻更新缓存（见 ChatRepository）。
+     * 序列化成 "类名=档位;类名=档位"，存在 "privacy_cache_<accountId>" 里。
+     */
+    fun getPrivacyCache(accountId: String): Map<String, String> {
+        val raw = prefs.getString("privacy_cache_$accountId", "") ?: ""
+        if (raw.isBlank()) return emptyMap()
+        val map = mutableMapOf<String, String>()
+        for (part in raw.split(";")) {
+            val eq = part.indexOf('=')
+            if (eq > 0) map[part.substring(0, eq)] = part.substring(eq + 1)
+        }
+        return map
+    }
+
+    fun setPrivacyCache(accountId: String, cache: Map<String, String>) {
+        val raw = cache.entries.joinToString(";") { "${it.key}=${it.value}" }
+        prefs.edit().putString("privacy_cache_$accountId", raw).apply()
+    }
 }

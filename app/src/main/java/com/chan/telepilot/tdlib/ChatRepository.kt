@@ -15,8 +15,10 @@ import com.chan.telepilot.data.NetworkUsageData
 import com.chan.telepilot.data.PasswordStateInfo
 import com.chan.telepilot.data.PersonalChatOption
 import com.chan.telepilot.data.ProxyItem
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.data.StickerSetItem
 import com.chan.telepilot.data.StoryItem
+import com.chan.telepilot.diagnostics.CrashLogger
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -59,7 +61,10 @@ import org.drinkless.tdlib.TdApi
  * 气泡下显示“发送失败”。失败信号来自 `UpdateMessageSendFailed`（带 oldMessageId），
  * `SendMessage` 回调本身出错时没有消息 id 可标记，靠该更新补上。
  */
-class ChatRepository(private val client: TdLibClient) {
+class ChatRepository(
+    private val client: TdLibClient,
+    private val settings: SettingsStore? = null,
+) {
 
     companion object {
         /** 首屏/每页拉取的目标条数（GetChatHistory 的 limit 上限是 100）。 */
@@ -176,8 +181,49 @@ class ChatRepository(private val client: TdLibClient) {
     /** UpdateFile 完成事件，供 avatarFile 等待下载完成。 */
     private val fileUpdates = MutableSharedFlow<TdApi.File>(replay = 32, extraBufferCapacity = 64)
 
+    // ------------------------------------------------------------ 隐私可见性缓存（0.2.15）
+    /** 隐私可见性内存缓存：key = TDLib setting 类名，value = all / contacts / nobody / custom。 */
+    private val privacyCache = ConcurrentHashMap<String, String>()
+
+    init {
+        // 启动时把上次持久化的已知值读进内存（按账号），进隐私页先显示它。
+        settings?.getPrivacyCache(client.accountId)?.let { privacyCache.putAll(it) }
+    }
+
+    private fun privacyCacheKey(setting: TdApi.UserPrivacySetting): String =
+        setting::class.simpleName ?: "?"
+
+    /** 缓存快照（key = setting 类名），供隐私页进页先显示。 */
+    fun privacyCacheSnapshot(): Map<String, String> = privacyCache.toMap()
+
+    /** 保存成功 / 读到新值后立刻更新缓存（内存 + 按账号持久化）。空值不写。 */
+    fun updatePrivacyCache(setting: TdApi.UserPrivacySetting, mode: String) {
+        if (mode.isEmpty()) return
+        privacyCache[privacyCacheKey(setting)] = mode
+        val store = settings ?: return
+        try {
+            store.setPrivacyCache(client.accountId, privacyCache.toMap())
+        } catch (_: Exception) {
+            // 缓存持久化失败不影响主流程。
+        }
+    }
+
     private val updatesJob: Job = scope.launch {
-        client.updates.collect { onUpdate(it) }
+        // 0.2.15：单条更新抛异常不能悄悄杀掉整个收集器（SupervisorJob 下只死
+        // 这一个协程，更新流断了界面再也不刷新），也不能带崩 App——逐条接住记日志。
+        try {
+            client.updates.collect { update ->
+                try {
+                    onUpdate(update)
+                } catch (e: Exception) {
+                    Log.d("ChatRepository", "onUpdate threw: $e")
+                    CrashLogger.log("updates onUpdate threw: ${e::class.simpleName}: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            Log.d("ChatRepository", "updates collect died: $e")
+            CrashLogger.log("updates collect died: ${e::class.simpleName}: ${e.message}")
+        }
     }
 
     /** 界面销毁时调：停掉更新订阅与内部协程（两个 Screen 都用 DisposableEffect 调它）。 */
@@ -1543,9 +1589,11 @@ class ChatRepository(private val client: TdLibClient) {
         setPrivacyVisibility(TdApi.UserPrivacySettingShowStatus(), mode)
 
     /**
-     * 通用隐私可见性读（0.2.7；0.2.12 按官方整表判断重写）：
+     * 通用隐私可见性读（0.2.7；0.2.12 按官方整表判断重写；0.2.15 包一层缓存）：
      * setting 换成电话号码/转发/群组邀请/头像/简介就能复用同一套三档映射。
      * 返回 all / contacts / nobody / custom / ""。
+     * 读到有效值立刻写缓存（内存 + 按账号持久化），进隐私页先显示缓存、
+     * 再后台静默刷新；读失败（""）不写缓存，页面保留上次已知值。
      *
      * 0.2.12 之前只看 rules[0] 是错的：服务端对单条 RestrictAll（关闭）
      * 经常会补一条空名单规则（如空 AllowUsers），第一条就不是 RestrictAll，
@@ -1556,6 +1604,15 @@ class ChatRepository(private val client: TdLibClient) {
      * 两条以上有效规则（基线 + 例外名单）一律 custom；规则为空按默认 all。
      */
     suspend fun loadPrivacyVisibility(setting: TdApi.UserPrivacySetting): String {
+        val mode = loadPrivacyVisibilityFromServer(setting)
+        if (mode.isNotEmpty()) updatePrivacyCache(setting, mode)
+        return mode
+    }
+
+    /** 服务端直读（不走缓存；原始规则行记进诊断日志，供根因实证）。 */
+    private suspend fun loadPrivacyVisibilityFromServer(
+        setting: TdApi.UserPrivacySetting,
+    ): String {
         val targetSetting = setting
         val result = sendAwait(
             TdApi.GetUserPrivacySettingRules().apply {
@@ -1565,33 +1622,36 @@ class ChatRepository(private val client: TdLibClient) {
         val rules = result as? TdApi.UserPrivacySettingRules
         if (rules == null) {
             val error = result as? TdApi.Error
-            Log.d(
-                "ChatRepository",
-                "loadPrivacyVisibility failed: " +
-                    (error?.let { "Error code=${it.code} message=${it.message}" }
-                        ?: "timeout/no response"),
-            )
+            val detail = error?.let { "Error code=${it.code} message=${it.message}" }
+                ?: "timeout/no response"
+            Log.d("ChatRepository", "loadPrivacyVisibility failed: $detail")
+            // 0.2.15：读失败也记进诊断日志（读不到时页面一直显示“正在加载…”）。
+            CrashLogger.log("privacy load ${targetSetting::class.simpleName} failed: $detail")
             return ""
         }
         val list = rules.rules?.toList().orEmpty()
         // 只打规则类型名 + 每个带名单规则的人数/群数，不打具体 userId/chatId。
+        val rulesText = list.joinToString(", ") { rule ->
+            when (rule) {
+                is TdApi.UserPrivacySettingRuleAllowUsers ->
+                    "AllowUsers(${rule.userIds?.size ?: 0})"
+                is TdApi.UserPrivacySettingRuleRestrictUsers ->
+                    "RestrictUsers(${rule.userIds?.size ?: 0})"
+                is TdApi.UserPrivacySettingRuleAllowChatMembers ->
+                    "AllowChatMembers(${rule.chatIds?.size ?: 0})"
+                is TdApi.UserPrivacySettingRuleRestrictChatMembers ->
+                    "RestrictChatMembers(${rule.chatIds?.size ?: 0})"
+                else -> rule::class.simpleName ?: "?"
+            }
+        }
         Log.d(
             "ChatRepository",
-            "loadPrivacyVisibility ${targetSetting::class.simpleName}: [" +
-                list.joinToString(", ") { rule ->
-                    when (rule) {
-                        is TdApi.UserPrivacySettingRuleAllowUsers ->
-                            "AllowUsers(${rule.userIds?.size ?: 0})"
-                        is TdApi.UserPrivacySettingRuleRestrictUsers ->
-                            "RestrictUsers(${rule.userIds?.size ?: 0})"
-                        is TdApi.UserPrivacySettingRuleAllowChatMembers ->
-                            "AllowChatMembers(${rule.chatIds?.size ?: 0})"
-                        is TdApi.UserPrivacySettingRuleRestrictChatMembers ->
-                            "RestrictChatMembers(${rule.chatIds?.size ?: 0})"
-                        else -> rule::class.simpleName ?: "?"
-                    }
-                } + "]",
+            "loadPrivacyVisibility ${targetSetting::class.simpleName}: [$rulesText]",
         )
+        // 0.2.15：原始规则行记进诊断日志——这是隐私读写根因的实证：写回 Ok 但
+        // 重读还是“所有人”时，靠这行定位是读错了（规则明明是 RestrictAll 却
+        // 判成 all）还是写没进去（规则真是 AllowAll）。
+        CrashLogger.log("privacy load ${targetSetting::class.simpleName}: [$rulesText]")
         // 空名单的规则不产生任何效果，先过滤掉。
         // 注意：LongArray? 没有 isNullOrEmpty（0.2.0 CI 实证），用 == null || isEmpty()。
         val effective = list.filterNot { rule ->
@@ -1658,12 +1718,17 @@ class ChatRepository(private val client: TdLibClient) {
                 "ChatRepository",
                 "setPrivacyVisibility ${targetSetting::class.simpleName}: Ok, mode=$mode",
             )
+            CrashLogger.log("privacy set ${targetSetting::class.simpleName}: Ok mode=$mode")
+            // 0.2.15：写成功先按新值更新缓存（子页随后的重读比对会再纠正一次，
+            // 万一重读超时，列表也不会把刚设好的值丢回旧值）。
+            updatePrivacyCache(setting, mode)
             return null
         }
         val error = result as? TdApi.Error
         val detail = error?.let { "code=${it.code} message=${it.message}" }
             ?: "timeout/no response"
         Log.d("ChatRepository", "setPrivacyVisibility failed: $detail")
+        CrashLogger.log("privacy set ${targetSetting::class.simpleName} failed: $detail")
         return error?.message ?: "未知错误"
     }
 

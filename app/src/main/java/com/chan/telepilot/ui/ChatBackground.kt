@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.R
-import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.ui.theme.AppBackgroundBrush
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -136,45 +135,6 @@ val SciFiBackgrounds = listOf(
 )
 
 /**
- * 主题配壁纸（0.2.14，TDLib ThemeSettings.background 的本地版：
- * javap 核过 1.8.71 的 ThemeSettings 确实有 `background: Background` 字段，
- * 即主题自带一张壁纸；本 App 的主题是本地的（themeMode + accentColor），
- * 配对也做成本地的）。
- * - 强调色按颜色搭：蓝→太空宇航员（蓝白）、绿→机械花园（绿）、
- *   紫→赛博朋克（紫粉霓虹）、粉→赛博歌手（粉）、橙→沙漠机甲（橙黄昏）。
- * - 纯黑主题配纯黑壁纸。
- * - 其余主题模式（system/light/dark）配当前强调色的那张。
- */
-object ThemeWallpaper {
-    val accentWallpaper = mapOf(
-        "blue" to "builtin:scifi_02",
-        "green" to "builtin:scifi_10",
-        "purple" to "builtin:scifi_01",
-        "pink" to "builtin:scifi_08",
-        "orange" to "builtin:scifi_05",
-    )
-
-    fun wallpaperForThemeMode(mode: String, accentKey: String): String =
-        if (mode == "pureblack") "black" else accentWallpaper[accentKey] ?: "default"
-}
-
-/** 选主题模式：换模式 +（“选主题时同时换壁纸”开着）换配套壁纸。 */
-fun SettingsStore.applyThemeMode(mode: String) {
-    setThemeMode(mode)
-    if (themeFollowWallpaper.value) {
-        setChatBackground(ThemeWallpaper.wallpaperForThemeMode(mode, accentColor.value))
-    }
-}
-
-/** 选主题颜色：换颜色 +（跟随开着）换配套壁纸。 */
-fun SettingsStore.applyAccentColor(key: String) {
-    setAccentColor(key)
-    if (themeFollowWallpaper.value) {
-        setChatBackground(ThemeWallpaper.accentWallpaper[key] ?: "default")
-    }
-}
-
-/**
  * 动态壁纸（0.2.14）：只对 10 张科幻内置图生效。
  * 效果 = TDLib backgroundTypeWallpaper.isMoving 的语义（javap 核过 1.8.71：
  * isMoving = "True, if the background needs to be slightly moved when device is tilted"，
@@ -217,13 +177,17 @@ fun Modifier.chatBackgroundMoving(
     val moving = isSciFi && motionEnabled && listState != null && imageBitmap != null
     if (moving) {
         this.drawBehind {
+            // 0.2.15：listState/imageBitmap 进 drawBehind 前再判一次空（moving
+            // 是组合时算的，绘制那一刻未必还非空；判空失败就跳过这帧，不崩）。
+            val ls = listState
+            val bmp = imageBitmap
+            if (ls == null || bmp == null) return@drawBehind
             // 滚动视差：已滚过的像素 * 0.06，三角波包在 ±28px 里来回——
             // 一直往下滚也不会跑出画布，也不会突然跳一下。
-            val scrolled = listState!!.firstVisibleItemIndex * 600f +
-                listState.firstVisibleItemScrollOffset
+            val scrolled = ls.firstVisibleItemIndex * 600f +
+                ls.firstVisibleItemScrollOffset
             val phase = (scrolled * 0.06f) % 112f
             val scrollShift = if (phase < 56f) phase - 28f else 84f - phase
-            val bmp = imageBitmap!!
             val scale = maxOf(size.width / bmp.width, size.height / bmp.height) * 1.12f
             val w = bmp.width * scale
             val h = bmp.height * scale
@@ -275,8 +239,13 @@ private fun rememberTiltOffset(enabled: Boolean): State<Offset> {
                 }
                 // 相对基线的倾斜（手机左右/前后倾），低通平滑防抖动；
                 // 约 4 m/s² 的倾斜对应满幅（±1），再钳到 ±1。
-                val dx = (ax - baselineX!!) / 4f
-                val dy = (ay - baselineY!!) / 4f
+                // 0.2.15：基线是 listener 里的 var，编译器不知道它已非空，
+                // 取本地 val 再判空，不用 !!。
+                val bx = baselineX
+                val by = baselineY
+                if (bx == null || by == null) return
+                val dx = (ax - bx) / 4f
+                val dy = (ay - by) / 4f
                 smoothX = smoothX * 0.8f + dx * 0.2f
                 smoothY = smoothY * 0.8f + dy * 0.2f
                 // 倾斜手机时壁纸反向轻微移动（视差感）。

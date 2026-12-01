@@ -65,7 +65,7 @@ fun PrivacyPage(
     onOpenTwoStep: () -> Unit,
     onOpenBlocked: () -> Unit,
 ) {
-    val repository = remember(client) { client?.let { ChatRepository(it) } }
+    val repository = remember(client) { client?.let { ChatRepository(it, settings) } }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -94,6 +94,16 @@ fun PrivacyPage(
 
     LaunchedEffect(repository, refreshTick) {
         if (repository == null) return@LaunchedEffect
+        // 0.2.15：进页先显示缓存的上次已知值（不等网络），再后台静默刷新——
+        // 用户说“进隐私不应该每次都要加载”，列表再也不先出“正在加载…”。
+        val cached = repository.privacyCacheSnapshot()
+        if (cached.isNotEmpty()) {
+            val map = mutableMapOf<String, String>()
+            for (def in PRIVACY_SETTINGS) {
+                cached[def.setting()::class.simpleName]?.let { map[def.key] = it }
+            }
+            if (map.isNotEmpty()) visibility = map
+        }
         // loadPasswordState() 可能返回 null（读不到时），只调一次、安全调用。
         val state = repository.loadPasswordState()
         passwordHasPassword = state?.hasPassword ?: false
@@ -101,11 +111,11 @@ fun PrivacyPage(
         autoDeleteSeconds = repository.loadAutoDeleteDefault()
         blockedCount = repository.loadBlockedCount()
         devicesCount = repository.loadDevicesCount()
-        val map = mutableMapOf<String, String>()
+        // 后台刷新：逐项读到就逐项更新行（读失败的那项保留缓存值，不回退成“正在加载…”）。
         for (def in PRIVACY_SETTINGS) {
-            map[def.key] = repository.loadPrivacyVisibility(def.setting())
+            val mode = repository.loadPrivacyVisibility(def.setting())
+            if (mode.isNotEmpty()) visibility = visibility + (def.key to mode)
         }
-        visibility = map
     }
 
     BackHandler(enabled = passkeySoon) { passkeySoon = false }
@@ -130,7 +140,9 @@ fun PrivacyPage(
             onBack = { editing = null },
             onSaved = { mode ->
                 visibility = visibility + (editingDef.key to mode)
-                // 0.2.13：子页保存的是重读比对过的服务端真实值；再全量重读一次，
+                // 0.2.15：保存后立刻更新缓存（子页重读比对过的就是服务端真实值）。
+                repository.updatePrivacyCache(editingDef.setting(), mode)
+                // 0.2.13：再全量重读一次（后台静默刷新，有缓存顶着不闪“正在加载…”），
                 // 列表显示的永远是服务端刚回来的值，不是乐观值。
                 refreshTick++
             },
@@ -211,9 +223,16 @@ fun PrivacyPage(
         SettingsGroup(title = "隐私") {
             PRIVACY_SETTINGS.forEachIndexed { index, def ->
                 val mode = visibility[def.key] ?: ""
+                // 0.2.15：语音消息/消息需要 Premium（官方显示 ⭐），行上直接标出来。
+                val base = privacyValueLabel(mode)
+                val subtitle = if (def.requiresPremium && mode.isNotEmpty()) {
+                    "$base · ⭐ 需要高级版"
+                } else {
+                    base
+                }
                 SettingsRow(
                     title = def.title,
-                    subtitle = privacyValueLabel(mode),
+                    subtitle = subtitle,
                     onClick = { editing = def },
                 )
                 if (index < PRIVACY_SETTINGS.size - 1) SettingsDivider()
@@ -297,12 +316,13 @@ fun PrivacyPage(
     }
 }
 
-/** 隐私项定义：key 唯一、标题、是否支持“关闭”档、TDLib setting 构造。
+/** 隐私项定义：key 唯一、标题、是否支持“关闭”档、是否需要 Premium、TDLib setting 构造。
  * 注意参数顺序：setting 必须放最后，调用点才能用尾随 lambda。 */
 data class PrivacySettingDef(
     val key: String,
     val title: String,
     val allowNobody: Boolean = true,
+    val requiresPremium: Boolean = false,
     val setting: () -> TdApi.UserPrivacySetting,
 )
 
@@ -318,8 +338,8 @@ private val PRIVACY_SETTINGS = listOf(
     PrivacySettingDef("forward", "转发消息") { TdApi.UserPrivacySettingShowLinkInForwardedMessages() },
     PrivacySettingDef("invites", "群组邀请") { TdApi.UserPrivacySettingAllowChatInvites() },
     PrivacySettingDef("calls", "通话") { TdApi.UserPrivacySettingAllowCalls() },
-    PrivacySettingDef("voice", "语音消息") { TdApi.UserPrivacySettingAllowPrivateVoiceAndVideoNoteMessages() },
-    PrivacySettingDef("messages", "消息") { TdApi.UserPrivacySettingAllowUnpaidMessages() },
+    PrivacySettingDef("voice", "语音消息", requiresPremium = true) { TdApi.UserPrivacySettingAllowPrivateVoiceAndVideoNoteMessages() },
+    PrivacySettingDef("messages", "消息", requiresPremium = true) { TdApi.UserPrivacySettingAllowUnpaidMessages() },
     PrivacySettingDef("music", "音乐") { TdApi.UserPrivacySettingShowProfileAudio() },
     PrivacySettingDef("gifts", "礼物") { TdApi.UserPrivacySettingAutosaveGifts() },
 )
@@ -472,8 +492,8 @@ private fun PrivacySettingPage(
         Text(
             text = when (def.key) {
                 "calls" -> "注意：本 App 暂无通话功能，这里只设置规则，通话本身即将推出。"
-                "voice" -> "注意：本 App 暂无语音消息录制与播放，这里只设置规则，语音功能即将推出。"
-                "messages" -> "注意：本 App 暂无付费消息功能，这里只设置规则。"
+                "voice" -> "⭐ 需要 Telegram Premium：语音消息的隐私设置需要开通 Premium 才能更改；当前账号没有 Premium，改了可能被服务端拒绝——被拒绝时这里会显示服务端的原话，不会静默失败。本 App 暂无语音消息录制与播放，这里只设置规则。"
+                "messages" -> "⭐ 需要 Telegram Premium：消息的隐私设置需要开通 Premium 才能更改；当前账号没有 Premium，改了可能被服务端拒绝——被拒绝时这里会显示服务端的原话，不会静默失败。本 App 暂无付费消息功能，这里只设置规则。"
                 else -> ""
             },
             style = MaterialTheme.typography.bodySmall,

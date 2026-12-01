@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.FreeTranslator
 import com.chan.telepilot.tdlib.TdLibManager
 import com.chan.telepilot.tdlib.Translator
@@ -48,6 +49,8 @@ class TelePilotApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 0.2.15：闪退捕获最先装（后面的初始化再崩也能记下来）。
+        CrashLogger.install(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) { startedActivities++ }
             override fun onActivityStopped(activity: Activity) {

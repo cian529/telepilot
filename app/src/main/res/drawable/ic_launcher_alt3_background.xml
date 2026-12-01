@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 0.2.15：星星图标去黑底——背景层本身就是一颗占满 108dp 视口的大球
+     （蓝紫斜向渐变 + 顶部高光，颜色取自旧版球面采样），启动器无论套圆形
+     还是圆角遮罩，裁出来的都是一颗完整的球，没有黑底。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M54,0 a54,54 0 1,0 0.1,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="108"
+                android:startY="0"
+                android:endX="0"
+                android:endY="108">
+                <item android:offset="0" android:color="#4B2188" />
+                <item android:offset="0.35" android:color="#43359D" />
+                <item android:offset="0.7" android:color="#2647AC" />
+                <item android:offset="1" android:color="#0E1F7C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 顶部高光：让球面有弧度感 -->
+    <path android:pathData="M54,0 a54,54 0 1,0 0.1,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="41"
+                android:centerY="34"
+                android:gradientRadius="58">
+                <item android:offset="0" android:color="#29FFFFFF" />
+                <item android:offset="1" android:color="#00FFFFFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

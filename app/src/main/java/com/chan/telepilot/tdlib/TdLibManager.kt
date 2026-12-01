@@ -3,6 +3,7 @@ package com.chan.telepilot.tdlib
 import android.content.Context
 import com.chan.telepilot.data.AccountStore
 import com.chan.telepilot.data.TdLibAccount
+import com.chan.telepilot.diagnostics.CrashLogger
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -148,21 +149,29 @@ class TdLibManager(context: Context) {
                     databaseDir = File(appContext.filesDir, "tdlib-$accountId"),
                 )
                 scope.launch {
+                    // 0.2.15：更新处理里抛异常不能悄悄杀掉这个收集器（SupervisorJob
+                    // 下只死这一个协程，账号信息/名称颜色表再也不更新），逐条接住记日志。
                     impl.updates.collect { update ->
-                        if (update is TdApi.UpdateAuthorizationState &&
-                            update.authorizationState is TdApi.AuthorizationStateReady
-                        ) {
-                            fillAccountInfo(accountId, impl)
-                        }
-                        // 0.2.7：名称颜色表只收激活账号的（多账号切换时别串）。
-                        if (accountId == _activeAccountId.value) {
-                            if (update is TdApi.UpdateAccentColors) {
-                                _accentColors.value = update.colors?.toList() ?: emptyList()
+                        try {
+                            if (update is TdApi.UpdateAuthorizationState &&
+                                update.authorizationState is TdApi.AuthorizationStateReady
+                            ) {
+                                fillAccountInfo(accountId, impl)
                             }
-                            if (update is TdApi.UpdateProfileAccentColors) {
-                                _profileAccentColors.value =
-                                    update.colors?.toList() ?: emptyList()
+                            // 0.2.7：名称颜色表只收激活账号的（多账号切换时别串）。
+                            if (accountId == _activeAccountId.value) {
+                                if (update is TdApi.UpdateAccentColors) {
+                                    _accentColors.value = update.colors?.toList() ?: emptyList()
+                                }
+                                if (update is TdApi.UpdateProfileAccentColors) {
+                                    _profileAccentColors.value =
+                                        update.colors?.toList() ?: emptyList()
+                                }
                             }
+                        } catch (e: Exception) {
+                            CrashLogger.log(
+                                "TdLibManager updates threw: ${e::class.simpleName}: ${e.message}",
+                            )
                         }
                     }
                 }
