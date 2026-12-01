@@ -127,6 +127,7 @@ import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.data.LinkPreviewData
 import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.tdlib.TdLibClient
@@ -293,10 +294,21 @@ fun ChatScreen(
     // 里读到的是离开那一刻的最新值。
     DisposableEffect(chatId) {
         onDispose {
-            val seen = readUpToId
+            // 0.2.30：离开时落盘“实际见过的最大 id”——readUpToId 与当前最新取大，
+            // 不再只写 readUpToId（它可能被旧 entryLatestId 卡住）；同时补一次
+            // 标读（走 markScope，活过本页销毁），入口/拉到底/离开三处标读至少
+            // 有一处能把服务端水位推到最新。messages 是 State，dispose 时读到
+            // 的是离开那一刻的最新值（与 readUpToId 同理）。
+            val liveNewest = messages.lastOrNull()?.id ?: 0L
+            val seen = maxOf(readUpToId, liveNewest)
             if (seen > 0L) {
-                settings.setLastViewedMessageId(chatId, seen)
-                Log.d("ChatRead", "leave chat=$chatId persist lastViewed=$seen")
+                val stored = settings.getLastViewedMessageId(chatId)
+                if (seen > stored) {
+                    settings.setLastViewedMessageId(chatId, seen)
+                }
+                Log.d("ChatRead", "leave chat=$chatId persist lastViewed=$seen stored=$stored")
+                CrashLogger.log("ChatRead leave chat=$chatId lastViewed=$seen stored=$stored")
+                repository.markChatRead(chatId, seen)
             }
         }
     }
@@ -316,11 +328,13 @@ fun ChatScreen(
             "ChatRead",
             "enter chat=$chatId divider=$unreadDividerId lastViewed=$lastViewed",
         )
+        CrashLogger.log("ChatRead enter chat=$chatId divider=$unreadDividerId lastViewed=$lastViewed")
         if (unreadDividerId != 0L && unreadDividerId < lastViewed) {
             Log.d(
                 "ChatRead",
                 "enter chat=$chatId stale divider $unreadDividerId < $lastViewed, clear to 0",
             )
+            CrashLogger.log("ChatRead enter chat=$chatId stale divider $unreadDividerId < $lastViewed, clear to 0")
             unreadDividerId = 0L
         }
         // 0.2.27：已读水位从进对话时的水位开始（没未读就是 0，角标恒 0）。
@@ -429,30 +443,45 @@ fun ChatScreen(
             initialScrollDone = true
             return@LaunchedEffect
         }
-        // 防空转：连续 3 次翻页都没带来新消息（报错/超时），先滚到分割线
-        // （或底），别一直刷服务器。
+        // 0.2.30：翻页受挫（报错/超时/同步未完成）时绝不提前落点——旧逻辑连续 3 次
+        // 没进展就滚到“已加载窗口的底部”（分割线不在窗口里时就是 displayItems
+        // 末尾），那是随机中间位置：每次加载时序不同，第二次进来落点每次都不一样，
+        // 且 initialScrollDone=true 后再也不重试。改成退避重试：3 次以内等 1 秒
+        // 再拉下一页（effect 重启会取消这次 delay，不会卡死）；连续 6 次仍无进展
+        // （服务器/同步确实卡住）才兜底滚一次并记诊断日志。真到头由上面的
+        // isHistoryExhausted 分支处理（全量已加载，落点是确定的）。
         if (messages.size == initialPagedSize) {
             initialPagingStall++
         } else {
             initialPagingStall = 0
             initialPagedSize = messages.size
         }
-        if (initialPagingStall >= 3) {
+        if (initialPagingStall >= 6) {
             val dividerIndex = displayItems.indexOfFirst { it is DisplayItem.UnreadDivider }
             val targetIndex = if (dividerIndex >= 0) dividerIndex else displayItems.size - 1
             if (targetIndex >= 0) {
                 listState.scrollToItem(targetIndex)
             }
             initialScrollDone = true
+            CrashLogger.log(
+                "ChatRead scroll chat=$chatId STALL fallback dividerIdx=$dividerIndex " +
+                    "size=${displayItems.size} stall=$initialPagingStall",
+            )
             return@LaunchedEffect
+        }
+        if (initialPagingStall >= 3) {
+            delay(1_000L)
         }
         repository.loadMoreHistory(chatId)
     }
-    // 0.2.26：角标右边界——进对话时最后一条消息的 id，messages 首次非空时记一次，
-    // 之后不再变（往上翻页只 prepend 更旧的消息，lastOrNull 不变；进对话后新到
-    // 的消息不算未读，由 markChatRead 清）。
+    // 0.2.26：角标右边界——进对话时最后一条消息的 id。
+    // 0.2.30：原来只在 messages 首次非空记一次、之后不再变；首载页的最新 id
+    // 反映的是 TDLib 当时已同步到的最新，群正同步/新消息陆续到达时锁存值偏旧
+    // （可等于甚至小于分割线），拉到底写 lastViewed、入口兜底严格 < 都被它卡住。
+    // 改成单调取大：新消息到达就跟上去，只增不减（往上翻页只 prepend 更旧的
+    // 消息，lastOrNull 不变，不会回退）。
     LaunchedEffect(lastMessageId) {
-        if (entryLatestId == 0L && lastMessageId != null) {
+        if (lastMessageId != null && lastMessageId > entryLatestId) {
             entryLatestId = lastMessageId
         }
     }
@@ -1077,16 +1106,24 @@ fun ChatScreen(
         // 拉满、角标 0，是对的（都看得见就是都读了）；落在分割线时没到底，
         // 不会提前清零。
         LaunchedEffect(isAtBottom) {
-            if (isAtBottom && entryLatestId != 0L && entryLatestId > readUpToId) {
-                readUpToId = entryLatestId
-            }
-            // 0.2.29：拉到底 = 实际看到了最新一条，立刻落盘 lastViewed（不等
+            if (!isAtBottom) return@LaunchedEffect
+            // 0.2.30：拉到底 = 实际看到了最新一条，立刻落盘 lastViewed（不等
             // onDispose，进程被杀也不丢）；同时再调一次 markChatRead——这时
             // flow 里已有最新消息，服务端水位也推到最新，第二次进来直接无未读。
-            if (isAtBottom && entryLatestId != 0L) {
-                settings.setLastViewedMessageId(chatId, entryLatestId)
-                repository.markChatRead(chatId)
+            // 目标 id 取当时最新（lastMessageId）、锁存值与水位的三者最大，
+            // 不再只信 entryLatestId（它可能锁存在同步滞后的旧值上）；写盘只增
+            // 不减；mark 带上已见最新 id 作下限（见 markChatReadAwait）。
+            val newestId = maxOf(lastMessageId ?: 0L, entryLatestId, readUpToId)
+            if (newestId == 0L) return@LaunchedEffect
+            if (newestId > readUpToId) {
+                readUpToId = newestId
             }
+            val stored = settings.getLastViewedMessageId(chatId)
+            if (newestId > stored) {
+                settings.setLastViewedMessageId(chatId, newestId)
+            }
+            CrashLogger.log("ChatRead bottom chat=$chatId lastViewed=$newestId stored=$stored")
+            repository.markChatRead(chatId, newestId)
         }
         AnimatedVisibility(
             visible = jumpButtonVisible,

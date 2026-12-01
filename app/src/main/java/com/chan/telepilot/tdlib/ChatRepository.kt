@@ -73,6 +73,12 @@ class ChatRepository(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // 0.2.30：标读专用域——close() 不取消它。标读（入口/拉到底/离开时）必须活过
+    // 对话页销毁：用户回主页瞬间 ChatScreen 销毁、close() 取消 scope，正在途的
+    // ViewMessages 会被静默取消（sendAwait 是 suspendCancellableCoroutine，
+    // 取消即丢、无重试无日志），服务端水位钉在旧值，第二次进来又落回旧分割线。
+    // markScope 只跑短命的标读任务，跑完即走，不常驻；随仓库实例一起回收。
+    private val markScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val stateMutex = Mutex()
 
     private val _chats = MutableStateFlow<List<ChatItem>>(emptyList())
@@ -243,6 +249,7 @@ class ChatRepository(
     fun close() {
         updatesJob.cancel()
         scope.cancel()
+        // 注意：markScope 故意不取消（见上面注释）——回主页后标读还要跑完。
     }
 
     // ------------------------------------------------------------------ 对话列表
@@ -989,11 +996,19 @@ class ChatRepository(
      * 为准标（单 id 即够，max 语义，水位直接推到最新）；标完重取一次 GetChat
      * 核对 unreadCount==0，不为 0 重试一次；全程 Log.d("ChatRead")。
      * 本函数仍是 fire-and-forget 包装（调用点不动），核对与重试在挂起版里做。
+     *
+     * 0.2.30 补洞（回弹落点每次不一样的三条时序链）：
+     * ① 本包装原来走 repository.scope，ChatScreen 销毁时 close() 取消 scope，
+     * 回主页瞬间还在途的标读被静默取消，服务端水位不动——改走 markScope，
+     * close() 不取消它，标读活过对话页；② latestId 只取 GetChat.lastMessage，
+     * 同步滞后时会比用户实际看到的还旧、水位只推一半——取 max(服务端最新，
+     * 调用方传的已见最新 id)；③ 全程同时写 CrashLogger.log，失败有据可查。
      */
-    fun markChatRead(chatId: Long) {
+    fun markChatRead(chatId: Long, maxIdHint: Long = 0L) {
         val targetChatId = chatId
-        scope.launch {
-            markChatReadAwait(targetChatId)
+        val hint = maxIdHint
+        markScope.launch {
+            markChatReadAwait(targetChatId, hint)
         }
     }
 
@@ -1001,21 +1016,29 @@ class ChatRepository(
      * 0.2.29：可核对的标已读——返回 true 表示已亲眼确认服务端 unreadCount==0。
      * 调用方（入口 effect）不等它，滚动不被它拖慢；失败时兜底靠持久化的
      * lastViewed 水位（SettingsStore.getLastViewedMessageId），不靠它重试到天荒地老。
+     * maxIdHint（0.2.30）：调用方实际看到的最新消息 id 下限，防 GetChat.lastMessage
+     * 同步滞后（见 markChatRead 的 0.2.30 注释）。
      */
-    suspend fun markChatReadAwait(chatId: Long): Boolean {
+    suspend fun markChatReadAwait(chatId: Long, maxIdHint: Long = 0L): Boolean {
+        var lastAfterUnread = -1
+        var lastAfterWatermark = -1L
         repeat(2) { attempt ->
             val before = fetchChat(chatId)
             if (before == null) {
                 Log.d("ChatRead", "mark chat=$chatId attempt=$attempt fetchChat=null, retry")
+                CrashLogger.log("ChatRead mark chat=$chatId attempt=$attempt fetchChat=null")
                 return@repeat
             }
             val beforeUnread = before.unreadCount
             val beforeWatermark = before.lastReadInboxMessageId
-            val latestId = before.lastMessage?.id ?: 0L
+            // 0.2.30：latestId 取 GetChat.lastMessage 与 UI 实际看到的最新 id 的
+            // 最大值——TDLib 同步滞后时 GetChat 的 lastMessage 可能比用户已看到的
+            // 还旧，只按它标会把水位推到一半，分割线移到随机中间位置。
+            val latestId = maxOf(before.lastMessage?.id ?: 0L, maxIdHint)
             Log.d(
                 "ChatRead",
                 "mark chat=$chatId attempt=$attempt before unread=$beforeUnread " +
-                    "watermark=$beforeWatermark latest=$latestId",
+                    "watermark=$beforeWatermark latest=$latestId hint=$maxIdHint",
             )
             if (latestId == 0L) {
                 // 空对话：没东西可标，算已读。
@@ -1026,14 +1049,24 @@ class ChatRepository(
             val after = fetchChat(chatId)
             val afterUnread = after?.unreadCount ?: -1
             val afterWatermark = after?.lastReadInboxMessageId ?: -1L
+            lastAfterUnread = afterUnread
+            lastAfterWatermark = afterWatermark
             Log.d(
                 "ChatRead",
                 "mark chat=$chatId attempt=$attempt viewOk=$ok " +
                     "after unread=$afterUnread watermark=$afterWatermark",
             )
+            CrashLogger.log(
+                "ChatRead mark chat=$chatId attempt=$attempt viewOk=$ok " +
+                    "afterUnread=$afterUnread watermark=$afterWatermark",
+            )
             if (ok && afterUnread == 0) return true
         }
         Log.d("ChatRead", "mark chat=$chatId FAILED after 2 attempts")
+        CrashLogger.log(
+            "ChatRead mark chat=$chatId FAILED after 2 attempts " +
+                "lastUnread=$lastAfterUnread lastWatermark=$lastAfterWatermark",
+        )
         return false
     }
 
