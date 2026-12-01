@@ -10,6 +10,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -99,6 +100,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
@@ -108,6 +110,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -209,6 +212,9 @@ fun ChatScreen(
     // remember(chatId)：换对话时清掉，别把上一个对话的水位带过来。
     var unreadDividerId by remember(chatId) { mutableStateOf(0L) }
     var dividerLoaded by remember(chatId) { mutableStateOf(false) }
+    // 0.2.19：一键到底按钮的未读角标——进对话时的未读数（chat.unreadCount）。
+    // remember(chatId)：换对话时清掉，别把上一个对话的未读数带过来。
+    var entryUnreadCount by remember(chatId) { mutableStateOf(0) }
     var initialScrollDone by remember(chatId) { mutableStateOf(false) }
     // 列表项 = 消息 +（有未读时）第一条未读消息前的分割线。
     val displayItems: List<DisplayItem> = remember(messages, unreadDividerId) {
@@ -258,6 +264,8 @@ fun ChatScreen(
         // 0.2.14：先取未读水位（GetChat 的 lastReadInboxMessageId），再 markChatRead——
         // 反过来水位变最新，分割线没处放。取完立刻记 dividerLoaded，首次滚动等它。
         unreadDividerId = repository.loadUnreadDividerId(chatId)
+        // 0.2.19：角标未读数必须在 markChatRead 之前取——mark 完服务端未读就变 0。
+        entryUnreadCount = repository.loadUnreadCount(chatId)
         dividerLoaded = true
         repository.loadHistory(chatId)
         repository.loadReadState(chatId)
@@ -747,10 +755,12 @@ fun ChatScreen(
             }
             // 0.2.7：链接点按走“应用内浏览器”开关（见 LinkHelper），包住整个消息列。
             LinkUriHandlerProvider(settings) {
+            // 0.2.19：一键到底按钮——消息列包一层 Box，按钮贴 Box 右下角（输入框上方），照官方。
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
                 // 0.2.4：消息列左右留边、整体往中间收（官方样式），气泡不贴屏幕边。
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 itemsIndexed(displayItems, key = { _, item ->
@@ -878,6 +888,67 @@ fun ChatScreen(
                     } // AnimatedVisibility（0.2.5 消息进场动画）
                 }
             }
+            // 0.2.19：一键到底按钮（照官方）：没滚到底时出现（canScrollForward），
+            // 点一下滚到最后一条；未读数 >0 时顶上挂蓝色角标（进对话时的未读数）。
+            // 下标守卫同 0.2.16：列表为空（size - 1 = -1）时不滚。
+            val showScrollDown = listState.canScrollForward
+            AnimatedVisibility(
+                visible = showScrollDown,
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 16.dp),
+                enter = fadeIn(animationSpec = tween(200)),
+                exit = fadeOut(animationSpec = tween(200)),
+            ) {
+                // 外层 Box 不裁剪：角标要探出按钮顶边（官方样式），不能放在 clip 里面。
+                // 点按放在内层圆形按钮上，水波纹才是圆的；角标只是信息展示，不用点。
+                Box(
+                    modifier = Modifier.size(56.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier.size(56.dp)
+                            .shadow(4.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable {
+                                scope.launch {
+                                    val lastIndex = displayItems.size - 1
+                                    if (lastIndex >= 0) {
+                                        listState.animateScrollToItem(lastIndex)
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Default.KeyboardArrowDown,
+                            contentDescription = "到底部",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    if (entryUnreadCount > 0) {
+                        Box(
+                            modifier = Modifier.align(Alignment.TopCenter)
+                                .offset(y = (-10).dp)
+                                .background(
+                                    MaterialTheme.colorScheme.primary,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (entryUnreadCount > 999) "999+" else entryUnreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+            } // Box（一键到底按钮的定位容器，0.2.19）
             } // LinkUriHandlerProvider（0.2.7）
         }
     }

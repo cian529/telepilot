@@ -155,6 +155,14 @@ class ChatRepository(
         return chat.lastReadInboxMessageId
     }
 
+    /**
+     * 0.2.19：一键到底按钮角标用的进对话未读数（GetChat.unreadCount）。
+     * 必须在 markChatRead 之前调——mark 完未读就清 0 了，角标取不到。
+     */
+    suspend fun loadUnreadCount(chatId: Long): Int {
+        return fetchChat(chatId)?.unreadCount ?: 0
+    }
+
     /** 每个打开过的对话一条消息流（正序展示，id 升序）。 */
     private val messageFlows = ConcurrentHashMap<Long, MutableStateFlow<List<ChatMessage>>>()
     /** GetChat 拿到的原始 Chat，供头像/未读/最后消息 id 等复用。 */
