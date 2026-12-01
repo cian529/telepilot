@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.data.ChatItem
+import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.ui.AccountsScreen
 import com.chan.telepilot.ui.ChatListScreen

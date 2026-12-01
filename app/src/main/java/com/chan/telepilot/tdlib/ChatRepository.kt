@@ -150,9 +150,11 @@ class ChatRepository(private val client: TdLibClient) {
      * 拉对话列表（0.2.5：chatList 参数化，默认主列表；传 ChatListFolder(id)
      * 就是该文件夹的对话，首页文件夹 chips 用）。
      * 注意：这里只换列表来源，消息历史加载逻辑一字不动。
+     * 参数名叫 list 不叫 chatList——apply 里同名会把赋值打到 val 参数上
+     * （0.2.4/0.2.5 的老坑：receiver 字段与参数同名时 LHS 解析到参数）。
      */
-    fun loadChats(chatList: TdApi.ChatList = TdApi.ChatListMain()) {
-        val targetList = chatList
+    fun loadChats(list: TdApi.ChatList = TdApi.ChatListMain()) {
+        val targetList = list
         scope.launch {
             val result = sendAwait(
                 TdApi.GetChats().apply {

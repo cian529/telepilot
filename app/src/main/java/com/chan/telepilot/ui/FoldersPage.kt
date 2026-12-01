@@ -186,9 +186,10 @@ fun FoldersPage(
     }
 
     val toEdit = editTarget
-    if (toEdit != null) {
+    val editRepo = repository
+    if (toEdit != null && editRepo != null) {
         EditFolderChatsDialog(
-            repository = repository,
+            repository = editRepo,
             folder = toEdit,
             chats = chats,
             onDismiss = { editTarget = null },
