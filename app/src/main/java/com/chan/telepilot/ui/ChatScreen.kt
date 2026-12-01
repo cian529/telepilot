@@ -743,7 +743,12 @@ fun ChatScreen(
             }
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        // 0.2.19：内容区外层改 Box——一键到底按钮贴内容区右下角（输入框上方，照官方），
+        // 须放在 Column 之外：按钮的 AnimatedVisibility 不能处在 ColumnScope 里，
+        // 否则 Kotlin 把它解析成 ColumnScope 扩展、在 Box/LazyColumn 嵌套里编不过
+        // （0.2.19 首版 CI 失败实证）；消息列仍在 Column 里，0.2.5 的进场动画不受影响。
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Column(modifier = Modifier.fillMaxSize()) {
             // 0.2.4：置顶消息栏（顶栏下面一条，点它跳到那条消息）。
             val pinnedMessage = pinned
             if (pinnedMessage != null) {
@@ -755,12 +760,10 @@ fun ChatScreen(
             }
             // 0.2.7：链接点按走“应用内浏览器”开关（见 LinkHelper），包住整个消息列。
             LinkUriHandlerProvider(settings) {
-            // 0.2.19：一键到底按钮——消息列包一层 Box，按钮贴 Box 右下角（输入框上方），照官方。
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
                 // 0.2.4：消息列左右留边、整体往中间收（官方样式），气泡不贴屏幕边。
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 itemsIndexed(displayItems, key = { _, item ->
@@ -888,69 +891,70 @@ fun ChatScreen(
                     } // AnimatedVisibility（0.2.5 消息进场动画）
                 }
             }
-            // 0.2.19：一键到底按钮（照官方）：没滚到底时出现（canScrollForward），
-            // 点一下滚到最后一条；未读数 >0 时顶上挂蓝色角标（进对话时的未读数）。
-            // 下标守卫同 0.2.16：列表为空（size - 1 = -1）时不滚。
-            val showScrollDown = listState.canScrollForward
-            AnimatedVisibility(
-                visible = showScrollDown,
-                modifier = Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 16.dp),
-                enter = fadeIn(animationSpec = tween(200)),
-                exit = fadeOut(animationSpec = tween(200)),
+            } // LinkUriHandlerProvider（0.2.7）
+        } // Column（消息列）
+        // 0.2.19：一键到底按钮（照官方）：没滚到底时出现（canScrollForward），
+        // 点一下滚到最后一条；未读数 >0 时顶上挂蓝色角标（进对话时的未读数）。
+        // 下标守卫同 0.2.16：列表为空（size - 1 = -1）时不滚。
+        // 注意：它必须是外层 Box 的直接子项（ColumnScope 之外），否则
+        // AnimatedVisibility 会被解析成 ColumnScope 扩展、编不过（首版 CI 失败）。
+        AnimatedVisibility(
+            visible = listState.canScrollForward,
+            modifier = Modifier.align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 16.dp),
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(200)),
+        ) {
+            // 外层 Box 不裁剪：角标要探出按钮顶边（官方样式），不能放在 clip 里面。
+            // 点按放在内层圆形按钮上，水波纹才是圆的；角标只是信息展示，不用点。
+            Box(
+                modifier = Modifier.size(56.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                // 外层 Box 不裁剪：角标要探出按钮顶边（官方样式），不能放在 clip 里面。
-                // 点按放在内层圆形按钮上，水波纹才是圆的；角标只是信息展示，不用点。
                 Box(
-                    modifier = Modifier.size(56.dp),
+                    modifier = Modifier.size(56.dp)
+                        .shadow(4.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .clickable {
+                            scope.launch {
+                                val lastIndex = displayItems.size - 1
+                                if (lastIndex >= 0) {
+                                    listState.animateScrollToItem(lastIndex)
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
+                    Icon(
+                        Icons.Default.KeyboardArrowDown,
+                        contentDescription = "到底部",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                if (entryUnreadCount > 0) {
                     Box(
-                        modifier = Modifier.size(56.dp)
-                            .shadow(4.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .clickable {
-                                scope.launch {
-                                    val lastIndex = displayItems.size - 1
-                                    if (lastIndex >= 0) {
-                                        listState.animateScrollToItem(lastIndex)
-                                    }
-                                }
-                            },
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .offset(y = (-10).dp)
+                            .background(
+                                MaterialTheme.colorScheme.primary,
+                                RoundedCornerShape(10.dp),
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Default.KeyboardArrowDown,
-                            contentDescription = "到底部",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(28.dp),
+                        Text(
+                            text = if (entryUnreadCount > 999) "999+" else entryUnreadCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
                         )
-                    }
-                    if (entryUnreadCount > 0) {
-                        Box(
-                            modifier = Modifier.align(Alignment.TopCenter)
-                                .offset(y = (-10).dp)
-                                .background(
-                                    MaterialTheme.colorScheme.primary,
-                                    RoundedCornerShape(10.dp),
-                                )
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = if (entryUnreadCount > 999) "999+" else entryUnreadCount.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                        }
                     }
                 }
             }
-            } // Box（一键到底按钮的定位容器，0.2.19）
-            } // LinkUriHandlerProvider（0.2.7）
         }
+        } // Box（0.2.19：内容区外层，一键到底按钮的定位容器）
     }
 
     // 0.2.8：长按消息的操作菜单（回复/复制/转发/删除/编辑/置顶）。
