@@ -527,12 +527,10 @@ fun ChatScreen(
         return
     }
 
-    // 0.2.27：背景单独一层画在 Scaffold 底下（ChatBackgroundLayer，graphicsLayer
-    // 位移，不重栅格化）；Scaffold 保持透明，背景从底下透出来。
-    Box(modifier = Modifier.fillMaxSize()) {
-        ChatBackgroundLayer(background, listState, animEnabled, Modifier.fillMaxSize())
+    // 0.2.28：壁纸改回静态（用户定：取消壁纸动态）——背景直接画在 Scaffold 上，
+    // 不再另起一层、不再动；Scaffold 保持透明。
     Scaffold(
-        modifier = Modifier.fillMaxSize().imePadding(),
+        modifier = Modifier.fillMaxSize().imePadding().chatBackground(background),
         containerColor = Color.Transparent,
         topBar = {
             // 0.2.3：顶栏透明，露出聊天背景——整屏一个色，别像 0.2.2 那样顶上一块纯黑。
@@ -1084,7 +1082,6 @@ fun ChatScreen(
         }
         } // Box（0.2.19：内容区外层，一键到底按钮的定位容器）
     }
-    } // Box（0.2.27：背景层容器）
 
     // 0.2.8：长按消息的操作菜单（回复/复制/转发/删除/编辑/置顶）。
     val pressed = longPressMessage
@@ -2851,10 +2848,6 @@ private fun ThreadScreen(
     // 0.2.8：纯黑主题透传给气泡（和主对话页一致）。
     val themeMode by settings.themeMode.collectAsState()
     val pureBlack = themeMode == "pureblack"
-    // 0.2.14：动态壁纸开关（和主对话页一致：动画总开关 + 省电模式视为关）。
-    val animationsEnabled by settings.animationsEnabled.collectAsState()
-    val powerSaver by settings.powerSaver.collectAsState()
-    val animEnabled = animationsEnabled && !powerSaver
     val messages by repository.messagesFor(chatId).collectAsState()
     var loaded by remember { mutableStateOf<List<ChatMessage>?>(null) }
     var input by remember { mutableStateOf("") }
@@ -2880,11 +2873,9 @@ private fun ThreadScreen(
         }
     }
 
-    // 0.2.27：背景单独一层画在 Scaffold 底下（同主对话页）。
-    Box(modifier = Modifier.fillMaxSize()) {
-        ChatBackgroundLayer(background, listState, animEnabled, Modifier.fillMaxSize())
+    // 0.2.28：壁纸改回静态（同主对话页）——背景直接画在 Scaffold 上。
     Scaffold(
-        modifier = Modifier.fillMaxSize().imePadding(),
+        modifier = Modifier.fillMaxSize().imePadding().chatBackground(background),
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
@@ -3014,7 +3005,6 @@ private fun ThreadScreen(
             }
         }
     }
-    } // Box（0.2.27：背景层容器）
 }
 
 /**
