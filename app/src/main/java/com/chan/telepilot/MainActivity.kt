@@ -105,7 +105,9 @@ import kotlinx.coroutines.launch
  *   WaitCode → 验证码屏，WaitPassword → 两步验证密码屏。
  * - 登录三屏不进返回栈，由 authState 派生；系统返回键在登录流程内
  *   用 loginOverride 回退一层（验证码→手机号，密码→验证码），
- *   再按返回就退出应用。
+ *   手机号屏有已登录账号可回时回旧账号（删掉没登上的空账号），
+ *   没有可回的账号（首登）时再按返回就退出应用。
+ *   登录页的“切换账号”打开账号列表（独立于返回栈），任选账号切回。
  * - 返回栈只放登录后的屏：Chat / Settings / Accounts。
  * - 主题按 settings.themeMode 传 darkTheme（system→跟随系统，light→false，
  *   dark→true，pureblack→true + pureBlack=true 纯黑）。
@@ -242,6 +244,8 @@ private fun MainContent(app: TelePilotApp) {
 
     val activeId by manager.activeAccountId.collectAsState()
     val client = activeId?.let { manager.clientFor(it) }
+    // 0.2.18：登录页逃生要看账号列表（有没有别的已登录账号可回）。
+    val accounts by manager.accounts.collectAsState()
 
     // client 为空只可能发生在启动瞬间；给一个兜底流，保证 collectAsState 的调用点固定。
     val fallbackAuthState = remember { MutableStateFlow<AuthState>(AuthState.WaitingParameters) }
@@ -253,6 +257,9 @@ private fun MainContent(app: TelePilotApp) {
     var selectedTab by remember { mutableStateOf(MainTab.Chats) }
     // 登录流程内的返回覆盖：null 表示按 authState 派生，否则强制显示该登录屏。
     var loginOverride by remember { mutableStateOf<Screen?>(null) }
+    // 0.2.18：登录页打开的账号列表（独立于 backStack——authState 非 Ready 时
+    // backStack 会被清空，登录页的账号入口不能走它；Ready 后自动关掉）。
+    var showLoginAccounts by remember { mutableStateOf(false) }
 
     // 浮动导航的未读角标：单独一个 ChatRepository 拉对话列表求未读总数
     // （ChatListScreen 内部也有自己的仓库实例，各自订阅更新，互不干扰）。
@@ -381,7 +388,11 @@ private fun MainContent(app: TelePilotApp) {
             selectedTab = MainTab.Chats
         }
         when (authState) {
-            is AuthState.Ready -> loginOverride = null
+            is AuthState.Ready -> {
+                loginOverride = null
+                // 0.2.18：切到已登录账号即 Ready，登录页的账号列表自动关掉回主页。
+                showLoginAccounts = false
+            }
             is AuthState.WaitPhoneNumber -> loginOverride = null
             else -> {}
         }
@@ -391,6 +402,8 @@ private fun MainContent(app: TelePilotApp) {
         backStack.clear()
         selectedTab = MainTab.Chats
         loginOverride = null
+        // 0.2.18：切账号后登录页账号列表也关掉（新账号的屏由它的 authState 派生）。
+        showLoginAccounts = false
     }
 
     BackHandler(enabled = backStack.isNotEmpty()) {
@@ -406,11 +419,22 @@ private fun MainContent(app: TelePilotApp) {
     ) {
         loginOverride = Screen.LoginCode
     }
+    // 0.2.18：手机号屏的系统返回——有已登录账号可回时，回旧账号并删掉
+    // 这个没登上的空账号（escapeFromLogin）；没有可回的账号（首登）
+    // 不拦截，系统返回直接退出应用。之前这里没有拦截器，登录页是个死页。
+    val canEscapeLogin = authState is AuthState.WaitPhoneNumber &&
+        manager.canEscapeFromLogin()
+    BackHandler(
+        enabled = backStack.isEmpty() && loginOverride == null && canEscapeLogin,
+    ) {
+        manager.escapeFromLogin()
+    }
 
     val onAddAccount: () -> Unit = {
         manager.addAccount()
         backStack.clear()
         loginOverride = null
+        showLoginAccounts = false
     }
 
     if (client == null) {
@@ -447,6 +471,9 @@ private fun MainContent(app: TelePilotApp) {
         top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title)
         top is Screen.Settings -> ScreenTarget("settings", settingsSubPage = top.initialSubPage)
         top is Screen.Accounts -> ScreenTarget("accounts")
+        // 0.2.18：登录页打开的账号列表（未登录也能进，任选一个已登录账号
+        // 切回去，或添加新账号；不进 backStack，见 showLoginAccounts 注释）。
+        showLoginAccounts && authState !is AuthState.Ready -> ScreenTarget("loginAccounts")
         // 0.2.7：待分享内容（未指定目标聊天）——登录就绪且没有页面压在上面时弹出选择页。
         pendingShare != null && authState is AuthState.Ready -> ScreenTarget("share")
         authState is AuthState.Ready -> ScreenTarget("tab", tab = selectedTab)
@@ -514,6 +541,13 @@ private fun MainContent(app: TelePilotApp) {
             "accounts" -> AccountsScreen(
                 manager = manager,
                 onBack = { backStack.removeLast() },
+                onAddAccount = onAddAccount,
+            )
+            // 0.2.18：登录页的账号列表——点一行切账号（onBack 关掉本页，
+            // 新账号的屏由它的 authState 派生：已登录回主页，未登录进登录页）。
+            "loginAccounts" -> AccountsScreen(
+                manager = manager,
+                onBack = { showLoginAccounts = false },
                 onAddAccount = onAddAccount,
             )
             // 0.2.7：分享目标选择页（别的应用分享文字/图片进来、未指定目标聊天时）。
@@ -607,6 +641,18 @@ private fun MainContent(app: TelePilotApp) {
                 else -> LoginPhoneScreen(
                     client = client,
                     onPhoneSent = { loginOverride = null },
+                    // 0.2.18：登录页回退——有已登录账号可回才给返回键（回旧账号，
+                    // 删掉这个没登上的空账号）；有其他账号才给“切换账号”入口。
+                    onCancel = if (canEscapeLogin) {
+                        { manager.escapeFromLogin() }
+                    } else {
+                        null
+                    },
+                    onSwitchAccounts = if (accounts.any { it.id != activeId }) {
+                        { showLoginAccounts = true }
+                    } else {
+                        null
+                    },
                 )
             }
             else -> {

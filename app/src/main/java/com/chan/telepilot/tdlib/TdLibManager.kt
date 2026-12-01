@@ -82,12 +82,53 @@ class TdLibManager(context: Context) {
             phone = "",
             displayName = "新账号",
         )
+        // 0.2.18：切走之前记下正在用的账号——新账号登录页要有回退路。
+        // 记在 AccountStore 里（不只放内存）：用户在登录页杀掉 App 重进，
+        // start() 也能靠它/靠手机号判断回到已登录账号，而不是死在登录页。
+        accountStore.setReturnToId(_activeAccountId.value)
         accountStore.add(account)
         _accounts.value = accountStore.load()
         _activeAccountId.value = account.id
         accountStore.setActive(account.id)
         ensureClient(account.id).start()
         return account
+    }
+
+    /**
+     * 从登录页逃生（0.2.18）：切到另一个已登录过的账号。
+     * 适用：添加账号后停在登录页、点返回/取消，或重进 App 时当前账号
+     * 是个从没登上过的空账号；也适用当前账号自己被登出（会话过期）
+     * 但还有别的已登录账号。成功返回 true（已切走，调用方直接走人）；
+     * 没有可切的账号返回 false（首登：调用方放行系统返回，退出应用）。
+     * 当前账号要是个从没登上过的空账号，回去后把它删掉（删它的
+     * tdlib-<id> 数据库目录，免得账号列表里一直挂个“新账号”幽灵）；
+     * 当前账号登上过（只是被登出了），留着不删——用户以后还可能登回来。
+     * 删的时候当前账号已经切走，removeAccount 不会再乱切指针。
+     */
+    fun escapeFromLogin(): Boolean {
+        val currentId = _activeAccountId.value ?: return false
+        val accounts = accountStore.load()
+        val current = accounts.firstOrNull { it.id == currentId }
+        val targetId = accountStore.loadReturnToId()
+            ?.takeIf { id -> id != currentId && accounts.any { it.id == id } }
+            ?: accounts.firstOrNull { it.id != currentId && it.phone.isNotBlank() }?.id
+            ?: return false
+        accountStore.setReturnToId(null)
+        switchAccount(targetId)
+        if (current == null || current.phone.isBlank()) {
+            // 先切走再删空账号：removeAccount 见删的不是当前账号就不动指针。
+            removeAccount(currentId)
+        }
+        return true
+    }
+
+    /** 登录页能不能逃生（MainActivity 据此决定要不要拦截系统返回键）。 */
+    fun canEscapeFromLogin(): Boolean {
+        val currentId = _activeAccountId.value ?: return false
+        val accounts = accountStore.load()
+        return accountStore.loadReturnToId()
+            ?.takeIf { id -> id != currentId && accounts.any { it.id == id } } != null ||
+            accounts.any { it.id != currentId && it.phone.isNotBlank() }
     }
 
     fun switchAccount(id: String) {
@@ -129,9 +170,29 @@ class TdLibManager(context: Context) {
         }
         val stored = accountStore.load()
         _accounts.value = stored
-        val active = accountStore.loadActiveId()
+        val storedActive = accountStore.loadActiveId()
             ?.takeIf { id -> stored.any { it.id == id } }
-            ?: stored.firstOrNull()?.id
+        // 0.2.18：启动恢复——当前指针要是个从没登上过的空账号（手机号为空），
+        // 而列表里有已登录过的账号（手机号非空），优先回到已登录账号。
+        // 覆盖“在登录页杀掉 App 重进死在登录页”：旧会话的 tdlib-<id>
+        // 数据库目录还在（只有 removeAccount 会删），切回去即 Ready，不用重登。
+        // 空账号留在列表里不删：用户可能还想接着加它，点它会再进登录页，
+        // 那时返回键已能逃生（escapeFromLogin）。
+        val active = if (storedActive != null &&
+            stored.firstOrNull { it.id == storedActive }?.phone.isNullOrBlank() == true
+        ) {
+            // 当前指针是个从没登上过的空账号：先回 addAccount 时记下的
+            // 那个账号（须还在列表里且登上过），没有再取第一个已登录账号。
+            accountStore.loadReturnToId()
+                ?.takeIf { id ->
+                    id != storedActive &&
+                        stored.any { it.id == id && it.phone.isNotBlank() }
+                }
+                ?: stored.firstOrNull { it.phone.isNotBlank() }?.id
+                ?: storedActive
+        } else {
+            storedActive ?: stored.firstOrNull()?.id
+        }
         if (active == null) {
             addAccount()
         } else {

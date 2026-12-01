@@ -25,6 +25,17 @@ class AccountStore(context: Context) {
 
     fun loadActiveId(): String? = prefs.getString(KEY_ACTIVE_ID, null)
 
+    /**
+     * 添加账号前正在用的账号 id（0.2.18，登录页回退用）。
+     * addAccount() 切到新账号之前记下它；escapeFromLogin() 成功/失败
+     * 后都清掉。单独一个 key：别和账号列表放一起，免得解析错位。
+     */
+    fun loadReturnToId(): String? = prefs.getString(KEY_RETURN_TO_ID, null)
+
+    fun setReturnToId(id: String?) {
+        prefs.edit().putString(KEY_RETURN_TO_ID, id).apply()
+    }
+
     fun save(accounts: List<TdLibAccount>, activeId: String?) {
         val raw = accounts.joinToString(RECORD_SEP.toString()) { account ->
             listOf(account.id, account.phone, account.displayName)
@@ -75,6 +86,7 @@ class AccountStore(context: Context) {
     companion object {
         private const val KEY_ACCOUNTS = "accounts"
         private const val KEY_ACTIVE_ID = "active_id"
+        private const val KEY_RETURN_TO_ID = "return_to_account_id"
         private const val FIELD_SEP = '\u0001'
         private const val RECORD_SEP = '\u0002'
     }

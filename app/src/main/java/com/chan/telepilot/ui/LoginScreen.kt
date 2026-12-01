@@ -1,20 +1,35 @@
 package com.chan.telepilot.ui
 
+import android.content.Context
+import android.telephony.TelephonyManager
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,12 +41,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.ui.theme.appBackground
+import java.util.Locale
 
 /**
  * 登录三屏：手机号 → 验证码 → 两步验证密码。
@@ -40,10 +58,22 @@ import com.chan.telepilot.ui.theme.appBackground
  * 导航由 MainActivity 按 authState 决定，这里只负责发请求与展示。
  */
 
-/** 手机号屏：+86/+1 区号选择 + 手机号输入 + 发送。发完调 onPhoneSent（清掉返回覆盖）。 */
+/** 手机号屏：国家/地区选择 + 手机号输入 + 发送。发完调 onPhoneSent（清掉返回覆盖）。
+ * 0.2.18：区号不再是 +86/+1 两个固定 chip，改成国家行点开完整国家列表
+ * （可搜索，带国旗+名称+区号，248 个国家，登录页与添加账号共用同一屏）；
+ * 默认国家按 SIM 卡国家 → 系统地区取，取不到回落 +86 中国。
+ * onCancel：有已登录账号可回时才传（点它回旧账号并删掉这个没登上的空账号）；
+ * onSwitchAccounts：有其他账号时才传（点它打开账号列表任选）。 */
 @Composable
-fun LoginPhoneScreen(client: TdLibClient, onPhoneSent: () -> Unit) {
-    var countryCode by remember { mutableStateOf("+86") }
+fun LoginPhoneScreen(
+    client: TdLibClient,
+    onPhoneSent: () -> Unit,
+    onCancel: (() -> Unit)? = null,
+    onSwitchAccounts: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    var country by remember { mutableStateOf(defaultCountry(context)) }
+    var showCountryPicker by remember { mutableStateOf(false) }
     var phone by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -63,24 +93,48 @@ fun LoginPhoneScreen(client: TdLibClient, onPhoneSent: () -> Unit) {
     LoginScaffold(
         title = "登录 Telegram",
         subtitle = "输入手机号，Telegram 会把验证码发到该号码",
+        onCancel = onCancel,
+        onSwitchAccounts = onSwitchAccounts,
     ) {
         Text(
-            text = "区号",
+            text = "国家/地区",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row {
-            FilterChip(
-                selected = countryCode == "+86",
-                onClick = { countryCode = "+86" },
-                label = { Text("+86 中国") },
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outline,
+                    shape = RoundedCornerShape(4.dp),
+                )
+                .clickable { showCountryPicker = true }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = flagEmoji(country.iso),
+                style = MaterialTheme.typography.titleMedium,
             )
             Spacer(modifier = Modifier.size(12.dp))
-            FilterChip(
-                selected = countryCode == "+1",
-                onClick = { countryCode = "+1" },
-                label = { Text("+1 美国/加拿大") },
+            Text(
+                text = country.displayName(),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = country.dialCode,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.size(8.dp))
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = "选择国家/地区",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(modifier = Modifier.height(16.dp))
@@ -89,7 +143,7 @@ fun LoginPhoneScreen(client: TdLibClient, onPhoneSent: () -> Unit) {
             onValueChange = { phone = it },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("手机号") },
-            placeholder = { Text(if (countryCode == "+86") "13800000000" else "4155550000") },
+            placeholder = { Text(if (country.dialCode == "+86") "13800000000" else "4155550000") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         )
@@ -104,7 +158,7 @@ fun LoginPhoneScreen(client: TdLibClient, onPhoneSent: () -> Unit) {
                 val full = if (phone.trim().startsWith("+")) {
                     "+" + phone.trim().drop(1).filter { it.isDigit() }
                 } else {
-                    countryCode + digits
+                    country.dialCode + digits
                 }
                 localError = null
                 sending = true
@@ -125,7 +179,128 @@ fun LoginPhoneScreen(client: TdLibClient, onPhoneSent: () -> Unit) {
         }
         ErrorText(errorText)
     }
+
+    if (showCountryPicker) {
+        CountryPickerDialog(
+            current = country,
+            onPick = {
+                country = it
+                showCountryPicker = false
+            },
+            onDismiss = { showCountryPicker = false },
+        )
+    }
 }
+
+/** 国家选择器：全屏对话框，顶部搜索框 + 国家列表（国旗 + 名称 + 区号）。 */
+@Composable
+private fun CountryPickerDialog(
+    current: CountryInfo,
+    onPick: (CountryInfo) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val isZh = Locale.getDefault().language == "zh"
+    val filtered = remember(query) {
+        val q = query.trim().lowercase()
+        val sorted = ALL_COUNTRIES.sortedBy { if (isZh) it.nameZh else it.nameEn }
+        if (q.isEmpty()) {
+            sorted
+        } else {
+            sorted.filter { c ->
+                c.nameZh.contains(q, ignoreCase = true) ||
+                    c.nameEn.contains(q, ignoreCase = true) ||
+                    c.dialCode.contains(q) ||
+                    c.iso.equals(q, ignoreCase = true)
+            }
+        }
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.85f)
+                    .padding(16.dp),
+            ) {
+                Text(
+                    text = "选择国家/地区",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("搜索") },
+                    placeholder = { Text("国家名或区号，如 中国 / +86") },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "搜索",
+                        )
+                    },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    items(filtered, key = { it.iso }) { c ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(c) }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = flagEmoji(c.iso),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Spacer(modifier = Modifier.size(12.dp))
+                            Text(
+                                text = c.displayName(),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = c.dialCode,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (c.iso == current.iso) {
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "当前选择",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 默认国家：SIM 卡国家 → 系统地区 → 中国（+86）。simCountryIso 不需要权限。 */
+private fun defaultCountry(context: Context): CountryInfo {
+    val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+    val simIso = tm?.simCountryIso?.takeIf { it.isNotBlank() }
+    return countryByIso(simIso)
+        ?: countryByIso(Locale.getDefault().country)
+        ?: countryByIso("CN")
+        ?: ALL_COUNTRIES.first()
+}
+
+/** 展示用名称：系统中文就用中文名，否则英文名。 */
+private fun CountryInfo.displayName(): String =
+    if (Locale.getDefault().language == "zh") nameZh else nameEn
 
 /** 验证码屏：Telegram 登录验证码是 5 位数字（个别情况 6 位）。 */
 @Composable
@@ -254,6 +429,8 @@ fun LoginPasswordScreen(client: TdLibClient, onBack: () -> Unit) {
 private fun LoginScaffold(
     title: String,
     subtitle: String,
+    onCancel: (() -> Unit)? = null,
+    onSwitchAccounts: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Column(
@@ -263,6 +440,31 @@ private fun LoginScaffold(
             .statusBarsPadding()
             .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
+        // 0.2.18：登录页顶栏操作——有可回的账号时才出现返回键（回旧账号），
+        // 有其他账号时才出现“切换账号”（打开账号列表任选）；首登时两者
+        // 都没有，系统返回直接退出应用（不再是无路可走的死页）。
+        if (onCancel != null || onSwitchAccounts != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onCancel != null) {
+                    IconButton(onClick = onCancel) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                if (onSwitchAccounts != null) {
+                    TextButton(onClick = onSwitchAccounts) {
+                        Text("切换账号")
+                    }
+                }
+            }
+        }
         Text(
             text = "CianGram",
             style = MaterialTheme.typography.headlineSmall,
