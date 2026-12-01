@@ -90,6 +90,22 @@ data class AppText(
     val save: String,
     val delete: String,
     val back: String,
+    // 0.2.11：主页右上角 ⋮ 菜单（日间模式/联系人/通话/新建群组/我的收藏/切换账号）+ 新建群组。
+    val dayMode: String,
+    val nightMode: String,
+    val calls: String,
+    val newGroup: String,
+    val savedMessages: String,
+    val switchAccount: String,
+    val comingSoon: String,
+    val groupNameHint: String,
+    val selectMembers: String,
+    val noMembersSelected: String,
+    val groupNameEmpty: String,
+    val groupCreated: String,
+    val groupCreateFailed: String,
+    val openSavedFailed: String,
+    val addAccount: String,
 )
 
 private val ZH = AppText(
@@ -138,6 +154,21 @@ private val ZH = AppText(
     save = "保存",
     delete = "删除",
     back = "返回",
+    dayMode = "日间模式",
+    nightMode = "夜间模式",
+    calls = "通话",
+    newGroup = "新建群组",
+    savedMessages = "我的收藏",
+    switchAccount = "切换账号",
+    comingSoon = "即将推出",
+    groupNameHint = "群组名称",
+    selectMembers = "选择成员",
+    noMembersSelected = "请至少选择一位成员",
+    groupNameEmpty = "请填写群组名称",
+    groupCreated = "群组已创建",
+    groupCreateFailed = "创建群组失败",
+    openSavedFailed = "打开我的收藏失败",
+    addAccount = "添加账号",
 )
 
 private val EN = AppText(
@@ -186,6 +217,21 @@ private val EN = AppText(
     save = "Save",
     delete = "Delete",
     back = "Back",
+    dayMode = "Day mode",
+    nightMode = "Night mode",
+    calls = "Calls",
+    newGroup = "New Group",
+    savedMessages = "Saved Messages",
+    switchAccount = "Switch Account",
+    comingSoon = "Coming soon",
+    groupNameHint = "Group name",
+    selectMembers = "Choose members",
+    noMembersSelected = "Choose at least one member",
+    groupNameEmpty = "Enter a group name",
+    groupCreated = "Group created",
+    groupCreateFailed = "Failed to create group",
+    openSavedFailed = "Couldn't open Saved Messages",
+    addAccount = "Add account",
 )
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */

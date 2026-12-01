@@ -74,6 +74,11 @@ class SettingsStore(context: Context) {
     val themeMode: StateFlow<String> = _themeMode.asStateFlow()
     fun setThemeMode(mode: String) = putString("theme_mode", mode, _themeMode)
 
+    /** 0.2.11：日间/夜间切换时记住上一次的夜间模式（dark/pureblack，默认 dark），切回夜间时恢复它。 */
+    private val _themeNightMode = stringFlow("theme_night_mode", "dark")
+    val themeNightMode: StateFlow<String> = _themeNightMode.asStateFlow()
+    fun setThemeNightMode(mode: String) = putString("theme_night_mode", mode, _themeNightMode)
+
     private val _chatBackground = stringFlow("chat_background", "default")
     val chatBackground: StateFlow<String> = _chatBackground.asStateFlow()
     fun setChatBackground(value: String) = putString("chat_background", value, _chatBackground)
@@ -137,7 +142,7 @@ class SettingsStore(context: Context) {
     fun setChatListPreviewLines(lines: Int) =
         putInt("chat_list_preview_lines", if (lines == 3) 3 else 2, _chatListPreviewLines)
 
-    /** 应用图标：default（当前纸飞机）| alt1 | alt2（activity-alias 切换）。 */
+    /** 应用图标：default（雷达）| alt1 | alt2 | alt3（高级版星星，0.2.11）（activity-alias 切换）。 */
     private val _appIcon = stringFlow("app_icon", "default")
     val appIcon: StateFlow<String> = _appIcon.asStateFlow()
     fun setAppIcon(icon: String) = putString("app_icon", icon, _appIcon)

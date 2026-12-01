@@ -69,6 +69,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <!-- 0.2.11：高级版图标（流星 + 蓝紫渐变圆），做法同 alt1/alt2（192px PNG）。 -->
+        <activity-alias
+            android:name=".MainActivityAliasAlt3"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt3"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <!-- 0.2.8：后台服务常驻（通知页开关；dataSync 类型）。 -->
         <service
             android:name=".ui.KeepAliveService"

@@ -298,6 +298,33 @@ class ChatRepository(private val client: TdLibClient) {
     // ------------------------------------------------------------ 联系人与开聊（聊天列表 UI 用）
 
     /**
+     * 新建普通群组（0.2.11，TDLib 1.8.71 CreateNewBasicGroupChat，AAR + javap 核对过）：
+     * 成功返回 chatId（失败 null）。失败打日志（错误码 + 服务端原话），界面只 Toast
+     * “创建群组失败”。建完的群组本身不升级超级群组（官方也是先建普通群组再升级）。
+     */
+    suspend fun createBasicGroup(userIds: LongArray, title: String): Long? {
+        val result = sendAwait(
+            TdApi.CreateNewBasicGroupChat().apply {
+                this.userIds = userIds
+                this.title = title
+                this.messageAutoDeleteTime = 0
+            },
+        )
+        val created = result as? TdApi.CreatedBasicGroupChat
+        if (created == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "createBasicGroup failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+            return null
+        }
+        return created.chatId
+    }
+
+    /**
      * 打开/创建与某用户的私聊，返回 chatId；失败返回 null。
      * force=false：走网络请求建聊，拿到的 Chat 信息是准的（force=true 时除类型/标题/
      * 头像外都可能不准，见 TDLib 文档）。成功后顺手把对话写进列表。

@@ -2,6 +2,7 @@ package com.chan.telepilot.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -26,16 +27,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -125,6 +139,9 @@ fun ChatListScreen(
     client: TdLibClient,
     settings: SettingsStore,
     onOpenChat: (ChatItem) -> Unit,
+    // 0.2.11：右上角 ⋮ 菜单用——联系人跳底部导航联系人 tab，切换账号进账号管理页。
+    onOpenContacts: () -> Unit = {},
+    onOpenAccounts: () -> Unit = {},
 ) {
     val repository = remember(client) { ChatRepository(client) }
     DisposableEffect(repository) { onDispose { repository.close() } }
@@ -142,6 +159,18 @@ fun ChatListScreen(
     var longPressChat by remember { mutableStateOf<ChatItem?>(null) }
     var showArchived by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ChatItem?>(null) }
+    // 0.2.11：右上角 ⋮ 弹出菜单（官方 5 项 + 切换账号）与新建群组对话框。
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showNewGroup by remember { mutableStateOf(false) }
+    // 0.2.11：日间/夜间切换——当前是不是深色（system 跟系统走）与上一次的夜间模式。
+    val themeMode by settings.themeMode.collectAsState()
+    val nightMode by settings.themeNightMode.collectAsState()
+    val systemDark = isSystemInDarkTheme()
+    val isDark = when (themeMode) {
+        "light" -> false
+        "dark", "pureblack" -> true
+        else -> systemDark
+    }
     // 全局搜索结果（SearchChats + SearchPublicChats，防抖 300ms）。
     var globalResults by remember { mutableStateOf<List<ChatItem>?>(null) }
     LaunchedEffect(query) {
@@ -190,11 +219,12 @@ fun ChatListScreen(
         containerColor = Color.Transparent,
         topBar = {
             // 0.2.8：顶栏收紧——48dp 贴顶标题（照官方紧凑度），不用默认 64dp 的 TopAppBar。
+            // 0.2.11：右上角加 ⋮ 弹出菜单（官方 5 项 + 切换账号），标题占满剩余宽度。
             Column(modifier = Modifier.statusBarsPadding()) {
-                Box(
+                Row(
                     modifier = Modifier.fillMaxWidth().height(48.dp)
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // 0.2.9：标题必须写死颜色。0.2.8 换成自定义顶栏后不再经过 TopAppBar，
                     // TopAppBar 原来会把标题的 LocalContentColor 置成 onSurface；现在没有它，
@@ -204,7 +234,160 @@ fun ChatListScreen(
                         "CianGram",
                         style = HomeTopTitleStyle,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
                     )
+                    // 0.2.11：⋮ 菜单锚在按钮外的 Box 上（DropdownMenu 要找父级 Box 定位）。
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "更多",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                        ) {
+                            // 1. 日间/夜间：深色时显示“日间模式”（切过去），浅色时显示“夜间模式”。
+                            // 切到夜间恢复上一次的夜间模式（dark/pureblack，默认 dark）；切到日间
+                            // 前先把当前夜间模式记下来，下次切回不用重新选。
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isDark) text.dayMode else text.nightMode)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isDark) {
+                                            Icons.Default.WbSunny
+                                        } else {
+                                            Icons.Default.DarkMode
+                                        },
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    if (isDark) {
+                                        if (themeMode == "dark" || themeMode == "pureblack") {
+                                            settings.setThemeNightMode(themeMode)
+                                        }
+                                        settings.setThemeMode("light")
+                                    } else {
+                                        settings.setThemeMode(nightMode)
+                                    }
+                                },
+                            )
+                            // 2. 联系人：跳到底部导航的联系人 tab。
+                            DropdownMenuItem(
+                                text = { Text(text.contacts) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.People,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenContacts()
+                                },
+                            )
+                            // 3. 通话：还没做（以后再做的大件），如实说即将推出，不做假入口。
+                            DropdownMenuItem(
+                                text = { Text(text.calls) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Call,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    Toast.makeText(
+                                        context,
+                                        "通话功能${text.comingSoon}",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                            )
+                            // 4. 新建群组：真接口（CreateNewBasicGroupChat），选联系人 + 起名字。
+                            DropdownMenuItem(
+                                text = { Text(text.newGroup) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.GroupAdd,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showNewGroup = true
+                                },
+                            )
+                            // 5. 我的收藏：打开自己的收藏对话（Saved Messages = 和自己的私聊）。
+                            DropdownMenuItem(
+                                text = { Text(text.savedMessages) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Bookmark,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    scope.launch {
+                                        val me = repository.loadMe()
+                                        if (me == null) {
+                                            Toast.makeText(
+                                                context,
+                                                text.openSavedFailed,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            return@launch
+                                        }
+                                        val chatId = repository.openPrivateChat(me.userId)
+                                        if (chatId == null) {
+                                            Toast.makeText(
+                                                context,
+                                                text.openSavedFailed,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            return@launch
+                                        }
+                                        // 正常应从服务端拿到真 ChatItem；拿不到才用兜底项进对话。
+                                        val item = repository.chatItem(chatId) ?: ChatItem(
+                                            id = chatId,
+                                            title = text.savedMessages,
+                                            lastMessageText = "",
+                                            lastMessageTime = 0,
+                                            unreadCount = 0,
+                                            avatarFileId = 0,
+                                            isChannel = false,
+                                            type = ChatType.Private,
+                                            isContact = true,
+                                        )
+                                        onOpenChat(item)
+                                    }
+                                },
+                            )
+                            // 6. 切换账号：进账号管理页（带未读角标、点切换、底部加账号）——
+                            // 用户 12:43 反馈“切换账户很不方便”的解法：主页点两下就能切，
+                            // 不用再进设置 → 账号页翻。
+                            DropdownMenuItem(
+                                text = { Text(text.switchAccount) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.SwitchAccount,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenAccounts()
+                                },
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -426,6 +609,19 @@ fun ChatListScreen(
             onDismiss = { showNewMessage = false },
             onOpenChat = { chat ->
                 showNewMessage = false
+                onOpenChat(chat)
+            },
+        )
+    }
+
+    // 0.2.11：新建群组（选联系人 + 起名字，真 CreateNewBasicGroupChat）。
+    if (showNewGroup) {
+        NewGroupDialog(
+            repository = repository,
+            text = text,
+            onDismiss = { showNewGroup = false },
+            onOpenChat = { chat ->
+                showNewGroup = false
                 onOpenChat(chat)
             },
         )
@@ -883,4 +1079,153 @@ private fun formatChatTime(epochSeconds: Long, yesterdayLabel: String = "昨天"
     } else {
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(date)
     }
+}
+
+/**
+ * 新建群组对话框（0.2.11）：上面填群组名，下面多选联系人，点“创建”调真接口
+ * CreateNewBasicGroupChat（TDLib 1.8.71，AAR + javap 核对过：userIds + title +
+ * messageAutoDeleteTime，返回 CreatedBasicGroupChat.chatId）。成功进新群组对话，
+ * 失败 Toast 服务端原话以外的“创建群组失败”（仓库层已打日志）。不升级超级群组——
+ * 官方也是先建普通群组，需要再升级。
+ */
+@Composable
+private fun NewGroupDialog(
+    repository: ChatRepository,
+    text: AppText,
+    onDismiss: () -> Unit,
+    onOpenChat: (ChatItem) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var groupName by remember { mutableStateOf("") }
+    var contacts by remember { mutableStateOf<List<ContactItem>?>(null) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var creating by remember { mutableStateOf(false) }
+
+    LaunchedEffect(repository) {
+        contacts = repository.loadContacts()
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!creating) onDismiss() },
+        title = { Text(text.newGroup) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { groupName = it },
+                    placeholder = { Text(text.groupNameHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = text.selectMembers,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                val list = contacts
+                when {
+                    list == null -> Box(
+                        modifier = Modifier.fillMaxWidth().height(200.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator() }
+                    list.isEmpty() -> Text(
+                        text = "暂无联系人",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 24.dp),
+                    )
+                    else -> LazyColumn(modifier = Modifier.fillMaxWidth().height(280.dp)) {
+                        items(list, key = { it.userId }) { contact ->
+                            val selected = contact.userId in selectedIds
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable {
+                                        selectedIds = if (selected) {
+                                            selectedIds - contact.userId
+                                        } else {
+                                            selectedIds + contact.userId
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = selected,
+                                    onCheckedChange = {
+                                        selectedIds = if (selected) {
+                                            selectedIds - contact.userId
+                                        } else {
+                                            selectedIds + contact.userId
+                                        }
+                                    },
+                                )
+                                AvatarImage(
+                                    chat = contact.toChatItem(contact.userId),
+                                    repository = repository,
+                                    size = 40.dp,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = contact.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !creating,
+                onClick = {
+                    val name = groupName.trim()
+                    if (name.isEmpty()) {
+                        Toast.makeText(context, text.groupNameEmpty, Toast.LENGTH_SHORT).show()
+                        return@TextButton
+                    }
+                    if (selectedIds.isEmpty()) {
+                        Toast.makeText(context, text.noMembersSelected, Toast.LENGTH_SHORT).show()
+                        return@TextButton
+                    }
+                    creating = true
+                    scope.launch {
+                        val chatId = repository.createBasicGroup(
+                            selectedIds.toLongArray(),
+                            name,
+                        )
+                        creating = false
+                        if (chatId == null) {
+                            Toast.makeText(context, text.groupCreateFailed, Toast.LENGTH_SHORT)
+                                .show()
+                            return@launch
+                        }
+                        val item = repository.chatItem(chatId) ?: ChatItem(
+                            id = chatId,
+                            title = name,
+                            lastMessageText = "",
+                            lastMessageTime = 0,
+                            unreadCount = 0,
+                            avatarFileId = 0,
+                            isChannel = false,
+                            type = ChatType.Group,
+                        )
+                        Toast.makeText(context, text.groupCreated, Toast.LENGTH_SHORT).show()
+                        onOpenChat(item)
+                    }
+                },
+            ) { Text("创建") }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !creating,
+                onClick = onDismiss,
+            ) { Text(text.cancel) }
+        },
+    )
 }

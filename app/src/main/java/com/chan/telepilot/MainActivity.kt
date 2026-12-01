@@ -550,6 +550,9 @@ private fun MainContent(app: TelePilotApp) {
                                 selectedTab = MainTab.Chats
                                 backStack.add(Screen.Chat(chat.id, chat.title))
                             },
+                            // 0.2.11：⋮ 菜单——联系人跳联系人 tab，切换账号进账号管理页。
+                            onOpenContacts = { selectedTab = MainTab.Contacts },
+                            onOpenAccounts = { backStack.add(Screen.Accounts) },
                         )
                         MainTab.Contacts -> ContactsScreen(
                             client = client,
