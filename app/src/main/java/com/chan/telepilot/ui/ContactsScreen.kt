@@ -12,10 +12,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +50,7 @@ import kotlinx.coroutines.launch
 /**
  * 联系人页（0.2.1，底部导航“联系人”tab）。
  * 数据：repository.loadContacts() 加载一次；点一行 → openPrivateChat → 成功进对话。
+ * 0.2.8：顶部搜索框（按名字/电话本地过滤，照官方联系人页）。
  */
 @Composable
 fun ContactsScreen(
@@ -55,45 +62,88 @@ fun ContactsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var contacts by remember { mutableStateOf<List<ContactItem>?>(null) }
+    var query by remember { mutableStateOf("") }
 
     LaunchedEffect(repository) {
         contacts = repository.loadContacts()
     }
 
     val list = contacts
+    val filtered = remember(list, query) {
+        val q = query.trim()
+        if (q.isEmpty()) list
+        else list?.filter {
+            it.name.contains(q, ignoreCase = true) || it.phone.contains(q)
+        }
+    }
     Box(modifier = Modifier.fillMaxSize().appBackground()) {
-        when {
-            list == null -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) { CircularProgressIndicator() }
-            list.isEmpty() -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "暂无联系人",
-                    // 0.2.6：空状态文案跟预览一样 15sp。
-                    style = HomePreviewStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(list, key = { it.userId }) { contact ->
-                    ContactRow(
-                        contact = contact,
-                        repository = repository,
-                        onClick = {
-                            scope.launch {
-                                val chatId = repository.openPrivateChat(contact.userId)
-                                if (chatId == null) {
-                                    Toast.makeText(context, "无法打开对话", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    onOpenChat(contact.toChatItem(chatId))
-                                }
-                            }
-                        },
+        Column(modifier = Modifier.fillMaxSize()) {
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = {
+                    Text(
+                        text = "搜索联系人",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                    disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                    cursorColor = MaterialTheme.colorScheme.primary,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                textStyle = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+            when {
+                filtered == null -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator() }
+                filtered.isEmpty() -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (query.trim().isEmpty()) "暂无联系人" else "没有匹配的联系人",
+                        // 0.2.6：空状态文案跟预览一样 15sp。
+                        style = HomePreviewStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(filtered, key = { it.userId }) { contact ->
+                        ContactRow(
+                            contact = contact,
+                            repository = repository,
+                            onClick = {
+                                scope.launch {
+                                    val chatId = repository.openPrivateChat(contact.userId)
+                                    if (chatId == null) {
+                                        Toast.makeText(context, "无法打开对话", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        onOpenChat(contact.toChatItem(chatId))
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <!-- TelePilot 启动器底色：3 号图标四角均值深藏青，与前景图的底无缝衔接。 -->
-    <solid android:color="#070A28" />
+    <!-- CianGram 启动器底色：纯黑，与雷达前景图的底无缝衔接。 -->
+    <solid android:color="#000000" />
 </shape>

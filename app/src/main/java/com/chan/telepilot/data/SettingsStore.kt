@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("telepilot_settings", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
 
     private fun stringFlow(key: String, default: String): MutableStateFlow<String> =
         MutableStateFlow(prefs.getString(key, default) ?: default)
@@ -265,4 +266,302 @@ class SettingsStore(context: Context) {
     val autoDownloadFileCellular: StateFlow<Boolean> = _autoDownloadFileCellular.asStateFlow()
     fun setAutoDownloadFileCellular(value: Boolean) =
         putBoolean("autodl_file_cellular", value, _autoDownloadFileCellular)
+
+    // ---- 0.2.8：锁定码（本机 PIN，SHA-256 存） ----
+
+    private val _passcodeHash = stringFlow("passcode_hash", "")
+    val passcodeHash: StateFlow<String> = _passcodeHash.asStateFlow()
+
+    /** 有没有设锁定码（hash 非空即已设）。 */
+    fun hasPasscode(): Boolean = _passcodeHash.value.isNotEmpty()
+
+    /** 设/改锁定码（4~8 位数字，存 SHA-256 hex）。 */
+    fun setPasscode(pin: String) {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val hash = digest.digest(pin.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        putString("passcode_hash", hash, _passcodeHash)
+    }
+
+    /** 校验锁定码。 */
+    fun verifyPasscode(pin: String): Boolean {
+        if (_passcodeHash.value.isEmpty()) return false
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val hash = digest.digest(pin.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return hash == _passcodeHash.value
+    }
+
+    /** 清掉锁定码。 */
+    fun clearPasscode() = putString("passcode_hash", "", _passcodeHash)
+
+    // ---- 0.2.8：省电模式（off 关闭 / auto 低于阈值自动开 / on 开启） ----
+
+    private val _powerSaverMode = stringFlow("power_saver_mode", "off")
+    val powerSaverMode: StateFlow<String> = _powerSaverMode.asStateFlow()
+    fun setPowerSaverMode(mode: String) =
+        putString("power_saver_mode", mode, _powerSaverMode)
+
+    private val _powerSaverThreshold = intFlow("power_saver_threshold", 10)
+    val powerSaverThreshold: StateFlow<Int> = _powerSaverThreshold.asStateFlow()
+    fun setPowerSaverThreshold(percent: Int) =
+        putInt("power_saver_threshold", percent.coerceIn(5, 50), _powerSaverThreshold)
+
+    /** 当前电量（0~100，读不到返回 -1）。 */
+    fun batteryLevel(): Int = try {
+        val manager = appContext.getSystemService(Context.BATTERY_SERVICE)
+            as? android.os.BatteryManager ?: return -1
+        manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    } catch (_: Exception) {
+        -1
+    }
+
+    /**
+     * 按模式/阈值刷新省电生效态（0.2.8，App 启动与回到前台时调）。
+     * on：强制开；auto：电量 <= 阈值才开；off：关。写回 _powerSaver，
+     * 动画/自动下载/自动翻译等老消费点不用改。
+     */
+    fun refreshPowerSaverState() {
+        val effective = when (_powerSaverMode.value) {
+            "on" -> true
+            "auto" -> {
+                val level = batteryLevel()
+                level >= 0 && level <= _powerSaverThreshold.value
+            }
+            else -> false
+        }
+        if (_powerSaver.value != effective) {
+            prefs.edit().putBoolean("power_saver", effective).apply()
+            _powerSaver.value = effective
+        }
+    }
+
+    /** 平滑过渡开关（0.2.8，省电页）：关了转场动画全静止（消息淡入仍走动画总开关）。 */
+    private val _smoothTransitions = booleanFlow("ps_smooth_transitions", true)
+    val smoothTransitions: StateFlow<Boolean> = _smoothTransitions.asStateFlow()
+    fun setSmoothTransitions(value: Boolean) =
+        putBoolean("ps_smooth_transitions", value, _smoothTransitions)
+
+    /** 转场动画实际是否生效：动画总开关开 + 省电没生效 + 平滑过渡开。 */
+    fun transitionsEffective(): Boolean =
+        _animationsEnabled.value && !_powerSaver.value && _smoothTransitions.value
+
+    /** 自动播放视频（0.2.8，省电页）：省电生效时视为关。 */
+    private val _autoplayVideo = booleanFlow("ps_autoplay_video", true)
+    val autoplayVideo: StateFlow<Boolean> = _autoplayVideo.asStateFlow()
+    fun setAutoplayVideo(value: Boolean) =
+        putBoolean("ps_autoplay_video", value, _autoplayVideo)
+
+    /** 自动播放 GIF（0.2.8，省电页）：省电生效时视为关。 */
+    private val _autoplayGif = booleanFlow("ps_autoplay_gif", true)
+    val autoplayGif: StateFlow<Boolean> = _autoplayGif.asStateFlow()
+    fun setAutoplayGif(value: Boolean) =
+        putBoolean("ps_autoplay_gif", value, _autoplayGif)
+
+    /** 自动播放实际是否生效（快照版）。 */
+    fun autoplayVideoEffective(): Boolean = _autoplayVideo.value && !_powerSaver.value
+    fun autoplayGifEffective(): Boolean = _autoplayGif.value && !_powerSaver.value
+
+    // ---- 0.2.8：通知与声音（官方页新增项） ----
+
+    /** 显示通知：所有账号（0.2.8；当前只有登录中的账号会推送，其他账号即将支持）。 */
+    private val _notifAllAccounts = booleanFlow("notif_all_accounts", true)
+    val notifAllAccounts: StateFlow<Boolean> = _notifAllAccounts.asStateFlow()
+    fun setNotifAllAccounts(value: Boolean) =
+        putBoolean("notif_all_accounts", value, _notifAllAccounts)
+
+    /** 后台服务常驻（0.2.8，前台服务保活，默认关）。 */
+    private val _notifKeepAlive = booleanFlow("notif_keepalive", false)
+    val notifKeepAlive: StateFlow<Boolean> = _notifKeepAlive.asStateFlow()
+    fun setNotifKeepAlive(value: Boolean) =
+        putBoolean("notif_keepalive", value, _notifKeepAlive)
+
+    /** 重复通知间隔（分钟，0.2.8；0 = 关闭，默认 60）。 */
+    private val _notifRepeatMinutes = intFlow("notif_repeat_minutes", 60)
+    val notifRepeatMinutes: StateFlow<Int> = _notifRepeatMinutes.asStateFlow()
+    fun setNotifRepeatMinutes(minutes: Int) =
+        putInt("notif_repeat_minutes", minutes.coerceIn(0, 240), _notifRepeatMinutes)
+
+    /** 未读角标：显示启动器角标（0.2.8，默认开；部分桌面不支持）。 */
+    private val _notifBadgeLauncher = booleanFlow("notif_badge_launcher", true)
+    val notifBadgeLauncher: StateFlow<Boolean> = _notifBadgeLauncher.asStateFlow()
+    fun setNotifBadgeLauncher(value: Boolean) =
+        putBoolean("notif_badge_launcher", value, _notifBadgeLauncher)
+
+    /** 未读角标：包含已静音的聊天（0.2.8，默认关）。 */
+    private val _notifBadgeIncludeMuted = booleanFlow("notif_badge_include_muted", false)
+    val notifBadgeIncludeMuted: StateFlow<Boolean> = _notifBadgeIncludeMuted.asStateFlow()
+    fun setNotifBadgeIncludeMuted(value: Boolean) =
+        putBoolean("notif_badge_include_muted", value, _notifBadgeIncludeMuted)
+
+    /** 未读角标：统计未读消息数（开）还是未读对话数（关）（0.2.8，默认开）。 */
+    private val _notifBadgeCountMessages = booleanFlow("notif_badge_count_messages", true)
+    val notifBadgeCountMessages: StateFlow<Boolean> = _notifBadgeCountMessages.asStateFlow()
+    fun setNotifBadgeCountMessages(value: Boolean) =
+        putBoolean("notif_badge_count_messages", value, _notifBadgeCountMessages)
+
+    /** 应用内提示音 / 振动 / 消息预览 / 发送提示音 / 屏幕上弹出（0.2.8）。 */
+    private val _notifInAppSound = booleanFlow("notif_inapp_sound", true)
+    val notifInAppSound: StateFlow<Boolean> = _notifInAppSound.asStateFlow()
+    fun setNotifInAppSound(value: Boolean) =
+        putBoolean("notif_inapp_sound", value, _notifInAppSound)
+
+    private val _notifInAppVibrate = booleanFlow("notif_inapp_vibrate", true)
+    val notifInAppVibrate: StateFlow<Boolean> = _notifInAppVibrate.asStateFlow()
+    fun setNotifInAppVibrate(value: Boolean) =
+        putBoolean("notif_inapp_vibrate", value, _notifInAppVibrate)
+
+    private val _notifInAppPreview = booleanFlow("notif_inapp_preview", true)
+    val notifInAppPreview: StateFlow<Boolean> = _notifInAppPreview.asStateFlow()
+    fun setNotifInAppPreview(value: Boolean) =
+        putBoolean("notif_inapp_preview", value, _notifInAppPreview)
+
+    private val _notifInAppSendSound = booleanFlow("notif_inapp_send_sound", true)
+    val notifInAppSendSound: StateFlow<Boolean> = _notifInAppSendSound.asStateFlow()
+    fun setNotifInAppSendSound(value: Boolean) =
+        putBoolean("notif_inapp_send_sound", value, _notifInAppSendSound)
+
+    private val _notifInAppPopup = booleanFlow("notif_inapp_popup", false)
+    val notifInAppPopup: StateFlow<Boolean> = _notifInAppPopup.asStateFlow()
+    fun setNotifInAppPopup(value: Boolean) =
+        putBoolean("notif_inapp_popup", value, _notifInAppPopup)
+
+    /** 事件：联系人已加入 Telegram 时通知（0.2.8，默认开）。 */
+    private val _notifEventContactJoined = booleanFlow("notif_event_contact_joined", true)
+    val notifEventContactJoined: StateFlow<Boolean> = _notifEventContactJoined.asStateFlow()
+    fun setNotifEventContactJoined(value: Boolean) =
+        putBoolean("notif_event_contact_joined", value, _notifEventContactJoined)
+
+    /** 事件：置顶消息通知（0.2.8，默认开；按私聊/群组/频道三范围各设）。 */
+    private val _notifEventPinned = booleanFlow("notif_event_pinned", true)
+    val notifEventPinned: StateFlow<Boolean> = _notifEventPinned.asStateFlow()
+    fun setNotifEventPinned(value: Boolean) =
+        putBoolean("notif_event_pinned", value, _notifEventPinned)
+
+    /** 通话振动（0.2.8，存偏好：default/short/long/off；通话功能未接入，接通后生效）。 */
+    private val _callVibrate = stringFlow("call_vibrate", "default")
+    val callVibrate: StateFlow<String> = _callVibrate.asStateFlow()
+    fun setCallVibrate(mode: String) = putString("call_vibrate", mode, _callVibrate)
+
+    /** 通话铃声（0.2.8，存偏好：default 或 ringtone uri；通话功能未接入，接通后生效）。 */
+    private val _callRingtone = stringFlow("call_ringtone", "default")
+    val callRingtone: StateFlow<String> = _callRingtone.asStateFlow()
+    fun setCallRingtone(uri: String) = putString("call_ringtone", uri, _callRingtone)
+
+    /** 回应通知来源（0.2.8，all/contacts/none；TDLib 无 getter，以此处为准）。 */
+    private val _reactionMsgSource = stringFlow("reaction_msg_source", "all")
+    val reactionMsgSource: StateFlow<String> = _reactionMsgSource.asStateFlow()
+    fun setReactionMsgSource(v: String) = putString("reaction_msg_source", v, _reactionMsgSource)
+
+    private val _reactionStorySource = stringFlow("reaction_story_source", "all")
+    val reactionStorySource: StateFlow<String> = _reactionStorySource.asStateFlow()
+    fun setReactionStorySource(v: String) =
+        putString("reaction_story_source", v, _reactionStorySource)
+
+    private val _reactionPollSource = stringFlow("reaction_poll_source", "all")
+    val reactionPollSource: StateFlow<String> = _reactionPollSource.asStateFlow()
+    fun setReactionPollSource(v: String) =
+        putString("reaction_poll_source", v, _reactionPollSource)
+
+    private val _reactionSound = booleanFlow("reaction_sound", true)
+    val reactionSound: StateFlow<Boolean> = _reactionSound.asStateFlow()
+    fun setReactionSound(v: Boolean) = putBoolean("reaction_sound", v, _reactionSound)
+
+    private val _reactionPreview = booleanFlow("reaction_preview", true)
+    val reactionPreview: StateFlow<Boolean> = _reactionPreview.asStateFlow()
+    fun setReactionPreview(v: Boolean) = putBoolean("reaction_preview", v, _reactionPreview)
+
+    /** 重复通知用的未读快照（MainActivity 通知收集器维护）。 */
+    private val _lastUnreadTotal = intFlow("last_unread_total", 0)
+    val lastUnreadTotal: StateFlow<Int> = _lastUnreadTotal.asStateFlow()
+    fun setLastUnreadTotal(v: Int) = putInt("last_unread_total", v, _lastUnreadTotal)
+
+    private val _lastUnreadChats = intFlow("last_unread_chats", 0)
+    val lastUnreadChats: StateFlow<Int> = _lastUnreadChats.asStateFlow()
+    fun setLastUnreadChats(v: Int) = putInt("last_unread_chats", v, _lastUnreadChats)
+
+    // ---- 0.2.8：数据与存储新增项 ----
+
+    /** 自动下载：漫游时（默认全关）。 */
+    private val _autoDownloadPhotoRoaming = booleanFlow("autodl_photo_roaming", false)
+    val autoDownloadPhotoRoaming: StateFlow<Boolean> = _autoDownloadPhotoRoaming.asStateFlow()
+    fun setAutoDownloadPhotoRoaming(value: Boolean) =
+        putBoolean("autodl_photo_roaming", value, _autoDownloadPhotoRoaming)
+
+    private val _autoDownloadVideoRoaming = booleanFlow("autodl_video_roaming", false)
+    val autoDownloadVideoRoaming: StateFlow<Boolean> = _autoDownloadVideoRoaming.asStateFlow()
+    fun setAutoDownloadVideoRoaming(value: Boolean) =
+        putBoolean("autodl_video_roaming", value, _autoDownloadVideoRoaming)
+
+    private val _autoDownloadFileRoaming = booleanFlow("autodl_file_roaming", false)
+    val autoDownloadFileRoaming: StateFlow<Boolean> = _autoDownloadFileRoaming.asStateFlow()
+    fun setAutoDownloadFileRoaming(value: Boolean) =
+        putBoolean("autodl_file_roaming", value, _autoDownloadFileRoaming)
+
+    /** 自动下载大小上限（MB，0.2.8；照片 10 / 视频 50 / 文件 100）。 */
+    private val _autoDownloadMaxPhotoMb = intFlow("autodl_max_photo_mb", 10)
+    val autoDownloadMaxPhotoMb: StateFlow<Int> = _autoDownloadMaxPhotoMb.asStateFlow()
+    fun setAutoDownloadMaxPhotoMb(v: Int) =
+        putInt("autodl_max_photo_mb", v.coerceIn(1, 100), _autoDownloadMaxPhotoMb)
+
+    private val _autoDownloadMaxVideoMb = intFlow("autodl_max_video_mb", 50)
+    val autoDownloadMaxVideoMb: StateFlow<Int> = _autoDownloadMaxVideoMb.asStateFlow()
+    fun setAutoDownloadMaxVideoMb(v: Int) =
+        putInt("autodl_max_video_mb", v.coerceIn(1, 500), _autoDownloadMaxVideoMb)
+
+    private val _autoDownloadMaxFileMb = intFlow("autodl_max_file_mb", 100)
+    val autoDownloadMaxFileMb: StateFlow<Int> = _autoDownloadMaxFileMb.asStateFlow()
+    fun setAutoDownloadMaxFileMb(v: Int) =
+        putInt("autodl_max_file_mb", v.coerceIn(1, 1000), _autoDownloadMaxFileMb)
+
+    /** 保存到相册：私聊 / 群组 / 频道（0.2.8，默认全关）。 */
+    private val _saveGalleryPrivate = booleanFlow("save_gallery_private", false)
+    val saveGalleryPrivate: StateFlow<Boolean> = _saveGalleryPrivate.asStateFlow()
+    fun setSaveGalleryPrivate(value: Boolean) =
+        putBoolean("save_gallery_private", value, _saveGalleryPrivate)
+
+    private val _saveGalleryGroups = booleanFlow("save_gallery_groups", false)
+    val saveGalleryGroups: StateFlow<Boolean> = _saveGalleryGroups.asStateFlow()
+    fun setSaveGalleryGroups(value: Boolean) =
+        putBoolean("save_gallery_groups", value, _saveGalleryGroups)
+
+    private val _saveGalleryChannels = booleanFlow("save_gallery_channels", false)
+    val saveGalleryChannels: StateFlow<Boolean> = _saveGalleryChannels.asStateFlow()
+    fun setSaveGalleryChannels(value: Boolean) =
+        putBoolean("save_gallery_channels", value, _saveGalleryChannels)
+
+    /** 在线播放（0.2.8）：流式播放总开关 / 全部流式（移动数据也流式）/ 缓存流式。 */
+    private val _streamEnabled = booleanFlow("stream_enabled", true)
+    val streamEnabled: StateFlow<Boolean> = _streamEnabled.asStateFlow()
+    fun setStreamEnabled(value: Boolean) =
+        putBoolean("stream_enabled", value, _streamEnabled)
+
+    private val _streamAll = booleanFlow("stream_all", false)
+    val streamAll: StateFlow<Boolean> = _streamAll.asStateFlow()
+    fun setStreamAll(value: Boolean) = putBoolean("stream_all", value, _streamAll)
+
+    private val _streamCache = booleanFlow("stream_cache", true)
+    val streamCache: StateFlow<Boolean> = _streamCache.asStateFlow()
+    fun setStreamCache(value: Boolean) = putBoolean("stream_cache", value, _streamCache)
+
+    /** 通话时节省流量（0.2.8，存偏好；通话功能未接入，接通后生效）。 */
+    private val _callsSaveData = booleanFlow("calls_save_data", false)
+    val callsSaveData: StateFlow<Boolean> = _callsSaveData.asStateFlow()
+    fun setCallsSaveData(value: Boolean) =
+        putBoolean("calls_save_data", value, _callsSaveData)
+
+    /** 自动终止旧会话（0.2.8，天数；TDLib 无 getter，以上次设置值为准，默认 180 天）。 */
+    private val _sessionTtlDays = intFlow("session_ttl_days", 180)
+    val sessionTtlDays: StateFlow<Int> = _sessionTtlDays.asStateFlow()
+    fun setSessionTtlDays(days: Int) =
+        putInt("session_ttl_days", days.coerceIn(7, 365), _sessionTtlDays)
+
+    /** 聊天自动化：问候语/离开消息的 shortcutId 备份（0.2.8；关 = shortcutId 置 0，原值存这里备恢复）。 */
+    private val _bizGreetShortcut = intFlow("biz_greet_shortcut", 0)
+    val bizGreetShortcut: StateFlow<Int> = _bizGreetShortcut.asStateFlow()
+    fun setBizGreetShortcut(v: Int) = putInt("biz_greet_shortcut", v, _bizGreetShortcut)
+
+    private val _bizAwayShortcut = intFlow("biz_away_shortcut", 0)
+    val bizAwayShortcut: StateFlow<Int> = _bizAwayShortcut.asStateFlow()
+    fun setBizAwayShortcut(v: Int) = putInt("biz_away_shortcut", v, _bizAwayShortcut)
 }

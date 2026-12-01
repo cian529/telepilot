@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 0.2.8：视频消息用系统播放器打开时，FileProvider 允许外部应用读这些目录。
+     files-path 覆盖 filesDir（视频下载与头像照片都在里面），cache-path 覆盖缓存。 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="files" path="." />
+    <cache-path name="cache" path="." />
+</paths>

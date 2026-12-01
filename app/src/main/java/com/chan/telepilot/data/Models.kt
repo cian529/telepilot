@@ -51,6 +51,8 @@ data class ActiveSessionInfo(
     val logInDate: Long,
     val lastActiveDate: Long,
     val isCurrent: Boolean,
+    /** 当前会话的应用版本（TDLib 不返回版本号，只对当前会话填 APP_VERSION）。 */
+    val applicationVersion: String = "",
 )
 
 /** 聊天列表里的一行对话。lastMessageTime 是 Unix 秒，0 表示没有消息。 */
@@ -65,6 +67,12 @@ data class ChatItem(
     val isChannel: Boolean,
     val type: ChatType = ChatType.Unknown,
     val isContact: Boolean = false,
+    /** 0.2.8：置顶（ChatPosition.isPinned）、静音（muteFor > 0）、已归档（在归档列表里）。 */
+    val isPinned: Boolean = false,
+    val isMuted: Boolean = false,
+    val isArchived: Boolean = false,
+    /** 0.2.8：草稿文本（Chat.draftMessage），列表里显示“草稿：…”；空表示没有草稿。 */
+    val draftText: String = "",
 )
 
 /** 一条消息。photoFileId 非 0 表示是图片消息（取最大的那个尺寸的 file id）。 */
@@ -95,6 +103,19 @@ data class ChatMessage(
     val isChannelPost: Boolean = false,
     /** 翻译模块填：自动翻译后的文本，null 表示未翻译/翻译失败。 */
     var translation: String? = null,
+    /** 0.2.8：语音消息（MessageVoiceNote）：时长秒数，0 表示不是语音消息。 */
+    val voiceDurationSec: Int = 0,
+    /** 0.2.8：视频消息（MessageVideo）：视频文件 id / 时长 / 缩略图 file id，0 表示不是视频。 */
+    val videoFileId: Int = 0,
+    val videoDurationSec: Int = 0,
+    val videoThumbFileId: Int = 0,
+    /** 0.2.8：动图消息（MessageAnimation，GIF/MP4）：文件 id / 时长 / 缩略图，0 表示不是动图。 */
+    val animationFileId: Int = 0,
+    val animationDurationSec: Int = 0,
+    val animationThumbFileId: Int = 0,
+    /** 0.2.8：贴纸消息（MessageSticker）：贴纸文件 id；isAnimatedSticker 为 true 表示 .tgs 动态贴纸（本版不渲染）。 */
+    val stickerFileId: Int = 0,
+    val isAnimatedSticker: Boolean = false,
 )
 
 /** 链接预览卡片的数据（0.2.7，TDLib MessageText.linkPreview 的精简映射）。 */
@@ -121,6 +142,8 @@ data class PasswordStateInfo(
     val hasRecoveryEmail: Boolean,
     /** 恢复邮箱正在等验证码确认（换邮箱后未验证完时为 true）。 */
     val recoveryEmailPending: Boolean,
+    /** 0.2.8：登录邮箱的掩码（如 "c***@gmail.com"），空表示未设登录邮箱。 */
+    val loginEmailAddressPattern: String = "",
 )
 
 /** 一个已阻止的发送者（0.2.7）：用户或频道/群组其一有 id。 */
@@ -146,4 +169,58 @@ data class StickerSetItem(
     val size: Int,
     val isOfficial: Boolean,
     val isArchived: Boolean,
+)
+
+/** 一条动态（0.2.8，GetChatActiveStories / GetChatArchivedStories 的精简映射）。 */
+data class StoryItem(
+    val storyId: Int,
+    val date: Long,
+    /** 封面缩略图 file id，0 表示没有图（本版只显示照片动态）。 */
+    val thumbFileId: Int = 0,
+    /** 是不是“密友”动态。 */
+    val isForCloseFriends: Boolean = false,
+)
+
+/** 一个已添加的代理（0.2.8，GetProxies 的精简映射）。 */
+data class ProxyItem(
+    val id: Int,
+    val server: String,
+    val port: Int,
+    /** socks5 / http / mtproto。 */
+    val type: String,
+    val username: String = "",
+    val isEnabled: Boolean = false,
+    val comment: String = "",
+)
+
+/** 推荐文件夹（0.2.8，GetRecommendedChatFolders 的精简映射；folder 原对象由仓库直接返回，页面不再另建）。 */
+data class RecommendedFolderItem(
+    val name: String,
+    val description: String,
+)
+
+/** 流量统计（0.2.8，GetNetworkStatistics 的精简映射，单位字节）。 */
+data class NetworkUsageData(
+    val sentBytes: Long,
+    val receivedBytes: Long,
+    /** 按文件类型分的接收字节（照片/视频/文件/音频/其他），键是中文名。 */
+    val receivedByType: Map<String, Long> = emptyMap(),
+)
+
+/** 商业信息（0.2.8，UserFullInfo.businessInfo 的精简映射）。 */
+data class BusinessInfoData(
+    /** 问候语 shortcutId，0 表示没开问候语。 */
+    val greetingShortcutId: Int = 0,
+    /** 离开消息 shortcutId，0 表示没开离开消息。 */
+    val awayShortcutId: Int = 0,
+    /** 有没有位置/营业时间/开始页等（只用于展示“已开通”状态）。 */
+    val hasLocation: Boolean = false,
+    val hasOpeningHours: Boolean = false,
+    val hasStartPage: Boolean = false,
+)
+
+/** 个人频道候选（0.2.8，GetSuitablePersonalChats 的精简映射）。 */
+data class PersonalChatOption(
+    val chatId: Long,
+    val title: String,
 )

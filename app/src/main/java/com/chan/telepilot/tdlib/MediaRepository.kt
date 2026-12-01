@@ -153,10 +153,18 @@ class MediaRepository(
     /**
      * 这类媒体在当前网络下允不允许自动下载（数据与存储页的 6 个开关 + 省电模式）。
      * settings/context 没传（老调用点）时默认允许，不破坏已有行为。
+     * 0.2.8：漫游时走单独的漫游开关（默认全关）。
      */
     fun isAutoDownloadAllowed(kind: MediaKind): Boolean {
         val store = settings ?: return true
         if (store.powerSaver.value) return false
+        if (isRoaming()) {
+            return when (kind) {
+                MediaKind.PHOTO -> store.autoDownloadPhotoRoaming.value
+                MediaKind.VIDEO -> store.autoDownloadVideoRoaming.value
+                MediaKind.FILE -> store.autoDownloadFileRoaming.value
+            }
+        }
         val wifi = isWifi()
         return when (kind) {
             MediaKind.PHOTO ->
@@ -168,6 +176,83 @@ class MediaRepository(
             MediaKind.FILE ->
                 if (wifi) store.autoDownloadFileWifi.value
                 else store.autoDownloadFileCellular.value
+        }
+    }
+
+    /** 当前是不是漫游（拿不到网络信息时按不漫游算）。 */
+    private fun isRoaming(): Boolean {
+        val context = appContext ?: return false
+        return try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager ?: return false
+            val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)
+                ?: return false
+            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** 该种类的自动下载大小上限（字节；settings 没传时不设限）。 */
+    private fun autoDownloadSizeLimitBytes(kind: MediaKind): Long {
+        val store = settings ?: return Long.MAX_VALUE
+        val mb = when (kind) {
+            MediaKind.PHOTO -> store.autoDownloadMaxPhotoMb.value
+            MediaKind.VIDEO -> store.autoDownloadMaxVideoMb.value
+            MediaKind.FILE -> store.autoDownloadMaxFileMb.value
+        }
+        return mb.toLong() * 1_048_576L
+    }
+
+    /**
+     * 下载完顺手存一份到系统相册（数据与存储页“保存到相册”开关，按对话范围）。
+     * scope：private / group / channel。存失败返回 false，不影响主流程。
+     */
+    fun saveToGallery(file: File, isVideo: Boolean, scope: String): Boolean {
+        val store = settings ?: return false
+        val enabled = when (scope) {
+            "group" -> store.saveGalleryGroups.value
+            "channel" -> store.saveGalleryChannels.value
+            else -> store.saveGalleryPrivate.value
+        }
+        if (!enabled) return false
+        val context = appContext ?: return false
+        return try {
+            val values = android.content.ContentValues().apply {
+                put(
+                    android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+                    file.name,
+                )
+                put(
+                    android.provider.MediaStore.MediaColumns.MIME_TYPE,
+                    if (isVideo) "video/mp4" else "image/jpeg",
+                )
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    put(
+                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                        if (isVideo) "Movies/CianGram" else "Pictures/CianGram",
+                    )
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            }
+            val collection = if (isVideo) {
+                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            } else {
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+            val uri = context.contentResolver.insert(collection, values) ?: return false
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val done = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                context.contentResolver.update(uri, done, null, null)
+            }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -194,12 +279,24 @@ class MediaRepository(
         fileId: Int,
         kind: MediaKind = MediaKind.PHOTO,
         forceDownload: Boolean = false,
+        /** 对话范围（private/group/channel）：下完后按“保存到相册”开关另存一份。null 表示不存。 */
+        galleryScope: String? = null,
     ): File? {
         if (fileId == 0) return null
         if (!forceDownload && !isAutoDownloadAllowed(kind)) return null
-        return withTimeoutOrNull(DOWNLOAD_TIMEOUT_MS) {
+        // 0.2.8：超过自动下载大小上限的不自动下（点按下载 forceDownload=true 时绕过）。
+        if (!forceDownload) {
+            val info = getFile(fileId)
+            val total = info?.let { if (it.expectedSize > 0) it.expectedSize else it.size } ?: 0L
+            if (total > 0 && total > autoDownloadSizeLimitBytes(kind)) return null
+        }
+        val downloaded = withTimeoutOrNull(DOWNLOAD_TIMEOUT_MS) {
             downloadParallelOrSingle(fileId)
         }
+        if (downloaded != null && galleryScope != null) {
+            saveToGallery(downloaded, kind == MediaKind.VIDEO, galleryScope)
+        }
+        return downloaded
     }
 
     /**

@@ -70,8 +70,10 @@ import com.chan.telepilot.ui.theme.appBackground
  * 只有确实无接口的子项才诚实标“即将推出”：通行密钥（TDLib 1.8.71 无接口）、
  * 通话提醒（通话功能本身未接入）。
  * 子页面用本地 subPage 状态路由（返回键先关子页面，再走 onBack）。
+ * 0.2.8：SettingsSubPage 不再 private——MainActivity 要传 initialSubPage
+ *（ProfileScreen“编辑信息”直接进账号页）。
  */
-private sealed interface SettingsSubPage {
+sealed interface SettingsSubPage {
     data object Account : SettingsSubPage
     data object ChatSettings : SettingsSubPage
     data object NameColor : SettingsSubPage
@@ -86,6 +88,7 @@ private sealed interface SettingsSubPage {
     data object PowerSaver : SettingsSubPage
     data object Language : SettingsSubPage
     data object About : SettingsSubPage
+    data object Proxy : SettingsSubPage
 }
 
 @Composable
@@ -96,8 +99,12 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAccounts: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onAddAccount: () -> Unit,
+    // 0.2.8：ProfileScreen“编辑信息”直接进账号页；onLogout 由 MainActivity
+    // 接管（LogOut 后清本地账号 + 回登录页）。
+    initialSubPage: SettingsSubPage? = null,
+    onLogout: () -> Unit = {},
 ) {
-    var subPage by remember { mutableStateOf<SettingsSubPage?>(null) }
+    var subPage by remember { mutableStateOf(initialSubPage) }
     BackHandler(enabled = subPage != null) { subPage = null }
 
     val client = manager.activeClient()
@@ -125,8 +132,10 @@ fun SettingsScreen(
         when (page) {
             SettingsSubPage.Account -> AccountPage(
                 client = client,
+                settings = settings,
                 onBack = { subPage = null },
                 onOpenAccounts = onOpenAccounts,
+                onLogout = onLogout,
             )
             SettingsSubPage.ChatSettings -> ChatSettingsPage(
                 settings = settings,
@@ -146,6 +155,7 @@ fun SettingsScreen(
             )
             SettingsSubPage.Privacy -> PrivacyPage(
                 client = client,
+                settings = settings,
                 onBack = { subPage = null },
                 onOpenDevices = { subPage = SettingsSubPage.Devices },
                 onOpenTwoStep = { subPage = SettingsSubPage.TwoStep },
@@ -161,6 +171,7 @@ fun SettingsScreen(
             )
             SettingsSubPage.Devices -> DevicesPage(
                 client = client,
+                settings = settings,
                 onBack = { subPage = null },
             )
             SettingsSubPage.Notifications -> NotificationsPage(
@@ -172,6 +183,11 @@ fun SettingsScreen(
                 client = client,
                 settings = settings,
                 onBack = { subPage = null },
+                onOpenProxy = { subPage = SettingsSubPage.Proxy },
+            )
+            SettingsSubPage.Proxy -> ProxyPage(
+                client = client,
+                onBack = { subPage = SettingsSubPage.Storage },
             )
             SettingsSubPage.Folders -> FoldersPage(
                 client = client,

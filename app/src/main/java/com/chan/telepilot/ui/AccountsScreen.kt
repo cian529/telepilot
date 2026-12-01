@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.TdLibAccount
+import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibManager
 
 /**
@@ -69,6 +72,26 @@ fun AccountsScreen(
     val accounts by manager.accounts.collectAsState()
     val activeAccountId by manager.activeAccountId.collectAsState()
     var accountToDelete by remember { mutableStateOf<TdLibAccount?>(null) }
+    // 0.2.8：每账号未读角标——进页时对每个已有 Client 的账号拉一次主列表
+    // 求未读总数（loadChatListOnce 一次性拉取，不挂流；没启动过的账号
+    // 没有 Client，角标不显示——切过去启动后才有数）。
+    var unreadByAccount by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    LaunchedEffect(accounts) {
+        val map = mutableMapOf<String, Int>()
+        for (account in accounts) {
+            val client = manager.clientFor(account.id) ?: continue
+            val repo = ChatRepository(client)
+            try {
+                val chats = repo.loadChatListOnce()
+                map[account.id] = chats.sumOf { it.unreadCount }
+            } catch (_: Exception) {
+                // 拉不到就不显示角标，不阻塞页面。
+            } finally {
+                repo.close()
+            }
+        }
+        unreadByAccount = map
+    }
 
     Scaffold(
         topBar = {
@@ -155,6 +178,17 @@ fun AccountsScreen(
                             tint = MaterialTheme.colorScheme.primary,
                         )
                         Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    // 0.2.8：未读角标（有未读才显示）。
+                    val unread = unreadByAccount[account.id] ?: 0
+                    if (unread > 0) {
+                        Badge(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ) {
+                            Text(if (unread > 99) "99+" else unread.toString())
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
                     IconButton(onClick = { accountToDelete = account }) {
                         Icon(

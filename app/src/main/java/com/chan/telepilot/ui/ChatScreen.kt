@@ -1,5 +1,7 @@
 package com.chan.telepilot.ui
 
+import android.content.Intent
+import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,8 +11,11 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,6 +54,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Visibility
@@ -60,7 +66,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -88,13 +96,16 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
@@ -120,6 +131,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -138,7 +150,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 打开对话时调 markChatRead；对话开着收到对方新消息时也再清一次未读。
  * 附件按钮用 GetContent 选图 -> MediaRepository.sendPhoto。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(
     chatId: Long,
@@ -172,6 +184,17 @@ fun ChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
+    // 0.2.8：纯黑主题（themeMode == "pureblack" 时对方气泡提亮，见 MessageBubble）。
+    val themeMode by settings.themeMode.collectAsState()
+    val pureBlack = themeMode == "pureblack"
+    // 0.2.8：长按消息菜单的状态（回复/复制/转发/删除/编辑/置顶）。
+    var replyingTo by remember { mutableStateOf<ChatMessage?>(null) }
+    var longPressMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var forwardMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var deleteMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    // 0.2.8：草稿——进对话读云草稿填入输入框；输入变化防抖保存；发出去/返回时清掉。
+    var draftLoaded by remember { mutableStateOf(false) }
     var showEmoji by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     // 0.2.4：顶栏信息（头像/type/成员数）与置顶消息，进对话时一次取好。
@@ -209,6 +232,16 @@ fun ChatScreen(
         memberCount = repository.loadGroupMemberCount(chatId)
         pinned = repository.loadPinnedMessage(chatId)
         muted = repository.isChatMuted(chatId)
+        // 0.2.8：进对话读云草稿填入输入框（没有草稿返回 ""）。
+        input = repository.loadDraft(chatId)
+        draftLoaded = true
+    }
+    // 0.2.8：输入变化防抖 500ms 保存草稿（draftLoaded 守卫：初始空输入
+    // 不保存，避免还没读到云草稿就把云端草稿清掉）。
+    LaunchedEffect(input) {
+        if (!draftLoaded) return@LaunchedEffect
+        delay(500)
+        repository.saveDraft(chatId, input)
     }
     // 跳到指定消息（置顶栏/引用块点按）：已加载直接滚；没加载就向上翻页找，
     // 最多翻 6 页，到头或 6 页都没找到就停。
@@ -253,8 +286,12 @@ fun ChatScreen(
     val send = {
         val body = input.trim()
         if (body.isNotEmpty()) {
-            repository.sendText(chatId, body)
+            // 0.2.8：带着回复发（replyingTo != null 时）；发完清草稿、响发送提示音。
+            repository.sendText(chatId, body, replyToMessageId = replyingTo?.id ?: 0L)
             input = ""
+            replyingTo = null
+            scope.launch { repository.saveDraft(chatId, "") }
+            NotificationHelper.playSendSound(context, settings)
         }
     }
     // 0.2.7：静音开关（⋮ 菜单与频道底栏共用）：先改界面态，再写服务端，失败回滚。
@@ -390,7 +427,11 @@ fun ChatScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = {
+                        // 0.2.8：返回时把输入框里的内容存成草稿（下次进对话接着写）。
+                        scope.launch { repository.saveDraft(chatId, input) }
+                        onBack()
+                    }) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -472,6 +513,59 @@ fun ChatScreen(
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (showEmoji) {
                     EmojiPanel(onPick = { emoji -> input += emoji })
+                }
+                // 0.2.8：回复栏（长按消息 → 回复）：显示被回复人的名字 + 内容预览，
+                // 点 ✕ 取消；发出去就是对原帖的回复（sendText 的 replyTo）。
+                val replyTarget = replyingTo
+                if (replyTarget != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier.width(2.dp).height(32.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.primary,
+                                    RoundedCornerShape(1.dp),
+                                ),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "回复 ${replyTarget.senderName.ifEmpty { "消息" }}",
+                                style = ChatQuoteNameStyle,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val replyPreview = replyTarget.text.ifEmpty {
+                                when {
+                                    replyTarget.photoFileId != 0 -> "[图片]"
+                                    replyTarget.videoFileId != 0 -> "[视频]"
+                                    replyTarget.voiceDurationSec > 0 -> "[语音]"
+                                    replyTarget.stickerFileId != 0 -> "[贴纸]"
+                                    else -> ""
+                                }
+                            }
+                            if (replyPreview.isNotEmpty()) {
+                                Text(
+                                    text = replyPreview,
+                                    style = ChatQuotePreviewStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { replyingTo = null }) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "取消回复",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth()
@@ -632,7 +726,14 @@ fun ChatScreen(
                         },
                         exit = ExitTransition.None,
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        // 0.2.8：长按消息出操作菜单（回复/复制/转发/删除/编辑/置顶）。
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { longPressMessage = message },
+                                ),
+                        ) {
                         if (showDate) {
                             DateSeparator(label = formatMessageDate(message.time))
                         }
@@ -662,6 +763,7 @@ fun ChatScreen(
                                         onOpenThread = { threadMessage = it },
                                         photoMessages = photoMessages,
                                         bubbleRadius = bubbleRadius,
+                                        pureBlack = pureBlack,
                                     )
                                 }
                             }
@@ -683,15 +785,325 @@ fun ChatScreen(
                                 onOpenThread = { threadMessage = it },
                                 photoMessages = photoMessages,
                                 bubbleRadius = bubbleRadius,
+                                pureBlack = pureBlack,
                             )
                         }
-                        } // Column
+                        } // Column（0.2.8 长按包装）
                     } // AnimatedVisibility（0.2.5 消息进场动画）
                 }
             }
             } // LinkUriHandlerProvider（0.2.7）
         }
     }
+
+    // 0.2.8：长按消息的操作菜单（回复/复制/转发/删除/编辑/置顶）。
+    val pressed = longPressMessage
+    if (pressed != null) {
+        MessageLongPressMenu(
+            message = pressed,
+            isPinned = pinned?.id == pressed.id,
+            onDismiss = { longPressMessage = null },
+            onReply = {
+                replyingTo = pressed
+                longPressMessage = null
+            },
+            onEdit = {
+                editingMessage = pressed
+                longPressMessage = null
+            },
+            onForward = {
+                forwardMessage = pressed
+                longPressMessage = null
+            },
+            onDelete = {
+                deleteMessageTarget = pressed
+                longPressMessage = null
+            },
+            onTogglePin = {
+                longPressMessage = null
+                scope.launch {
+                    val ok = if (pinned?.id == pressed.id) {
+                        repository.unpinMessage(chatId, pressed.id)
+                    } else {
+                        repository.pinMessage(chatId, pressed.id, false)
+                    }
+                    if (ok) {
+                        pinned = repository.loadPinnedMessage(chatId)
+                        Toast.makeText(
+                            context,
+                            if (pinned?.id == pressed.id) "已置顶" else "已取消置顶",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        Toast.makeText(context, "操作失败", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
+    }
+
+    // 0.2.8：编辑自己的文本消息（EditMessageText）。
+    val toEdit = editingMessage
+    if (toEdit != null) {
+        EditMessageDialog(
+            message = toEdit,
+            onDismiss = { editingMessage = null },
+            onSave = { newText ->
+                editingMessage = null
+                scope.launch {
+                    val error = repository.editMessageText(chatId, toEdit.id, newText)
+                    Toast.makeText(
+                        context,
+                        if (error == null) "已编辑" else "编辑失败：$error",
+                        if (error == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
+                    ).show()
+                }
+            },
+        )
+    }
+
+    // 0.2.8：转发目标选择（ForwardMessages，sendCopy=true 转一份副本）。
+    val toForward = forwardMessage
+    if (toForward != null) {
+        ForwardPickerDialog(
+            repository = repository,
+            message = toForward,
+            onDismiss = { forwardMessage = null },
+            onPicked = { targetChat ->
+                forwardMessage = null
+                scope.launch {
+                    val error = repository.forwardMessages(
+                        targetChat.id,
+                        chatId,
+                        longArrayOf(toForward.id),
+                        sendCopy = true,
+                    )
+                    Toast.makeText(
+                        context,
+                        if (error == null) "已转发到“${targetChat.title}”" else "转发失败：$error",
+                        if (error == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
+                    ).show()
+                }
+            },
+        )
+    }
+
+    // 0.2.8：删除消息二次确认（DeleteMessages；勾“为所有人删除”才撤回）。
+    val toDeleteMessage = deleteMessageTarget
+    if (toDeleteMessage != null) {
+        var revoke by remember(toDeleteMessage.id) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { deleteMessageTarget = null },
+            title = { Text("删除消息？") },
+            text = {
+                Column {
+                    Text(
+                        text = toDeleteMessage.text.ifEmpty {
+                            when {
+                                toDeleteMessage.photoFileId != 0 -> "[图片]"
+                                toDeleteMessage.videoFileId != 0 -> "[视频]"
+                                toDeleteMessage.voiceDurationSec > 0 -> "[语音]"
+                                toDeleteMessage.stickerFileId != 0 -> "[贴纸]"
+                                else -> "这条消息"
+                            }
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(
+                            checked = revoke,
+                            onCheckedChange = { revoke = it },
+                        )
+                        Text(
+                            text = "为所有人删除（撤回）",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteMessageTarget = null
+                    scope.launch {
+                        val ok = repository.deleteMessages(
+                            chatId,
+                            longArrayOf(toDeleteMessage.id),
+                            revoke,
+                        )
+                        Toast.makeText(
+                            context,
+                            if (ok) "已删除" else "删除失败",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteMessageTarget = null }) { Text("取消") }
+            },
+        )
+    }
+}
+
+/** 长按消息的操作菜单（0.2.8，Dialog 形式）。 */
+@Composable
+private fun MessageLongPressMenu(
+    message: ChatMessage,
+    isPinned: Boolean,
+    onDismiss: () -> Unit,
+    onReply: () -> Unit,
+    onEdit: () -> Unit,
+    onForward: () -> Unit,
+    onDelete: () -> Unit,
+    onTogglePin: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = message.text.ifEmpty {
+                    when {
+                        message.photoFileId != 0 -> "[图片]"
+                        message.videoFileId != 0 -> "[视频]"
+                        message.voiceDurationSec > 0 -> "[语音]"
+                        message.stickerFileId != 0 -> "[贴纸]"
+                        else -> "消息"
+                    }
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column {
+                ChatMenuRow(label = "回复", onClick = onReply)
+                if (message.text.isNotBlank()) {
+                    ChatMenuRow(
+                        label = "复制",
+                        onClick = {
+                            clipboard.setText(AnnotatedString(message.text))
+                            Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                            onDismiss()
+                        },
+                    )
+                }
+                ChatMenuRow(label = "转发", onClick = onForward)
+                if (message.isOutgoing && message.text.isNotBlank() &&
+                    message.photoFileId == 0 && message.videoFileId == 0 &&
+                    message.stickerFileId == 0 && message.voiceDurationSec == 0
+                ) {
+                    ChatMenuRow(label = "编辑", onClick = onEdit)
+                }
+                ChatMenuRow(
+                    label = if (isPinned) "取消置顶" else "置顶",
+                    onClick = onTogglePin,
+                )
+                ChatMenuRow(label = "删除", danger = true, onClick = onDelete)
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+@Composable
+private fun ChatMenuRow(
+    label: String,
+    danger: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.bodyLarge,
+        color = if (danger) MaterialTheme.colorScheme.error
+        else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+    )
+}
+
+/** 编辑消息对话框（0.2.8，EditMessageText；只允许改自己的纯文本消息）。 */
+@Composable
+private fun EditMessageDialog(
+    message: ChatMessage,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf(message.text) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑消息") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                maxLines = 8,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = text.trim().isNotEmpty() && text != message.text,
+                onClick = { onSave(text.trim()) },
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+/** 转发目标选择（0.2.8）：当前对话列表，点一个就转发过去。 */
+@Composable
+private fun ForwardPickerDialog(
+    repository: ChatRepository,
+    message: ChatMessage,
+    onDismiss: () -> Unit,
+    onPicked: (ChatItem) -> Unit,
+) {
+    val chats by repository.chats.collectAsState()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("转发到…") },
+        text = {
+            if (chats.isEmpty()) {
+                Text("暂无对话")
+            } else {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.fillMaxWidth().height(360.dp),
+                ) {
+                    items(chats, key = { it.id }) { chat ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable { onPicked(chat) }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AvatarImage(chat = chat, repository = repository, size = 40.dp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = chat.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }
 
 /** 日期分隔：居中胶囊条（今天/昨天/月日/年月日）。 */
@@ -860,6 +1272,9 @@ private fun MessageBubble(
     onOpenThread: ((ChatMessage) -> Unit)? = null,
     photoMessages: List<ChatMessage> = emptyList(),
     bubbleRadius: Int = 16,
+    // 0.2.8：纯黑主题——对方气泡用提亮的 #25364A（#182533 在纯黑底上太暗），
+    // 自己气泡蓝紫不变；时间戳色不变。
+    pureBlack: Boolean = false,
 ) {
     val own = message.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -867,7 +1282,8 @@ private fun MessageBubble(
     val bubbleColor = if (own) {
         if (isDark) BubbleColors.OwnDark else BubbleColors.OwnLight
     } else {
-        if (isDark) BubbleColors.OtherDark else BubbleColors.OtherLight
+        if (pureBlack) BubbleColors.OtherPureBlack
+        else if (isDark) BubbleColors.OtherDark else BubbleColors.OtherLight
     }
     // 气泡内次级文字色（时间戳、已读勾、译文）：在气泡底色上要看得清，
     // 不能直接用主题的 onSurfaceVariant（深色己方气泡是蓝紫底，蓝灰字会糊）。
@@ -935,30 +1351,79 @@ private fun MessageBubble(
                         )
                         // 图片消息：时间戳仍在气泡内右下角单独一行——图片宽度固定，
                         // 这行不撑宽气泡；只有纯文本才用 inline 时间戳。
-                        Row(
-                            modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            // 0.2.4：浏览数（👁 158）显示在时间戳旁边。
-                            if (message.viewCount > 0) {
-                                ViewCount(viewCount = message.viewCount, color = bubbleSecondary)
-                                Spacer(modifier = Modifier.width(4.dp))
-                            }
-                            Text(
-                                text = formatMessageTime(message.time),
-                                style = ChatTimeStyle,
-                                color = bubbleSecondary,
-                            )
-                            if (own) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
-                                    contentDescription = if (isRead) "已读" else "已发送",
-                                    tint = bubbleSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
+                        BubbleTimestampRow(
+                            message = message,
+                            own = own,
+                            isRead = isRead,
+                            color = bubbleSecondary,
+                        )
+                    } else if (message.videoFileId != 0) {
+                        // 0.2.8：视频消息——缩略图 + 时长 + 播放按钮；点按下载后用
+                        // 系统播放器打开（“在线播放”开关开着才打开，关着只下载到本地）。
+                        VideoLikeMessageContent(
+                            message = message,
+                            fileId = message.videoFileId,
+                            thumbFileId = message.videoThumbFileId,
+                            durationSec = message.videoDurationSec,
+                            label = "视频",
+                            mimeType = "video/*",
+                            client = client,
+                            settings = settings,
+                            repository = repository,
+                        )
+                        MediaCaption(message = message, own = own, isDark = isDark)
+                        BubbleTimestampRow(
+                            message = message,
+                            own = own,
+                            isRead = isRead,
+                            color = bubbleSecondary,
+                        )
+                    } else if (message.animationFileId != 0) {
+                        // 0.2.8：动图消息（GIF/MP4）——和视频同一套打开方式。
+                        VideoLikeMessageContent(
+                            message = message,
+                            fileId = message.animationFileId,
+                            thumbFileId = message.animationThumbFileId,
+                            durationSec = message.animationDurationSec,
+                            label = "动图",
+                            mimeType = "video/*",
+                            client = client,
+                            settings = settings,
+                            repository = repository,
+                        )
+                        MediaCaption(message = message, own = own, isDark = isDark)
+                        BubbleTimestampRow(
+                            message = message,
+                            own = own,
+                            isRead = isRead,
+                            color = bubbleSecondary,
+                        )
+                    } else if (message.stickerFileId != 0) {
+                        // 0.2.8：贴纸消息——静态 webp 下载后显示；.tgs 动态贴纸
+                        // 本版不渲染，诚实显示“动态贴纸即将推出”。
+                        StickerMessageContent(
+                            message = message,
+                            repository = repository,
+                        )
+                        BubbleTimestampRow(
+                            message = message,
+                            own = own,
+                            isRead = isRead,
+                            color = bubbleSecondary,
+                        )
+                    } else if (message.voiceDurationSec > 0) {
+                        // 0.2.8：语音消息占位行——时长 + “语音播放即将推出”，
+                        // 不硬做播放（语音录制与播放是本版明确不动的大件）。
+                        VoiceMessageContent(
+                            message = message,
+                            color = bubbleSecondary,
+                        )
+                        BubbleTimestampRow(
+                            message = message,
+                            own = own,
+                            isRead = isRead,
+                            color = bubbleSecondary,
+                        )
                     } else {
                         // 0.2.3：时间戳 inline——跟在正文最后一行末尾，不单独占一行。
                         // 内容右侧预留时间戳宽度，时间戳行贴在 Box 右下角。
@@ -1064,6 +1529,299 @@ private fun ViewCount(viewCount: Int, color: Color) {
         Spacer(modifier = Modifier.width(2.dp))
         Text(
             text = viewCount.toString(),
+            style = ChatTimeStyle,
+            color = color,
+        )
+    }
+}
+
+/**
+ * 媒体消息（图片/视频/动图/贴纸/语音）的时间戳行：气泡内右下角单独一行
+ * （浏览数 + 时间 + 已读双勾），不撑宽气泡。
+ */
+@Composable
+private fun BubbleTimestampRow(
+    message: ChatMessage,
+    own: Boolean,
+    isRead: Boolean,
+    color: Color,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (message.viewCount > 0) {
+            ViewCount(viewCount = message.viewCount, color = color)
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        Text(
+            text = formatMessageTime(message.time),
+            style = ChatTimeStyle,
+            color = color,
+        )
+        if (own) {
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
+                contentDescription = if (isRead) "已读" else "已发送",
+                tint = color,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+/** 媒体消息的说明文字（caption，不翻译，和图片消息一致）。 */
+@Composable
+private fun MediaCaption(message: ChatMessage, own: Boolean, isDark: Boolean) {
+    if (message.text.isBlank()) return
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = message.text,
+        style = ChatBodyStyle,
+        color = if (own && isDark) Color.White else MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+/** 秒数 → m:ss（视频/语音时长用）。 */
+private fun formatDuration(seconds: Int): String {
+    if (seconds <= 0) return "0:00"
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+}
+
+/** 用 FileProvider 把本地文件交给系统播放器打开（ACTION_VIEW）。 */
+private fun openMediaFile(context: android.content.Context, file: File, mimeType: String): Boolean {
+    return try {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file,
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/**
+ * 视频/动图消息（0.2.8）：缩略图 + 居中播放按钮 + 时长角标。
+ * 点按：下载文件；“在线播放”开关开着 → 下完用系统播放器打开；
+ * 关着 → 只下载到本地（Toast 告诉用户），不打开。
+ */
+@Composable
+private fun VideoLikeMessageContent(
+    message: ChatMessage,
+    fileId: Int,
+    thumbFileId: Int,
+    durationSec: Int,
+    label: String,
+    mimeType: String,
+    client: TdLibClient,
+    settings: SettingsStore,
+    repository: ChatRepository?,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val streamEnabled by settings.streamEnabled.collectAsState()
+    var thumbBitmap by remember(thumbFileId) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+    var downloading by remember { mutableStateOf(false) }
+    var downloaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(thumbFileId) {
+        if (thumbFileId != 0 && repository != null) {
+            val file = repository.downloadFile(thumbFileId)
+            thumbBitmap = withContext(Dispatchers.IO) {
+                file?.let { BitmapFactory.decodeFile(it.absolutePath) }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .clickable {
+                if (repository == null || downloading) return@clickable
+                downloading = true
+                scope.launch {
+                    val file = withContext(Dispatchers.IO) {
+                        repository.downloadFile(fileId)
+                    }
+                    downloading = false
+                    if (file == null) {
+                        Toast.makeText(context, "下载失败", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    downloaded = true
+                    if (streamEnabled) {
+                        if (!openMediaFile(context, file, mimeType)) {
+                            Toast.makeText(context, "没有能打开这个文件的应用", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        Toast.makeText(context, "$label 已下载到本地", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = thumbBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = label,
+                modifier = Modifier.fillMaxWidth().height(180.dp),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(120.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "[$label]",
+                    style = ChatBodyStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        // 播放按钮（下载中显示进度）。
+        if (downloading) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "正在下载…",
+                    style = ChatTimeStyle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier.size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.5f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+        }
+        // 时长角标（右下角）。
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+            contentAlignment = Alignment.BottomEnd,
+        ) {
+            Text(
+                text = formatDuration(durationSec),
+                style = ChatTimeStyle,
+                color = Color.White,
+                modifier = Modifier
+                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 贴纸消息（0.2.8）：静态 webp 下载后按原比例显示（最宽 160dp）；
+ * .tgs 动态贴纸本版不渲染，诚实显示占位文案。
+ */
+@Composable
+private fun StickerMessageContent(
+    message: ChatMessage,
+    repository: ChatRepository?,
+) {
+    if (message.isAnimatedSticker) {
+        Row(
+            modifier = Modifier.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "[动态贴纸即将推出]",
+                style = ChatBodyStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    var bitmap by remember(message.stickerFileId) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+    LaunchedEffect(message.stickerFileId) {
+        if (repository != null) {
+            val file = repository.downloadFile(message.stickerFileId)
+            bitmap = withContext(Dispatchers.IO) {
+                file?.let { BitmapFactory.decodeFile(it.absolutePath) }
+            }
+        }
+    }
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = "贴纸",
+            modifier = Modifier.size(160.dp),
+            contentScale = ContentScale.Fit,
+        )
+    } else {
+        Text(
+            text = "[贴纸]",
+            style = ChatBodyStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+    }
+}
+
+/**
+ * 语音消息占位行（0.2.8）：麦克风图标 + 时长 + “语音播放即将推出”。
+ * 点按只 Toast，不硬做播放（语音录制与播放是本版明确不动的大件）。
+ */
+@Composable
+private fun VoiceMessageContent(
+    message: ChatMessage,
+    color: Color,
+) {
+    val context = LocalContext.current
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clickable {
+                Toast.makeText(context, "语音播放即将推出", Toast.LENGTH_SHORT).show()
+            }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Mic,
+            contentDescription = "语音消息",
+            tint = color,
+            modifier = Modifier.size(24.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = formatDuration(message.voiceDurationSec),
+            style = ChatBodyStyle,
+            color = color,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "语音播放即将推出",
             style = ChatTimeStyle,
             color = color,
         )
@@ -1400,6 +2158,9 @@ private fun ThreadScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val background by settings.chatBackground.collectAsState()
+    // 0.2.8：纯黑主题透传给气泡（和主对话页一致）。
+    val themeMode by settings.themeMode.collectAsState()
+    val pureBlack = themeMode == "pureblack"
     val messages by repository.messagesFor(chatId).collectAsState()
     var loaded by remember { mutableStateOf<List<ChatMessage>?>(null) }
     var input by remember { mutableStateOf("") }
@@ -1507,6 +2268,7 @@ private fun ThreadScreen(
                     repository = repository,
                     photoMessages = photoMessages,
                     bubbleRadius = bubbleRadius,
+                    pureBlack = pureBlack,
                 )
             }
             LinkUriHandlerProvider(settings) {
@@ -1545,6 +2307,7 @@ private fun ThreadScreen(
                                 repository = repository,
                                 photoMessages = photoMessages,
                                 bubbleRadius = bubbleRadius,
+                                pureBlack = pureBlack,
                             )
                         }
                     }

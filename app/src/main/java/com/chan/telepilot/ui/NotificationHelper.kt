@@ -31,6 +31,10 @@ object NotificationHelper {
     const val CHANNEL_PRIVATE = "telepilot_private"
     const val CHANNEL_GROUP = "telepilot_group"
     const val CHANNEL_CHANNEL = "telepilot_channel"
+    /** 0.2.8：后台保活服务渠道。 */
+    const val CHANNEL_SERVICE = "telepilot_service"
+    /** 0.2.8：重复通知的固定通知 id（重推时覆盖上一条摘要）。 */
+    const val NOTIFICATION_ID_SUMMARY = 9001
 
     const val SCOPE_PRIVATE = "private"
     const val SCOPE_GROUP = "group"
@@ -58,6 +62,14 @@ object NotificationHelper {
         for (scope in listOf(SCOPE_PRIVATE, SCOPE_GROUP, SCOPE_CHANNEL)) {
             manager.createNotificationChannel(buildChannel(settings, scope))
         }
+        // 0.2.8：后台保活服务渠道（低重要性，不响铃）。
+        val serviceChannel = NotificationChannel(
+            CHANNEL_SERVICE,
+            "后台服务",
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        serviceChannel.description = "CianGram 后台保活服务"
+        manager.createNotificationChannel(serviceChannel)
     }
 
     /** 某范围的开关改了之后调用：按同一 channelId 重建，声音/震动立即生效。 */
@@ -93,6 +105,8 @@ object NotificationHelper {
         }
         channel.enableVibration(vibrationOn)
         if (vibrationOn) channel.vibrationPattern = longArrayOf(0, 200, 100, 200)
+        // 0.2.8：启动器角标开关（部分桌面不支持，关了角标不显示）。
+        channel.setShowBadge(settings.notifBadgeLauncher.value)
         return channel
     }
 
@@ -104,6 +118,8 @@ object NotificationHelper {
         chatTitle: String,
         previewText: String,
         scope: String,
+        /** 0.2.8：启动器角标数（按“统计未读消息/对话”偏好算好传进来），null 表示不设。 */
+        badgeCount: Int? = null,
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
@@ -126,15 +142,136 @@ object NotificationHelper {
         )
         val notification = NotificationCompat.Builder(context, channelIdFor(scope))
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(chatTitle.ifBlank { "TelePilot" })
+            .setContentTitle(chatTitle.ifBlank { "CianGram" })
             .setContentText(if (showPreview) previewText.ifBlank { "[新消息]" } else "有新消息")
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+            .apply {
+                // 0.2.8：启动器角标（开着才设数字，关了不设）。
+                if (settings.notifBadgeLauncher.value && badgeCount != null) {
+                    setNumber(badgeCount)
+                    setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
+                }
+            }
             .build()
         try {
             notificationManager(context)?.notify(chatId.toInt(), notification)
         } catch (_: Exception) {
             // 通知被系统拦截等情况不影响主流程。
+        }
+    }
+
+    /** 重复通知的摘要（0.2.8，RepeatReceiver 定时重推：还有未读就再提醒一次）。 */
+    fun postSummaryNotification(
+        context: Context,
+        settings: SettingsStore,
+        totalUnread: Int,
+        unreadChats: Int,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            NOTIFICATION_ID_SUMMARY,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = if (settings.notifBadgeCountMessages.value) {
+            "您有 $totalUnread 条未读消息（$unreadChats 个对话）"
+        } else {
+            "$unreadChats 个对话有未读消息"
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_PRIVATE)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("CianGram")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .apply {
+                if (settings.notifBadgeLauncher.value) {
+                    setNumber(if (settings.notifBadgeCountMessages.value) totalUnread else unreadChats)
+                    setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
+                }
+            }
+            .build()
+        try {
+            notificationManager(context)?.notify(NOTIFICATION_ID_SUMMARY, notification)
+        } catch (_: Exception) {
+            // 通知被系统拦截等情况不影响主流程。
+        }
+    }
+
+    /** 发送提示音（0.2.8，应用内通知 → 发送提示音开着时，发送成功响一声默认提示音）。 */
+    fun playSendSound(context: Context, settings: SettingsStore) {
+        if (!settings.notifInAppSendSound.value) return
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            RingtoneManager.getRingtone(context, uri)?.play()
+        } catch (_: Exception) {
+            // 铃声播不出来不影响发送。
+        }
+    }
+
+    // ------------------------------------------------------------ 重复通知（0.2.8）
+
+    /** 按间隔排重复通知（AlarmManager 不精确重复；间隔改了或关了都先取消再重排）。 */
+    fun scheduleRepeat(context: Context, settings: SettingsStore) {
+        val minutes = settings.notifRepeatMinutes.value
+        cancelRepeat(context)
+        if (minutes <= 0) return
+        val alarm = context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager
+            ?: return
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            0,
+            android.content.Intent(context, RepeatReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val intervalMs = minutes * 60_000L
+        alarm.setInexactRepeating(
+            android.app.AlarmManager.RTC_WAKEUP,
+            System.currentTimeMillis() + intervalMs,
+            intervalMs,
+            pendingIntent,
+        )
+    }
+
+    /** 取消重复通知。 */
+    fun cancelRepeat(context: Context) {
+        val alarm = context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager
+            ?: return
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            0,
+            android.content.Intent(context, RepeatReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        alarm.cancel(pendingIntent)
+        pendingIntent.cancel()
+    }
+
+    // ------------------------------------------------------------ 后台服务常驻（0.2.8）
+
+    /** 开/关后台保活服务（前台服务，START_STICKY）。 */
+    fun setKeepAlive(context: Context, enabled: Boolean) {
+        val intent = android.content.Intent(context, KeepAliveService::class.java)
+        try {
+            if (enabled) {
+                ContextCompat.startForegroundService(context, intent)
+            } else {
+                context.stopService(intent)
+            }
+        } catch (_: Exception) {
+            // 后台启动前台服务被系统拦住时不崩（用户在设置页手动开时是前台，一般不会拦）。
         }
     }
 }

@@ -83,8 +83,10 @@ import com.chan.telepilot.ui.LoginCodeScreen
 import com.chan.telepilot.ui.LoginPasswordScreen
 import com.chan.telepilot.ui.LoginPhoneScreen
 import com.chan.telepilot.ui.NotificationHelper
+import com.chan.telepilot.ui.PasscodeLockScreen
 import com.chan.telepilot.ui.ProfileScreen
 import com.chan.telepilot.ui.SettingsScreen
+import com.chan.telepilot.ui.SettingsSubPage
 import com.chan.telepilot.ui.ShareTargetScreen
 import com.chan.telepilot.ui.rememberAppText
 import org.drinkless.tdlib.TdApi
@@ -105,7 +107,8 @@ import kotlinx.coroutines.launch
  *   用 loginOverride 回退一层（验证码→手机号，密码→验证码），
  *   再按返回就退出应用。
  * - 返回栈只放登录后的屏：Chat / Settings / Accounts。
- * - 主题按 settings.themeMode 传 darkTheme（system→跟随系统，light→false，dark→true）。
+ * - 主题按 settings.themeMode 传 darkTheme（system→跟随系统，light→false，
+ *   dark→true，pureblack→true + pureBlack=true 纯黑）。
  * - 底部导航（0.2.2）：官方 Telegram 浮动胶囊样式——悬浮圆角胶囊条
  *   （两侧 16dp、底部 12dp 留边距，28dp 大圆角，深色实底 + 8dp 阴影），
  *   四个 tab 聊天/联系人/设置/个人资料；选中项是蓝色胶囊底 + 白色图标文字
@@ -118,7 +121,8 @@ sealed class Screen {
     object LoginPassword : Screen()
     object ChatList : Screen()
     data class Chat(val chatId: Long, val title: String) : Screen()
-    object Settings : Screen()
+    // 0.2.8：Settings 可带初始子页（ProfileScreen“编辑信息”直进账号页）。
+    data class Settings(val initialSubPage: SettingsSubPage? = null) : Screen()
     object Accounts : Screen()
 }
 
@@ -137,6 +141,8 @@ private data class ScreenTarget(
     val title: String = "",
     val tab: MainTab = MainTab.Chats,
     val loginKind: String = "",
+    // 0.2.8：Settings 子页直达（ProfileScreen“编辑信息”用）。
+    val settingsSubPage: SettingsSubPage? = null,
 )
 
 class MainActivity : ComponentActivity() {
@@ -164,12 +170,15 @@ class MainActivity : ComponentActivity() {
             val darkTheme = when (themeMode) {
                 "light" -> false
                 "dark" -> true
+                // 0.2.8：纯黑也是深色（背景 #000000），pureBlack 单独传。
+                "pureblack" -> true
                 else -> systemDark
             }
+            val pureBlack = themeMode == "pureblack"
             // 0.2.7：主题强调色五档可切（settings.accentColor），改了整站 primary 跟着变。
             val accentKey by settings.accentColor.collectAsState()
 
-            TelePilotTheme(darkTheme = darkTheme, accent = AccentColors.colorFor(accentKey)) {
+            TelePilotTheme(darkTheme = darkTheme, accent = AccentColors.colorFor(accentKey), pureBlack = pureBlack) {
                 // 0.2.3：状态栏/导航栏图标跟随 App 自己的主题走（深色浅字、浅色深字），
                 // 别跟系统走——用户在 App 里切了浅色、系统还是深色时图标会糊。
                 // 栏本身是透明的，颜色就是底下的 App 背景，整屏一个色。
@@ -181,9 +190,26 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = !darkTheme
                     }
                 }
-                MainContent(app)
+                // 0.2.8：锁屏码——设了 PIN 且本进程还没解锁，先锁屏再进 App
+                //（只在进程内记 unlocked，杀掉重进要重新输）。
+                val hasPasscode = settings.hasPasscode()
+                var passcodeUnlocked by remember { mutableStateOf(false) }
+                if (hasPasscode && !passcodeUnlocked) {
+                    PasscodeLockScreen(
+                        settings = settings,
+                        onUnlocked = { passcodeUnlocked = true },
+                    )
+                } else {
+                    MainContent(app)
+                }
             }
         }
+    }
+
+    // 0.2.8：回前台时重算省电模式（自动档按当前电量决定开/关）。
+    override fun onResume() {
+        super.onResume()
+        (application as? TelePilotApp)?.settings?.refreshPowerSaverState()
     }
 
     // 0.2.7：singleTop 下 App 已在运行时分享进来走 onNewIntent（不走 onCreate）。
@@ -240,20 +266,36 @@ private fun MainContent(app: TelePilotApp) {
     LaunchedEffect(navRepository) {
         navRepository?.loadChats()
     }
+    // 0.2.8：未读快照写回偏好，供 RepeatReceiver 到点推重复通知用
+    //（不写的话快照永远是 0，重复通知永远静默跳过）。
+    LaunchedEffect(totalUnread, navChats) {
+        settings.setLastUnreadTotal(totalUnread)
+        settings.setLastUnreadChats(navChats.count { it.unreadCount > 0 })
+    }
 
     val text = rememberAppText(settings)
+
+    // 0.2.8：启动时重算省电模式 + 按偏好恢复重复通知定时（间隔改了/关了
+    // 由通知页直接调 scheduleRepeat/cancelRepeat，这里只负责启动时恢复）。
+    val appContext = LocalContext.current.applicationContext
+    LaunchedEffect(Unit) {
+        settings.refreshPowerSaverState()
+        NotificationHelper.scheduleRepeat(appContext, settings)
+    }
 
     // 0.2.5：后台新消息通知——应用不在前台时收到的对方新消息弹一条通知
     // （范围开关/预览开关按本地偏好先过滤，TDLib 侧 muteFor 也已同步）。
     // 前台时不弹（用户正看着 App）；自己的消息不弹。
-    val appContext = LocalContext.current.applicationContext
+    // 0.2.8：联系人加入事件（MessageContactRegistered）按事件开关过滤；
+    // 前台时应用内弹窗偏好开着就 Toast 提示一声；角标数按“统计未读消息/聊天”偏好。
     LaunchedEffect(client) {
         client?.updates?.collect { update ->
             if (update !is TdApi.UpdateNewMessage) return@collect
             val msg = update.message
             if (msg.isOutgoing) return@collect
             val app = appContext as? TelePilotApp ?: return@collect
-            if (app.isInForeground()) return@collect
+            val isContactJoined = msg.content is TdApi.MessageContactRegistered
+            if (isContactJoined && !settings.notifEventContactJoined.value) return@collect
             val chat = navRepository?.chats?.value?.firstOrNull { it.id == msg.chatId }
             val scopeKey = when (chat?.type) {
                 ChatType.Group -> NotificationHelper.SCOPE_GROUP
@@ -269,15 +311,31 @@ private fun MainContent(app: TelePilotApp) {
                 is TdApi.MessageAudio -> "[音频]"
                 is TdApi.MessageDocument -> "[文件]"
                 is TdApi.MessageSticker -> "[贴纸]"
+                is TdApi.MessageContactRegistered -> "${chat?.title ?: "联系人"} 已加入 Telegram"
                 else -> "[新消息]"
+            }
+            val title = chat?.title ?: "CianGram"
+            if (app.isInForeground()) {
+                if (settings.notifInAppPopup.value) {
+                    Toast.makeText(appContext, "$title：$preview", Toast.LENGTH_SHORT).show()
+                }
+                return@collect
+            }
+            // 角标数：新消息这条还没进 navChats，先 +1 估算。
+            val chatsNow = navRepository?.chats?.value ?: emptyList()
+            val badgeCount = if (settings.notifBadgeCountMessages.value) {
+                chatsNow.sumOf { it.unreadCount } + 1
+            } else {
+                chatsNow.count { it.unreadCount > 0 } + 1
             }
             NotificationHelper.postNewMessage(
                 appContext,
                 settings,
                 msg.chatId,
-                chat?.title ?: "TelePilot",
+                title,
                 preview,
                 scopeKey,
+                badgeCount = badgeCount,
             )
         }
     }
@@ -376,13 +434,15 @@ private fun MainContent(app: TelePilotApp) {
         backStack.clear()
     }
     // 0.2.5：页面切换走 AnimatedContent——动画开关开着时淡入+右滑进场，
-    // 关掉（或省电模式开着）时瞬时切换，一眼能看出区别。
+    // 关掉（或省电模式开着、平滑过渡关着）时瞬时切换，一眼能看出区别。
     val animationsOn by settings.animationsEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
-    val animEnabled = animationsOn && !powerSaver
+    val smoothTransitions by settings.smoothTransitions.collectAsState()
+    // 0.2.8：平滑过渡开关也参与（动画开 + 省电没生效 + 平滑过渡开才有转场）。
+    val animEnabled = animationsOn && !powerSaver && smoothTransitions
     val screenTarget = when {
         top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title)
-        top is Screen.Settings -> ScreenTarget("settings")
+        top is Screen.Settings -> ScreenTarget("settings", settingsSubPage = top.initialSubPage)
         top is Screen.Accounts -> ScreenTarget("accounts")
         // 0.2.7：待分享内容（未指定目标聊天）——登录就绪且没有页面压在上面时弹出选择页。
         pendingShare != null && authState is AuthState.Ready -> ScreenTarget("share")
@@ -433,6 +493,14 @@ private fun MainContent(app: TelePilotApp) {
                 onBack = { backStack.removeLast() },
                 onOpenAccounts = { backStack.add(Screen.Accounts) },
                 onAddAccount = onAddAccount,
+                initialSubPage = target.settingsSubPage,
+                // 0.2.8：登出——AccountPage 已先调 LogOut() 断服务端会话，
+                // 这里清本地账号数据并回登录页（删光账号时 manager 自动建空账号）。
+                onLogout = {
+                    activeId?.let { manager.removeAccount(it) }
+                    backStack.clear()
+                    selectedTab = MainTab.Chats
+                },
             )
             "accounts" -> AccountsScreen(
                 manager = manager,
@@ -497,10 +565,19 @@ private fun MainContent(app: TelePilotApp) {
                             onBack = { selectedTab = MainTab.Chats },
                             onOpenAccounts = { backStack.add(Screen.Accounts) },
                             onAddAccount = onAddAccount,
+                            onLogout = {
+                                activeId?.let { manager.removeAccount(it) }
+                                backStack.clear()
+                                selectedTab = MainTab.Chats
+                            },
                         )
                         MainTab.Profile -> ProfileScreen(
                             manager = manager,
-                            onOpenAccounts = { backStack.add(Screen.Accounts) },
+                            // 0.2.8：编辑信息直进设置 → 账号页；设置进设置 tab。
+                            onOpenAccountEdit = {
+                                backStack.add(Screen.Settings(SettingsSubPage.Account))
+                            },
+                            onOpenSettings = { selectedTab = MainTab.Settings },
                         )
                     }
                 }

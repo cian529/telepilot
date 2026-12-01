@@ -106,6 +106,14 @@ dependencies {
     // 应用内浏览器（0.2.7，Custom Tab）：链接开关开着时在应用内打开。
     implementation("androidx.browser:browser:1.8.0")
 
+    // 二维码（0.2.8）：名片二维码生成 + 扫码加设备（CameraX 预览 + ZXing 解码，
+    // 不引 ML Kit，免 Play 服务模型下载）。
+    implementation("com.google.zxing:core:3.5.3")
+    implementation(platform("androidx.camera:camera-bom:1.3.4"))
+    implementation("androidx.camera:camera-camera2")
+    implementation("androidx.camera:camera-lifecycle")
+    implementation("androidx.camera:camera-view")
+
     // TDLib — 第三方 Telegram 客户端核心（官方 TDLib 预编译 AAR，含 libtdjni.so）。
     // tdlib-android 0.1.3（Maven Central，内置 TDLib 1.8.71，2026-11-27 发布，VPS 实测下载解包验证）。
     // 备选是 JitPack 的 tdlibx/td 1.8.56（TDLib 1.8.56，落后约一年，暂不用）。

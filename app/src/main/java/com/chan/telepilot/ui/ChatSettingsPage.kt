@@ -66,7 +66,8 @@ fun ChatSettingsPage(
     val themeMode by settings.themeMode.collectAsState()
     val animationsEnabled by settings.animationsEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
-    val nightMode = themeMode == "dark"
+    // 0.2.8：纯黑也算夜间模式（深色/纯黑都算开；关 → 跟随系统；开 → 深色）。
+    val nightMode = themeMode == "dark" || themeMode == "pureblack"
 
     // 0.2.7：18+ 开关读 TDLib 当前值（SetOption ignore_sensitive_content_restrictions）。
     val repository = remember(client) { client?.let { ChatRepository(it) } }
@@ -81,7 +82,11 @@ fun ChatSettingsPage(
         SettingsGroup(title = "外观") {
             SettingsRow(
                 title = "夜间模式",
-                subtitle = if (nightMode) "深色主题" else "关闭后跟随系统",
+                subtitle = when (themeMode) {
+                    "pureblack" -> "纯黑主题"
+                    "dark" -> "深色主题"
+                    else -> "关闭后跟随系统"
+                },
                 onClick = {
                     settings.setThemeMode(if (nightMode) "system" else "dark")
                 },

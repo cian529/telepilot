@@ -75,6 +75,12 @@ object BubbleColors {
     val OwnDarkTime = Color(0xB3FFFFFF)
     val OtherDarkTime = Color(0xFF7F91A4)
 
+    /**
+     * 0.2.8 纯黑主题的对方气泡：#182533 在纯黑底上太暗看不清，提亮到 #25364A，
+     * 白字时间戳色不变（#7F91A4 在 #25364A 上对比度足够）。
+     */
+    val OtherPureBlack = Color(0xFF25364A)
+
     val OwnLight = Color(0xFFC8F7DC)
     val OtherLight = Color(0xFFFFFFFF)
     val OwnLightText = Color(0xFF1A1A1A)

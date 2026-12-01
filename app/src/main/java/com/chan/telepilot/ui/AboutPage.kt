@@ -13,12 +13,12 @@ import com.chan.telepilot.BuildConfig
 /**
  * 关于页（0.2.5，设置 → 关于，真信息）。
  * 版本号、TDLib 版本、开源地址都是真实值（版本号取 BuildConfig，
- * 与 versionCode 8 / versionName 0.2.5 一致）。
+ * 与 versionCode 11 / versionName 0.2.8 一致）。
  */
 @Composable
 fun AboutPage(onBack: () -> Unit) {
     SettingsSubPageScaffold(title = "关于", onBack = onBack) {
-        SettingsGroup(title = "TelePilot") {
+        SettingsGroup(title = "CianGram") {
             SettingsRow(
                 title = "版本",
                 trailing = {

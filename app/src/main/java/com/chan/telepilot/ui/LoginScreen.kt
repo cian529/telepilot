@@ -264,7 +264,7 @@ private fun LoginScaffold(
             .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
         Text(
-            text = "TelePilot",
+            text = "CianGram",
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onBackground,
         )

@@ -5,6 +5,15 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 0.2.5：通知页在 API 33+ 运行时申请，Manifest 里先声明。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 0.2.8：扫码登录用相机（QrScannerScreen 运行时申请；相机非必需功能）。 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- 0.2.8：后台服务常驻（通知页“后台服务常驻”开关，KeepAliveService 用）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- 0.2.8：重复通知用 AlarmManager 精确闹钟（定时重推未读汇总）。 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
     <application
         android:name=".TelePilotApp"
@@ -60,5 +69,24 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <!-- 0.2.8：后台服务常驻（通知页开关；dataSync 类型）。 -->
+        <service
+            android:name=".ui.KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- 0.2.8：重复通知的闹钟接收器（不导出，应用内 AlarmManager 用）。 -->
+        <receiver
+            android:name=".ui.RepeatReceiver"
+            android:exported="false" />
+        <!-- 0.2.8：视频消息用系统播放器打开（FileProvider 供外部应用读文件）。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

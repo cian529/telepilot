@@ -1,7 +1,9 @@
 package com.chan.telepilot.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +13,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,7 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,8 +41,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,16 +75,20 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
 
 /**
  * 聊天列表（0.2.2，Turrit 干净感：行与行之间没有分隔线，只用留白区分）。
- * 顶栏：TelePilot 标题；标题下方是搜索框（本地过滤标题/最后消息）；
+ * 顶栏：CianGram 标题（0.2.8 收紧：48dp 贴顶标题，照官方紧凑度）；
+ * 标题下方是搜索框（本地过滤 + 全局搜索 SearchChats/SearchPublicChats）；
  * 再下方是分类标签行（所有 / 联系人 / 群组 / 机器人 / 频道 / 陌生人，带未读角标）；
  * 右下角新建消息悬浮按钮，点开联系人选择对话框。
  * 设置和账号入口改走底部导航（设置 tab / 个人资料页），本屏不再放。
  * settings 目前只按签名保留（主题由 MainActivity 按 settings.themeMode 统一套）。
+ * 0.2.8：长按对话出操作菜单（置顶/静音/归档/标已读/标未读/删除）；
+ * 已归档入口（归档列表屏）；列表行显示置顶/静音图标与草稿预览。
  */
 private enum class ChatFilter {
     All,
@@ -108,7 +118,7 @@ private fun ChatFilter.matches(chat: ChatItem): Boolean = when (this) {
     ChatFilter.Strangers -> (chat.type == ChatType.Private || chat.type == ChatType.Bot) && !chat.isContact
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatListScreen(
     client: TdLibClient,
@@ -122,10 +132,26 @@ fun ChatListScreen(
     // 0.2.7：列表预览行数（聊天设置 2 行/3 行切换，实时生效）。
     val previewLines by settings.chatListPreviewLines.collectAsState()
     val text = rememberAppText(settings)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(ChatFilter.All) }
     var showNewMessage by remember { mutableStateOf(false) }
+    var longPressChat by remember { mutableStateOf<ChatItem?>(null) }
+    var showArchived by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<ChatItem?>(null) }
+    // 全局搜索结果（SearchChats + SearchPublicChats，防抖 300ms）。
+    var globalResults by remember { mutableStateOf<List<ChatItem>?>(null) }
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            globalResults = null
+            return@LaunchedEffect
+        }
+        delay(300)
+        globalResults = repository.searchChatsGlobal(q)
+    }
 
     // 0.2.5：聊天文件夹 chips（UpdateChatFolders 推来的列表）。
     // 选了文件夹就按 ChatListFolder(id) 拉该文件夹的对话，没选拉主列表。
@@ -162,15 +188,16 @@ fun ChatListScreen(
         modifier = Modifier.fillMaxSize().appBackground(),
         containerColor = Color.Transparent,
         topBar = {
-            // 0.2.3：顶栏透明，露出深蓝灰渐变底——整屏一个色，别像 0.2.2 那样顶上一块纯黑。
-            TopAppBar(
-                // 0.2.6：顶栏标题跟着放大到 22sp（照官方主页比例）。
-                title = { Text("TelePilot", style = HomeTopTitleStyle) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent,
-                ),
-            )
+            // 0.2.8：顶栏收紧——48dp 贴顶标题（照官方紧凑度），不用默认 64dp 的 TopAppBar。
+            Column(modifier = Modifier.statusBarsPadding()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text("CianGram", style = HomeTopTitleStyle)
+                }
+            }
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showNewMessage = true }) {
@@ -211,14 +238,14 @@ fun ChatListScreen(
                     unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 textStyle = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             )
             // 0.2.4：分类标签装进大圆角胶囊容器（官方样式）：整条深色胶囊，
             // 选中项是蓝色胶囊底 + 白字；有未读的标签带角标（选中项角标融在蓝胶囊里，
             // 未选中项角标是浅色小圆点）。角标数复用 0.2.1 的各分类未读统计（unreadByFilter）。
             Box(
                 modifier = Modifier.fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
                     .background(
                         MaterialTheme.colorScheme.surfaceContainerHigh,
                         RoundedCornerShape(28.dp),
@@ -293,7 +320,7 @@ fun ChatListScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FolderChip(
@@ -308,6 +335,49 @@ fun ChatListScreen(
                             onClick = { selectedFolderId = folder.id },
                         )
                     }
+                }
+            }
+            // 0.2.8：已归档入口（归档列表屏，ChatListArchive）。
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable { showArchived = true }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Archive,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "已归档",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            // 0.2.8：全局搜索结果（搜标题 + 公开用户名），在本地结果上面。
+            val global = globalResults
+            if (query.trim().isNotEmpty() && global != null) {
+                if (global.isNotEmpty()) {
+                    Text(
+                        text = "全局搜索",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                    for (chat in global) {
+                        ChatRow(
+                            chat = chat,
+                            repository = repository,
+                            showUnreadBadge = showUnreadBadge,
+                            previewLines = previewLines,
+                            text = text,
+                            onClick = { onOpenChat(chat) },
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
             }
             if (filtered.isEmpty()) {
@@ -332,6 +402,7 @@ fun ChatListScreen(
                             previewLines = previewLines,
                             text = text,
                             onClick = { onOpenChat(chat) },
+                            onLongClick = { longPressChat = chat },
                         )
                     }
                 }
@@ -349,6 +420,205 @@ fun ChatListScreen(
                 onOpenChat(chat)
             },
         )
+    }
+
+    // 0.2.8：长按对话的操作菜单。
+    val pressed = longPressChat
+    if (pressed != null) {
+        ChatLongPressMenu(
+            chat = pressed,
+            repository = repository,
+            onDismiss = { longPressChat = null },
+            onDelete = { deleteTarget = it },
+        )
+    }
+
+    // 0.2.8：删除对话二次确认（DeleteChatHistory；删了本地记录，勾“同时删除对方的”才撤回）。
+    val toDelete = deleteTarget
+    if (toDelete != null) {
+        var revoke by remember(toDelete.id) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除对话？") },
+            text = {
+                Column {
+                    Text("删除与“${toDelete.title}”的对话记录？")
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(
+                            checked = revoke,
+                            onCheckedChange = { revoke = it },
+                        )
+                        Text(
+                            text = "同时删除对方的记录（撤回）",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteTarget = null
+                    longPressChat = null
+                    scope.launch {
+                        val ok = repository.deleteChat(toDelete.id, revoke)
+                        Toast.makeText(
+                            context,
+                            if (ok) "已删除" else "删除失败",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+            },
+        )
+    }
+
+    // 0.2.8：已归档列表屏。
+    if (showArchived) {
+        ArchivedChatsScreen(
+            repository = repository,
+            text = text,
+            onBack = { showArchived = false },
+            onOpenChat = { chat ->
+                showArchived = false
+                onOpenChat(chat)
+            },
+        )
+    }
+}
+
+/** 长按对话的操作菜单（Dialog 形式，比锚定 DropdownMenu 稳妥）。 */
+@Composable
+private fun ChatLongPressMenu(
+    chat: ChatItem,
+    repository: ChatRepository,
+    onDismiss: () -> Unit,
+    onDelete: (ChatItem) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    fun act(label: String, block: suspend () -> Boolean) {
+        scope.launch {
+            val ok = block()
+            Toast.makeText(
+                context,
+                if (ok) "$label 成功" else "$label 失败",
+                Toast.LENGTH_SHORT,
+            ).show()
+            onDismiss()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(chat.title) },
+        text = {
+            Column {
+                ChatMenuRow(
+                    label = if (chat.isPinned) "取消置顶" else "置顶",
+                    onClick = { act(if (chat.isPinned) "取消置顶" else "置顶") {
+                        repository.toggleChatPin(chat.id, !chat.isPinned)
+                    } },
+                )
+                ChatMenuRow(
+                    label = if (chat.isMuted) "取消静音" else "静音",
+                    onClick = { act(if (chat.isMuted) "取消静音" else "静音") {
+                        repository.setChatMuted(chat.id, !chat.isMuted)
+                    } },
+                )
+                ChatMenuRow(
+                    label = if (chat.isArchived) "取消归档" else "归档",
+                    onClick = { act(if (chat.isArchived) "取消归档" else "归档") {
+                        repository.setChatArchived(chat.id, !chat.isArchived)
+                    } },
+                )
+                ChatMenuRow(
+                    label = "标为已读",
+                    onClick = {
+                        repository.markChatRead(chat.id)
+                        Toast.makeText(context, "已标为已读", Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    },
+                )
+                ChatMenuRow(
+                    label = "标为未读",
+                    onClick = { act("标为未读") { repository.markChatUnread(chat.id, true) } },
+                )
+                ChatMenuRow(
+                    label = "删除对话",
+                    danger = true,
+                    onClick = { onDelete(chat) },
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+@Composable
+private fun ChatMenuRow(
+    label: String,
+    danger: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.bodyLarge,
+        color = if (danger) MaterialTheme.colorScheme.error
+        else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+    )
+}
+
+/** 已归档列表屏（ChatListArchive 一次性拉取）。 */
+@Composable
+private fun ArchivedChatsScreen(
+    repository: ChatRepository,
+    text: AppText,
+    onBack: () -> Unit,
+    onOpenChat: (ChatItem) -> Unit,
+) {
+    var archived by remember { mutableStateOf<List<ChatItem>?>(null) }
+    LaunchedEffect(repository) {
+        archived = repository.loadChatListOnce(TdApi.ChatListArchive())
+    }
+    SettingsSubPageScaffold(title = "已归档", onBack = onBack) {
+        when (val list = archived) {
+            null -> Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator() }
+            else -> {
+                if (list.isEmpty()) {
+                    Text(
+                        text = "没有已归档的对话",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 24.dp),
+                    )
+                } else {
+                    for (chat in list) {
+                        ChatRow(
+                            chat = chat,
+                            repository = repository,
+                            showUnreadBadge = true,
+                            previewLines = 2,
+                            text = text,
+                            onClick = { onOpenChat(chat) },
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
@@ -477,6 +747,7 @@ private fun ContactItem.toChatItem(chatId: Long): ChatItem = ChatItem(
     isContact = true,
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatRow(
     chat: ChatItem,
@@ -485,10 +756,15 @@ private fun ChatRow(
     previewLines: Int = 2,
     text: AppText,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     // 0.2.2：行与行之间没有分隔线（官方/Turrit 样式），只用 12dp 纵向留白区分。
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+        modifier = Modifier.fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -500,6 +776,25 @@ private fun ChatRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // 0.2.8：置顶/静音图标（名字前面）。
+                if (chat.isPinned) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = "已置顶",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                if (chat.isMuted) {
+                    Icon(
+                        imageVector = Icons.Default.VolumeOff,
+                        contentDescription = "已静音",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
                 Text(
                     text = chat.title,
                     // 0.2.6：聊天名字放大到 17sp（加粗不变）。
@@ -524,12 +819,15 @@ private fun ChatRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // 0.2.8：有草稿时预览显示“草稿：…”（蓝色字）。
+                val hasDraft = chat.draftText.isNotBlank()
                 Text(
-                    text = chat.lastMessageText,
+                    text = if (hasDraft) "草稿：${chat.draftText}" else chat.lastMessageText,
                     // 0.2.6：最后一条消息预览放大到 15sp。
                     // 0.2.7：预览行数走聊天设置（2 行/3 行），行数少时一行也行。
                     style = HomePreviewStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (hasDraft) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = previewLines,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),

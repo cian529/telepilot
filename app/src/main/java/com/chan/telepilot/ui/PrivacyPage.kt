@@ -2,15 +2,28 @@ package com.chan.telepilot.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mail
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,44 +31,80 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
 
 /**
- * 隐私与安全页（0.2.5，设置 → 隐私与安全，真功能；0.2.7 补齐官方隐私页缺的项）。
- * - 最后上线时间可见性：GetUserPrivacySettingRules / SetUserPrivacySettingRules，
- *   setting=UserPrivacySettingShowStatus，三档（所有人/联系人/没人）；
- *   服务端规则混杂时显示“自定义”，不提供编辑入口（不做假的三档映射）。
- * - 0.2.7 新增：两步验证（GetPasswordState / SetPassword，真的设/改/取消密码
- *   + 恢复邮箱）、电话号码、转发消息、群组邀请、通过电话号码找到我、头像、
- *   简介——同一套三档映射复用（loadPrivacyVisibility / setPrivacyVisibility）。
- * - 0.2.8：通过电话号码找到我只给两档——官方文档写明它只允许所有人/联系人，
- *   发 RestrictAll（没人）服务端直接拒掉，这就是 0.2.7 点“没人”必弹“设置失败”
- *   的根因（最后上线时间等其他项都接受三档，所以没事）；失败 Toast 改显示
- *   服务端原话；“自定义”行加选中态单选钮，不再三行全空。
- * - 已阻止用户（GetBlockedMessageSenders / SetMessageSenderBlockList，真列表，
- *   可取消阻止；1.8.71 没有 GetBlockedUsers/BlockUser/UnblockUser）。
- * - 登录设备：已有的真功能 DevicesPage（GetActiveSessions/TerminateSession），
- *   从这里跳过去。
- * - 通行密钥：TDLib 1.8.71 没有对应接口，诚实标“即将推出”，不做假开关。
+ * 隐私与安全页（0.2.8 重写，官方紧凑样式）。
+ * 一行一项、右边显示当前值（所有人 / 我的联系人 / 关闭），点一行进子页选。
+ * 上面一组按官方排：两步验证（真实状态）、自动删除消息、锁定码（本机 PIN）、
+ * 通行密钥（TDLib 无接口，即将推出）、邮箱登录、已屏蔽的用户（数量）、
+ * 设备（数量）。
+ * 值文案按用户要求：最严那档叫“关闭”，不是官方的“没人”（有意偏离，子页
+ * 三选项就是 所有人 / 我的联系人 / 关闭）。
+ * 根因（0.2.8 修）：UserPrivacySettingAllowFindingByPhoneNumber（通过电话
+ * 号码找到我）官方文档只允许所有人/联系人两档，发 RestrictAll 服务端直接
+ * 拒掉；该项不渲染“关闭”行，底下注明原因；失败 Toast 显示服务端原话。
  */
 @Composable
 fun PrivacyPage(
     client: TdLibClient?,
+    settings: SettingsStore,
     onBack: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenTwoStep: () -> Unit,
     onOpenBlocked: () -> Unit,
 ) {
     val repository = remember(client) { client?.let { ChatRepository(it) } }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var passkeySoon by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<PrivacySettingDef?>(null) }
+    var autoDeleteOpen by remember { mutableStateOf(false) }
+    var passcodeSetup by remember { mutableStateOf(false) }
+    var passcodeRemove by remember { mutableStateOf(false) }
+    var passcodeChoice by remember { mutableStateOf(false) }
+    var emailDialog by remember { mutableStateOf(false) }
+    var archiveOpen by remember { mutableStateOf(false) }
+
+    var passwordHasPassword by remember { mutableStateOf(false) }
+    var loginEmailPattern by remember { mutableStateOf("") }
+    var autoDeleteSeconds by remember { mutableStateOf(-1) }
+    var blockedCount by remember { mutableStateOf(-1) }
+    var devicesCount by remember { mutableStateOf(-1) }
+    var visibility by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
+    // 锁定码状态（设/改/关弹窗回来后刷新）。
+    var passcodeState by remember { mutableStateOf(settings.hasPasscode()) }
+
+    LaunchedEffect(repository) {
+        if (repository == null) return@LaunchedEffect
+        passwordHasPassword = repository.loadPasswordState().hasPassword
+        loginEmailPattern = repository.loadPasswordState().loginEmailAddressPattern
+        autoDeleteSeconds = repository.loadAutoDeleteDefault()
+        blockedCount = repository.loadBlockedCount()
+        devicesCount = repository.loadDevicesCount()
+        val map = mutableMapOf<String, String>()
+        for (def in PRIVACY_SETTINGS) {
+            map[def.key] = repository.loadPrivacyVisibility(def.setting())
+        }
+        visibility = map
+    }
+
     BackHandler(enabled = passkeySoon) { passkeySoon = false }
+    BackHandler(enabled = editing != null) { editing = null }
+    BackHandler(enabled = autoDeleteOpen) { autoDeleteOpen = false }
+    BackHandler(enabled = archiveOpen) { archiveOpen = false }
 
     if (passkeySoon) {
         ComingSoonPage(
@@ -65,85 +114,62 @@ fun PrivacyPage(
         )
         return
     }
+    val editingDef = editing
+    if (editingDef != null && repository != null) {
+        PrivacySettingPage(
+            def = editingDef,
+            repository = repository,
+            initial = visibility[editingDef.key] ?: "",
+            onBack = { editing = null },
+            onSaved = { mode ->
+                visibility = visibility + (editingDef.key to mode)
+            },
+        )
+        return
+    }
+    if (autoDeleteOpen && repository != null) {
+        AutoDeletePage(
+            repository = repository,
+            currentSeconds = autoDeleteSeconds,
+            onBack = { autoDeleteOpen = false },
+            onSaved = { seconds -> autoDeleteSeconds = seconds },
+        )
+        return
+    }
+    if (archiveOpen && repository != null) {
+        ArchiveSettingsPage(
+            repository = repository,
+            onBack = { archiveOpen = false },
+        )
+        return
+    }
 
     SettingsSubPageScaffold(title = "隐私与安全", onBack = onBack) {
         if (repository == null) {
             return@SettingsSubPageScaffold
         }
-        PrivacyVisibilityGroup(
-            title = "最后上线时间",
-            setting = TdApi.UserPrivacySettingShowStatus(),
-            repository = repository,
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        SettingsGroup(title = "两步验证") {
-            SettingsMenuRow(
+        // —— 安全组 ——
+        SettingsGroup(title = "安全") {
+            SettingsRow(
                 title = "两步验证",
-                subtitle = "给账号加一把密码锁",
-                icon = Icons.Default.Lock,
-                iconBackground = Color(0xFF43A047),
+                subtitle = if (passwordHasPassword) "打开" else "关闭",
                 onClick = onOpenTwoStep,
             )
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-        PrivacyVisibilityGroup(
-            title = "电话号码",
-            setting = TdApi.UserPrivacySettingShowPhoneNumber(),
-            repository = repository,
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        PrivacyVisibilityGroup(
-            title = "转发消息",
-            setting = TdApi.UserPrivacySettingShowLinkInForwardedMessages(),
-            repository = repository,
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        PrivacyVisibilityGroup(
-            title = "群组邀请",
-            setting = TdApi.UserPrivacySettingAllowChatInvites(),
-            repository = repository,
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        PrivacyVisibilityGroup(
-            title = "通过电话号码找到我",
-            setting = TdApi.UserPrivacySettingAllowFindingByPhoneNumber(),
-            repository = repository,
-            allowNobody = false,
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        PrivacyVisibilityGroup(
-            title = "头像",
-            setting = TdApi.UserPrivacySettingShowProfilePhoto(),
-            repository = repository,
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        PrivacyVisibilityGroup(
-            title = "简介",
-            setting = TdApi.UserPrivacySettingShowBio(),
-            repository = repository,
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        SettingsGroup(title = "已阻止用户") {
-            SettingsMenuRow(
-                title = "已阻止用户",
-                subtitle = "查看并取消阻止",
-                icon = Icons.Default.Block,
-                iconBackground = Color(0xFFF44336),
-                onClick = onOpenBlocked,
+            SettingsDivider()
+            SettingsRow(
+                title = "自动删除消息",
+                subtitle = autoDeleteLabel(autoDeleteSeconds),
+                onClick = { autoDeleteOpen = true },
             )
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-        SettingsGroup(title = "登录设备") {
-            SettingsMenuRow(
-                title = "登录设备",
-                subtitle = "查看已登录的设备",
-                icon = Icons.Default.Devices,
-                iconBackground = Color(0xFF5288C1),
-                onClick = onOpenDevices,
+            SettingsDivider()
+            SettingsRow(
+                title = "锁定码",
+                subtitle = if (passcodeState) "打开" else "关闭",
+                onClick = {
+                    if (passcodeState) passcodeChoice = true else passcodeSetup = true
+                },
             )
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-        SettingsGroup(title = "通行密钥") {
+            SettingsDivider()
             SettingsMenuRow(
                 title = "通行密钥",
                 subtitle = "免密登录（TDLib 暂不支持）",
@@ -151,106 +177,528 @@ fun PrivacyPage(
                 iconBackground = Color(0xFF7048E8),
                 onClick = { passkeySoon = true },
             )
+            SettingsDivider()
+            SettingsRow(
+                title = "邮箱登录",
+                subtitle = loginEmailPattern.ifEmpty { "未设置" },
+                onClick = { emailDialog = true },
+            )
+            SettingsDivider()
+            SettingsRow(
+                title = "已屏蔽的用户",
+                subtitle = if (blockedCount >= 0) "$blockedCount 位用户" else "正在加载…",
+                onClick = onOpenBlocked,
+            )
+            SettingsDivider()
+            SettingsRow(
+                title = "设备",
+                subtitle = if (devicesCount >= 0) "$devicesCount 台设备" else "正在加载…",
+                onClick = onOpenDevices,
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        // —— 隐私组 ——
+        SettingsGroup(title = "隐私") {
+            PRIVACY_SETTINGS.forEachIndexed { index, def ->
+                val mode = visibility[def.key] ?: ""
+                SettingsRow(
+                    title = def.title,
+                    subtitle = privacyValueLabel(mode),
+                    onClick = { editing = def },
+                )
+                if (index < PRIVACY_SETTINGS.size - 1) SettingsDivider()
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        // —— 新聊天组 ——
+        SettingsGroup(title = "新建聊天") {
+            SettingsRow(
+                title = "自动归档",
+                subtitle = "新聊天自动归档与静音",
+                onClick = { archiveOpen = true },
+            )
         }
         Spacer(modifier = Modifier.height(24.dp))
     }
+
+    if (passcodeChoice) {
+        AlertDialog(
+            onDismissRequest = { passcodeChoice = false },
+            title = { Text("锁定码") },
+            text = { Text("锁定码已开启。打开 CianGram 时需要输入 4 位锁定码。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    passcodeChoice = false
+                    passcodeSetup = true
+                }) {
+                    Text("更改锁定码")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    passcodeChoice = false
+                    passcodeRemove = true
+                }) {
+                    Text("关闭锁定码", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+    if (passcodeSetup) {
+        PasscodeSetupDialog(
+            settings = settings,
+            onDismiss = { passcodeSetup = false },
+            onDone = {
+                passcodeSetup = false
+                passcodeState = settings.hasPasscode()
+                Toast.makeText(context, "锁定码已设置", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+    if (passcodeRemove) {
+        PasscodeRemoveDialog(
+            settings = settings,
+            onDismiss = { passcodeRemove = false },
+            onDone = {
+                passcodeRemove = false
+                passcodeState = false
+                Toast.makeText(context, "锁定码已关闭", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+    if (emailDialog && repository != null) {
+        EmailLoginDialog(
+            repository = repository,
+            currentPattern = loginEmailPattern,
+            onDismiss = { emailDialog = false },
+            onDone = { _ ->
+                emailDialog = false
+                scope.launch {
+                    val state = repository.loadPasswordState()
+                    passwordHasPassword = state.hasPassword
+                    // 以服务端返回的掩码为准（如 c•••@gmail.com），不要直接显示原邮箱。
+                    loginEmailPattern = state.loginEmailAddressPattern.ifEmpty { _ }
+                }
+                Toast.makeText(context, "邮箱登录已设置", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+}
+
+/** 隐私项定义：key 唯一、标题、TDLib setting 构造、是否支持“关闭”档。 */
+data class PrivacySettingDef(
+    val key: String,
+    val title: String,
+    val setting: () -> TdApi.UserPrivacySetting,
+    val allowNobody: Boolean = true,
+)
+
+private val PRIVACY_SETTINGS = listOf(
+    PrivacySettingDef("status", "最后上线时间") { TdApi.UserPrivacySettingShowStatus() },
+    PrivacySettingDef("phone", "电话号码") { TdApi.UserPrivacySettingShowPhoneNumber() },
+    PrivacySettingDef(
+        "find_by_phone", "通过电话号码找到我",
+        { TdApi.UserPrivacySettingAllowFindingByPhoneNumber() },
+        allowNobody = false,
+    ),
+    PrivacySettingDef("photo", "头像") { TdApi.UserPrivacySettingShowProfilePhoto() },
+    PrivacySettingDef("bio", "简介") { TdApi.UserPrivacySettingShowBio() },
+    PrivacySettingDef("birthdate", "出生日期") { TdApi.UserPrivacySettingShowBirthdate() },
+    PrivacySettingDef("forward", "转发消息") { TdApi.UserPrivacySettingShowLinkInForwardedMessages() },
+    PrivacySettingDef("invites", "群组邀请") { TdApi.UserPrivacySettingAllowChatInvites() },
+    PrivacySettingDef("calls", "通话") { TdApi.UserPrivacySettingAllowCalls() },
+    PrivacySettingDef("voice", "语音消息") { TdApi.UserPrivacySettingAllowPrivateVoiceAndVideoNoteMessages() },
+    PrivacySettingDef("messages", "消息") { TdApi.UserPrivacySettingAllowUnpaidMessages() },
+    PrivacySettingDef("music", "音乐") { TdApi.UserPrivacySettingShowProfileAudio() },
+    PrivacySettingDef("gifts", "礼物") { TdApi.UserPrivacySettingAutosaveGifts() },
+)
+
+/** 列表行右边的值文案：所有人 / 我的联系人 / 关闭 / 自定义。 */
+fun privacyValueLabel(mode: String): String = when (mode) {
+    "all" -> "所有人"
+    "contacts" -> "我的联系人"
+    "nobody" -> "关闭"
+    "custom" -> "自定义"
+    else -> "正在加载…"
+}
+
+private fun autoDeleteLabel(seconds: Int): String = when (seconds) {
+    -1 -> "正在加载…"
+    0 -> "关闭"
+    86400 -> "1 天后"
+    604800 -> "1 周后"
+    2592000 -> "1 个月后"
+    else -> "${seconds / 86400} 天后"
 }
 
 /**
- * 一组隐私可见性三档（0.2.7，复用件；0.2.8 补两点）：
- * setting 换一个 UserPrivacySetting 就是另一组（电话/转发/群组/头像/简介…），
- * 读/写都走仓库的通用函数；服务端规则混杂时显示“自定义”并以选中态单选钮标出，
- * 不提供编辑入口。
- * allowNobody=false：该 setting 不支持“没人”档（目前只有
- * UserPrivacySettingAllowFindingByPhoneNumber，即“通过电话号码找到我”，
- * 官方文档只允许所有人/联系人两档，发 RestrictAll 服务端直接拒掉），
- * 不渲染“没人”行，底下注明原因；失败 Toast 显示服务端原话。
+ * 隐私子页：三档单选（所有人 / 我的联系人 / 关闭）。
+ * 服务端规则混杂时显示“自定义”选中态（不提供编辑入口，点三档替换规则）。
+ * allowNobody=false 的项不渲染“关闭”行（服务端只允许两档）。
+ * 失败回滚并 Toast 显示服务端原话。
  */
 @Composable
-private fun PrivacyVisibilityGroup(
-    title: String,
-    setting: TdApi.UserPrivacySetting,
+private fun PrivacySettingPage(
+    def: PrivacySettingDef,
     repository: ChatRepository,
-    allowNobody: Boolean = true,
+    initial: String,
+    onBack: () -> Unit,
+    onSaved: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var visibility by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf(initial) }
 
-    LaunchedEffect(repository, title) {
-        visibility = repository.loadPrivacyVisibility(setting)
+    LaunchedEffect(repository, def.key) {
+        if (mode.isEmpty()) mode = repository.loadPrivacyVisibility(def.setting())
     }
+    // 不支持“关闭”的项，服务端不可能返回 RestrictAll；万一读到按“自定义”显示。
+    val shown = if (!def.allowNobody && mode == "nobody") "custom" else mode
 
-    // 不支持“没人”的项，服务端不可能返回 RestrictAll；万一读到也按“自定义”显示，
-    // 不让三行全空。
-    val shown = if (!allowNobody && visibility == "nobody") "custom" else visibility
-
-    fun setVisibility(mode: String) {
-        val previous = visibility
-        visibility = mode
+    fun setMode(newMode: String) {
+        val previous = mode
+        mode = newMode
         scope.launch {
-            val error = repository.setPrivacyVisibility(setting, mode)
+            val error = repository.setPrivacyVisibility(def.setting(), newMode)
             if (error != null) {
-                visibility = previous
-                Toast.makeText(context, "设置失败：${error}", Toast.LENGTH_LONG).show()
+                mode = previous
+                Toast.makeText(context, "设置失败：$error", Toast.LENGTH_LONG).show()
+            } else {
+                onSaved(newMode)
             }
         }
     }
 
-    SettingsGroup(title = title) {
-        VisibilityRow(
-            label = "所有人",
-            selected = shown == "all",
-            onClick = { setVisibility("all") },
-        )
-        SettingsDivider()
-        VisibilityRow(
-            label = "我的联系人",
-            selected = shown == "contacts",
-            onClick = { setVisibility("contacts") },
-        )
-        if (allowNobody) {
-            SettingsDivider()
-            VisibilityRow(
-                label = "没人",
-                selected = shown == "nobody",
-                onClick = { setVisibility("nobody") },
+    SettingsSubPageScaffold(title = def.title, onBack = onBack) {
+        SettingsGroup(title = "谁可以${privacyWhoSuffix(def.key)}") {
+            SettingsRow(
+                title = "所有人",
+                onClick = { setMode("all") },
+                trailing = { RadioButton(selected = shown == "all", onClick = { setMode("all") }) },
             )
-        }
-        if (shown == "custom") {
             SettingsDivider()
             SettingsRow(
-                title = "自定义",
-                subtitle = "服务端规则较复杂，暂不支持在本页编辑",
+                title = "我的联系人",
+                onClick = { setMode("contacts") },
+                trailing = { RadioButton(selected = shown == "contacts", onClick = { setMode("contacts") }) },
+            )
+            if (def.allowNobody) {
+                SettingsDivider()
+                SettingsRow(
+                    title = "关闭",
+                    onClick = { setMode("nobody") },
+                    trailing = { RadioButton(selected = shown == "nobody", onClick = { setMode("nobody") }) },
+                )
+            }
+            if (shown == "custom") {
+                SettingsDivider()
+                SettingsRow(
+                    title = "自定义",
+                    subtitle = "服务端规则较复杂，暂不支持在本页编辑；点上面三档可替换为整档规则",
+                    trailing = { RadioButton(selected = true, onClick = {}) },
+                )
+            }
+            if (!def.allowNobody) {
+                SettingsDivider()
+                SettingsRow(
+                    title = "仅支持两档",
+                    subtitle = "Telegram 只允许这项设为“所有人”或“我的联系人”，不支持“关闭”",
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = when (def.key) {
+                "calls" -> "注意：本 App 暂无通话功能，这里只设置规则，通话本身即将推出。"
+                "voice" -> "注意：本 App 暂无语音消息录制与播放，这里只设置规则，语音功能即将推出。"
+                "messages" -> "注意：本 App 暂无付费消息功能，这里只设置规则。"
+                else -> ""
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private fun privacyWhoSuffix(key: String): String = when (key) {
+    "status" -> "看到我的最后上线时间"
+    "phone" -> "看到我的电话号码"
+    "find_by_phone" -> "通过电话号码找到我"
+    "photo" -> "看到我的头像"
+    "bio" -> "看到我的简介"
+    "birthdate" -> "看到我的出生日期"
+    "forward" -> "看到我转发的消息来源"
+    "invites" -> "邀请我加入群组"
+    "calls" -> "给我打电话"
+    "voice" -> "给我发语音消息"
+    "messages" -> "给我发消息"
+    "music" -> "看到我的音乐"
+    "gifts" -> "给我送礼物"
+    else -> "看到这项"
+}
+
+/** 自动删除消息子页：全局默认（Set/GetDefaultMessageAutoDeleteTime）。 */
+@Composable
+private fun AutoDeletePage(
+    repository: ChatRepository,
+    currentSeconds: Int,
+    onBack: () -> Unit,
+    onSaved: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var seconds by remember { mutableStateOf(currentSeconds) }
+
+    fun setSeconds(value: Int) {
+        val previous = seconds
+        seconds = value
+        scope.launch {
+            if (repository.setAutoDeleteDefault(value)) {
+                onSaved(value)
+            } else {
+                seconds = previous
+                Toast.makeText(context, "设置失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    SettingsSubPageScaffold(title = "自动删除消息", onBack = onBack) {
+        SettingsGroup(title = "新聊天默认") {
+            val options = listOf(
+                0 to "关闭",
+                86400 to "1 天后",
+                604800 to "1 周后",
+                2592000 to "1 个月后",
+            )
+            options.forEachIndexed { index, (value, label) ->
+                SettingsRow(
+                    title = label,
+                    onClick = { setSeconds(value) },
+                    trailing = { RadioButton(selected = seconds == value, onClick = { setSeconds(value) }) },
+                )
+                if (index < options.size - 1) SettingsDivider()
+            }
+            if (seconds !in options.map { it.first } && seconds > 0) {
+                SettingsDivider()
+                SettingsRow(
+                    title = "自定义（${seconds / 86400} 天）",
+                    subtitle = "在官方客户端设置的其他时长",
+                    trailing = { RadioButton(selected = true, onClick = {}) },
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "设置后，新建聊天里的消息会在指定时间后自动删除；已有聊天不受影响，可在各聊天里单独设置。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 新聊天自动归档子页（Get/SetArchiveChatListSettings）。 */
+@Composable
+private fun ArchiveSettingsPage(
+    repository: ChatRepository,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var autoArchive by remember { mutableStateOf(false) }
+    var autoMute by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(repository) {
+        repository.loadArchiveSettings()?.let { (archive, mute) ->
+            autoArchive = archive
+            autoMute = mute
+        }
+        loaded = true
+    }
+
+    fun save(archive: Boolean, mute: Boolean) {
+        autoArchive = archive
+        autoMute = mute
+        scope.launch {
+            if (!repository.setArchiveSettings(archive, mute)) {
+                Toast.makeText(context, "设置失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    SettingsSubPageScaffold(title = "自动归档", onBack = onBack) {
+        if (!loaded) {
+            Text(
+                text = "正在加载…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 24.dp),
+            )
+            return@SettingsSubPageScaffold
+        }
+        SettingsGroup(title = "新建聊天") {
+            SettingsRow(
+                title = "自动归档新聊天",
+                subtitle = "新聊天自动移入“已归档”",
                 trailing = {
-                    RadioButton(selected = true, onClick = {})
+                    Switch(
+                        checked = autoArchive,
+                        onCheckedChange = { save(it, autoMute) },
+                    )
                 },
             )
-        }
-        if (!allowNobody) {
             SettingsDivider()
             SettingsRow(
-                title = "仅支持两档",
-                subtitle = "Telegram 只允许这项设为“所有人”或“我的联系人”，不支持“没人”",
-            )
-        }
-        if (visibility.isEmpty()) {
-            SettingsDivider()
-            SettingsRow(
-                title = "正在加载…",
-                subtitle = "正在读取当前设置",
+                title = "新聊天静音",
+                subtitle = "新聊天默认不提醒",
+                trailing = {
+                    Switch(
+                        checked = autoMute,
+                        onCheckedChange = { save(autoArchive, it) },
+                    )
+                },
             )
         }
     }
 }
 
+/**
+ * 邮箱登录弹窗（SetLoginEmailAddress → 收码 → CheckEmailAddressVerificationCode）。
+ * 行显示以 PasswordState.loginEmailAddressPattern 为准。
+ */
 @Composable
-private fun VisibilityRow(label: String, selected: Boolean, onClick: () -> Unit) {
-    SettingsRow(
-        title = label,
-        onClick = onClick,
-        trailing = {
-            RadioButton(selected = selected, onClick = onClick)
+private fun EmailLoginDialog(
+    repository: ChatRepository,
+    currentPattern: String,
+    onDismiss: () -> Unit,
+    onDone: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableStateOf(0) } // 0 = 填邮箱，1 = 输验证码
+    var email by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var codeInfo by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("邮箱登录") },
+        text = {
+            Column {
+                if (currentPattern.isNotEmpty()) {
+                    Text(
+                        text = "当前登录邮箱：$currentPattern",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "填新邮箱可更换；验证码会发到新邮箱。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = "设置登录邮箱后，可用邮箱验证码登录账号（免短信）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                if (step == 0) {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it; error = "" },
+                        label = { Text("邮箱地址") },
+                        placeholder = { Text("name@example.com") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        text = codeInfo,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it.filter { c -> c.isDigit() }; error = "" },
+                        label = { Text("验证码") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                busy = true
+                                repository.sendLoginEmailCode()
+                                busy = false
+                                Toast.makeText(context, "验证码已重发", Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Text("重发验证码")
+                        }
+                    }
+                }
+                if (error.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (busy) return@Button
+                    if (step == 0) {
+                        if (!email.contains("@") || !email.contains(".")) {
+                            error = "邮箱格式不对"
+                            return@Button
+                        }
+                        busy = true
+                        scope.launch {
+                            val info = repository.setLoginEmail(email.trim())
+                            busy = false
+                            if (info != null) {
+                                codeInfo = "验证码已发到 ${info.emailAddressPattern}（${info.length} 位）"
+                                step = 1
+                            } else {
+                                error = "发送失败，请检查邮箱地址后重试"
+                            }
+                        }
+                    } else {
+                        if (code.isBlank()) {
+                            error = "请填验证码"
+                            return@Button
+                        }
+                        busy = true
+                        scope.launch {
+                            val ok = repository.checkLoginEmailCode(code.trim())
+                            busy = false
+                            if (ok) {
+                                onDone(email.trim())
+                            } else {
+                                error = "验证码不对，请重试"
+                            }
+                        }
+                    }
+                },
+            ) {
+                Text(if (step == 0) "发送验证码" else "验证")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
 }

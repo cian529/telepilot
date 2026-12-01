@@ -42,9 +42,10 @@ import com.chan.telepilot.ui.theme.AppBackgroundBrush
 /**
  * 设置页里的主题 + 聊天背景（0.2.2，拆成两个独立小节，供设置菜单的子页面复用）。
  *
- * 主题三选：跟随系统（system）/ 浅色（light）/ 深色（dark），调
+ * 主题四选：跟随系统（system）/ 浅色（light）/ 深色（dark）/ 纯黑（pureblack），调
  * settings.setThemeMode；MainActivity 按 themeMode 决定传给
- * TelePilotTheme 的 darkTheme。
+ * TelePilotTheme 的 darkTheme / pureBlack（纯黑 = 背景 #000000，对方气泡
+ * 提亮到 #25364A，见 BubbleColors.OtherPureBlack）。
  *
  * 聊天背景五选：默认（default，深蓝灰渐变）/ 绿 / 蓝 / 紫 / 自定义图片；
  * 图片用 OpenDocument 选，存 `image:<uri>`，并取持久读权限
@@ -75,6 +76,12 @@ fun ThemeModeSettings(settings: SettingsStore) {
             label = "深色",
             selected = themeMode == "dark",
             onClick = { settings.setThemeMode("dark") },
+        )
+        SettingsDivider()
+        ThemeOptionRow(
+            label = "纯黑",
+            selected = themeMode == "pureblack",
+            onClick = { settings.setThemeMode("pureblack") },
         )
     }
 }

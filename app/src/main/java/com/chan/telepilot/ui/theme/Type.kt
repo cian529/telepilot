@@ -152,7 +152,7 @@ val HomeNavLabelStyle = TextStyle(
     fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
 )
 
-/** 主页顶栏标题“TelePilot”：22sp。 */
+/** 主页顶栏标题“CianGram”：22sp。 */
 val HomeTopTitleStyle = TextStyle(
     fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
 )

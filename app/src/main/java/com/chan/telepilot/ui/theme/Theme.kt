@@ -103,17 +103,63 @@ private fun Color.mixedWith(other: Color, ratio: Float): Color {
     )
 }
 
+/**
+ * 纯黑方案（0.2.8，主题选项“纯黑”）：背景与 surface 全是 #000000，
+ * 容器三档深灰（#111111 / #1A1A1A / #222222），其余与深色方案一致
+ * （强调色、文字色、错误色都不变）。
+ */
+private fun buildPureBlackScheme(accent: Color) = darkColorScheme(
+    primary = accent,
+    onPrimary = TelePilotColors.OnPrimary,
+    primaryContainer = accent.mixedWith(Color.Black, 0.55f),
+    onPrimaryContainer = TelePilotColors.OnPrimaryContainerDark,
+    secondary = accent,
+    onSecondary = TelePilotColors.OnPrimary,
+    secondaryContainer = accent.mixedWith(Color.Black, 0.55f),
+    onSecondaryContainer = TelePilotColors.OnPrimaryContainerDark,
+    tertiary = accent,
+    onTertiary = TelePilotColors.OnPrimary,
+    tertiaryContainer = accent.mixedWith(Color.Black, 0.55f),
+    onTertiaryContainer = TelePilotColors.OnPrimaryContainerDark,
+    background = Color(0xFF000000),
+    onBackground = TelePilotColors.OnSurface,
+    surface = Color(0xFF000000),
+    onSurface = TelePilotColors.OnSurface,
+    surfaceVariant = Color(0xFF111111),
+    onSurfaceVariant = TelePilotColors.OnSurfaceSecondary,
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF000000),
+    surfaceContainer = Color(0xFF111111),
+    surfaceContainerHigh = Color(0xFF1A1A1A),
+    surfaceContainerHighest = Color(0xFF222222),
+    surfaceDim = Color(0xFF000000),
+    surfaceBright = Color(0xFF222222),
+    surfaceTint = Color(0xFF111111),
+    outline = Color(0xFF222222),
+    outlineVariant = Color(0xFF1A1A1A),
+    error = TelePilotColors.Error,
+    onError = Color(0xFF2B0000),
+    errorContainer = Color(0x1FFF5C5C),
+    onErrorContainer = TelePilotColors.Error,
+)
+
 @Composable
 fun TelePilotTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     accent: Color = TelePilotColors.Primary,
+    pureBlack: Boolean = false,
     content: @Composable () -> Unit
 ) {
     // 按 darkTheme 切深色/浅色两套方案；MainActivity 按 settings.themeMode
-    // 决定传什么（system → isSystemInDarkTheme()，light → false，dark → true），
+    // 决定传什么（system → isSystemInDarkTheme()，light → false，dark → true，
+    // pureblack → darkTheme=true + pureBlack=true），
     // 强调色按 settings.accentColor 传（0.2.7 五档可切）。
     MaterialTheme(
-        colorScheme = if (darkTheme) buildDarkScheme(accent) else buildLightScheme(accent),
+        colorScheme = when {
+            pureBlack -> buildPureBlackScheme(accent)
+            darkTheme -> buildDarkScheme(accent)
+            else -> buildLightScheme(accent)
+        },
         typography = TelePilotTypography,
         content = content
     )
