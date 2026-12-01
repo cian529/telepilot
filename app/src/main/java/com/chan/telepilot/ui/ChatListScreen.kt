@@ -57,6 +57,13 @@ import com.chan.telepilot.data.ContactItem
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.HomeBadgeStyle
+import com.chan.telepilot.ui.theme.HomeChatNameStyle
+import com.chan.telepilot.ui.theme.HomeFilterTabSelectedStyle
+import com.chan.telepilot.ui.theme.HomeFilterTabStyle
+import com.chan.telepilot.ui.theme.HomePreviewStyle
+import com.chan.telepilot.ui.theme.HomeTimeStyle
+import com.chan.telepilot.ui.theme.HomeTopTitleStyle
 import com.chan.telepilot.ui.theme.appBackground
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -112,6 +119,8 @@ fun ChatListScreen(
     DisposableEffect(repository) { onDispose { repository.close() } }
     val chats by repository.chats.collectAsState()
     val showUnreadBadge by settings.showUnreadBadge.collectAsState()
+    // 0.2.7：列表预览行数（聊天设置 2 行/3 行切换，实时生效）。
+    val previewLines by settings.chatListPreviewLines.collectAsState()
     val text = rememberAppText(settings)
 
     var query by remember { mutableStateOf("") }
@@ -155,7 +164,8 @@ fun ChatListScreen(
         topBar = {
             // 0.2.3：顶栏透明，露出深蓝灰渐变底——整屏一个色，别像 0.2.2 那样顶上一块纯黑。
             TopAppBar(
-                title = { Text("TelePilot") },
+                // 0.2.6：顶栏标题跟着放大到 22sp（照官方主页比例）。
+                title = { Text("TelePilot", style = HomeTopTitleStyle) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
                     scrolledContainerColor = Color.Transparent,
@@ -235,10 +245,11 @@ fun ChatListScreen(
                         ) {
                             Text(
                                 text = f.label(text),
+                                // 0.2.6：分类标签放大到 15sp（选中加粗、未选中常规）。
                                 style = if (selected) {
-                                    MaterialTheme.typography.titleSmall
+                                    HomeFilterTabSelectedStyle
                                 } else {
-                                    MaterialTheme.typography.bodyMedium
+                                    HomeFilterTabStyle
                                 },
                                 color = if (selected) {
                                     Color.White
@@ -262,7 +273,8 @@ fun ChatListScreen(
                                 ) {
                                     Text(
                                         if (unread > 99) "99+" else unread.toString(),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        // 0.2.6：分类角标数字跟着放大到 12sp。
+                                        style = HomeBadgeStyle,
                                         color = if (selected) {
                                             Color.White
                                         } else {
@@ -305,7 +317,8 @@ fun ChatListScreen(
                 ) {
                     Text(
                         text = if (chats.isEmpty()) text.noChats else text.noMatchingChats,
-                        style = MaterialTheme.typography.bodyMedium,
+                        // 0.2.6：空状态文案跟预览一样 15sp。
+                        style = HomePreviewStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -316,6 +329,7 @@ fun ChatListScreen(
                             chat = chat,
                             repository = repository,
                             showUnreadBadge = showUnreadBadge,
+                            previewLines = previewLines,
                             text = text,
                             onClick = { onOpenChat(chat) },
                         )
@@ -357,10 +371,11 @@ private fun FolderChip(
     ) {
         Text(
             text = label,
+            // 0.2.6：文件夹 chip 跟分类标签一样放大到 15sp。
             style = if (selected) {
-                MaterialTheme.typography.titleSmall
+                HomeFilterTabSelectedStyle
             } else {
-                MaterialTheme.typography.bodyMedium
+                HomeFilterTabStyle
             },
             color = if (selected) {
                 Color.White
@@ -431,7 +446,8 @@ private fun NewMessageDialog(
                                 if (contact.phone.isNotBlank()) {
                                     Text(
                                         text = contact.phone,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        // 0.2.6：新建消息对话框里的电话 12sp→13sp。
+                                        style = HomeTimeStyle,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
@@ -466,6 +482,7 @@ private fun ChatRow(
     chat: ChatItem,
     repository: ChatRepository,
     showUnreadBadge: Boolean,
+    previewLines: Int = 2,
     text: AppText,
     onClick: () -> Unit,
 ) {
@@ -485,7 +502,8 @@ private fun ChatRow(
             ) {
                 Text(
                     text = chat.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    // 0.2.6：聊天名字放大到 17sp（加粗不变）。
+                    style = HomeChatNameStyle,
                     // 0.2.2：名字显式白色（深色底上要看得清），预览显式浅灰。
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -495,7 +513,8 @@ private fun ChatRow(
                 if (chat.lastMessageTime > 0) {
                     Text(
                         text = formatChatTime(chat.lastMessageTime, text.yesterday),
-                        style = MaterialTheme.typography.labelMedium,
+                        // 0.2.6：右边时间放大到 13sp。
+                        style = HomeTimeStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -507,9 +526,11 @@ private fun ChatRow(
             ) {
                 Text(
                     text = chat.lastMessageText,
-                    style = MaterialTheme.typography.bodyMedium,
+                    // 0.2.6：最后一条消息预览放大到 15sp。
+                    // 0.2.7：预览行数走聊天设置（2 行/3 行），行数少时一行也行。
+                    style = HomePreviewStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = previewLines,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
@@ -518,7 +539,11 @@ private fun ChatRow(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ) {
-                        Text(if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString())
+                        Text(
+                            if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
+                            // 0.2.6：列表角标数字跟着放大到 12sp。
+                            style = HomeBadgeStyle,
+                        )
                     }
                 }
             }

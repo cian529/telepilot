@@ -12,8 +12,8 @@ android {
         applicationId = "com.chan.telepilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "0.2.5"
+        versionCode = 10
+        versionName = "0.2.7"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -102,6 +102,9 @@ dependencies {
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // 应用内浏览器（0.2.7，Custom Tab）：链接开关开着时在应用内打开。
+    implementation("androidx.browser:browser:1.8.0")
 
     // TDLib — 第三方 Telegram 客户端核心（官方 TDLib 预编译 AAR，含 libtdjni.so）。
     // tdlib-android 0.1.3（Maven Central，内置 TDLib 1.8.71，2026-11-27 发布，VPS 实测下载解包验证）。

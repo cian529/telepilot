@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -32,6 +35,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.chan.telepilot.data.ChatMessage
@@ -58,6 +64,8 @@ fun PhotoMessageContent(
     client: TdLibClient,
     settings: SettingsStore? = null,
     modifier: Modifier = Modifier,
+    /** 同一对话里的全部图片消息（0.2.7，全屏看图翻页用；空时只看当前这一张）。 */
+    photoMessages: List<ChatMessage> = emptyList(),
 ) {
     val context = LocalContext.current
     val repository = remember(client, settings) {
@@ -123,8 +131,14 @@ fun PhotoMessageContent(
                 }
             }
             if (fullscreen) {
+                // 0.2.7：全屏看图可翻页——传整组图片 + 当前下标。
+                val photos = photoMessages.ifEmpty { listOf(message) }
+                val startIndex = photos.indexOfFirst { it.id == message.id }
+                    .takeIf { it >= 0 } ?: 0
                 FullscreenPhotoViewer(
-                    bitmap = shownBitmap,
+                    photos = photos,
+                    startIndex = startIndex,
+                    repository = repository,
                     onDismiss = { fullscreen = false },
                 )
             }
@@ -195,37 +209,125 @@ fun PhotoMessageContent(
 }
 
 /**
- * 全屏看图：Dialog 全屏显示原图，点空白处关闭（点图本身不关闭）。
+ * 全屏看图（0.2.7）：Dialog 全屏显示原图。
+ * - 点图片中部关闭；点屏幕左右边缘切上一张/下一张（‹ › 提示，只在有多张时显示）；
+ * - 顶部显示“第 i / 共 n 张”；切图时按需下载（用户主动看图，绕过自动下载开关）。
  */
 @Composable
 private fun FullscreenPhotoViewer(
-    bitmap: android.graphics.Bitmap,
+    photos: List<ChatMessage>,
+    startIndex: Int,
+    repository: MediaRepository,
     onDismiss: () -> Unit,
 ) {
+    var index by remember {
+        mutableStateOf(startIndex.coerceIn(0, (photos.size - 1).coerceAtLeast(0)))
+    }
+    val current = photos.getOrNull(index) ?: return
+    var bitmap by remember(current.photoFileId) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+    var failed by remember(current.photoFileId) { mutableStateOf(false) }
+
+    LaunchedEffect(current.photoFileId) {
+        bitmap = null
+        failed = false
+        val file = repository.localPhotoFile(
+            current.photoFileId,
+            MediaRepository.MediaKind.PHOTO,
+            forceDownload = true,
+        )
+        val decoded = withContext(Dispatchers.IO) {
+            file?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        }
+        if (decoded != null) {
+            bitmap = decoded
+        } else {
+            failed = true
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .clickable { onDismiss() },
+            modifier = Modifier.fillMaxSize().background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "图片（全屏）",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp)
-                    // 点图本身不关闭：吃掉点击，不透传到外层空白关闭。
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() },
-                    ) { },
-                contentScale = ContentScale.Fit,
-            )
+            val shown = bitmap
+            when {
+                shown != null -> {
+                    Image(
+                        bitmap = shown.asImageBitmap(),
+                        contentDescription = "图片（全屏）",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp)
+                            .clickable(
+                                indication = null,
+                                interactionSource = remember { MutableInteractionSource() },
+                            ) { onDismiss() },
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+                failed -> {
+                    Text(
+                        text = "图片加载失败，点按关闭",
+                        color = Color.White,
+                        modifier = Modifier.clickable { onDismiss() },
+                    )
+                }
+                else -> {
+                    Text(text = "加载中…", color = Color.White)
+                }
+            }
+            if (photos.size > 1) {
+                // 顶部计数。
+                Text(
+                    text = "${index + 1} / ${photos.size}",
+                    color = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp),
+                )
+                // 左右边缘切图区（72dp 宽、整高；盖在图片上方，点中部不受影响）。
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxHeight().width(72.dp)
+                            .clickable(
+                                indication = null,
+                                interactionSource = remember { MutableInteractionSource() },
+                            ) { if (index > 0) index-- },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (index > 0) {
+                            Text(
+                                text = "‹",
+                                color = Color.White.copy(alpha = 0.8f),
+                                fontSize = 36.sp,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxHeight().width(72.dp)
+                            .clickable(
+                                indication = null,
+                                interactionSource = remember { MutableInteractionSource() },
+                            ) { if (index < photos.size - 1) index++ },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (index < photos.size - 1) {
+                            Text(
+                                text = "›",
+                                color = Color.White.copy(alpha = 0.8f),
+                                fontSize = 36.sp,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

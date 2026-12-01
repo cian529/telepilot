@@ -68,11 +68,12 @@ val MonoDataStyle = TextStyle(
 )
 
 /**
- * 对话页字阶（0.2.5，照官方 Telegram 比例放大）：只对话页用，
+ * 对话页字阶（0.2.5，照官方 Telegram 比例放大；0.2.6 正文再放大一档到 19sp，
+ * 让长链接消息排两行）：只对话页用，
  * 全局 Typography 别动——列表/设置/联系人保持原字号。
  */
 val ChatBodyStyle = TextStyle(
-    fontSize = 17.sp, lineHeight = 23.sp,
+    fontSize = 19.sp, lineHeight = 25.sp,
     fontWeight = FontWeight.Normal, letterSpacing = 0.25.sp,
 )
 
@@ -107,4 +108,51 @@ val ChatQuoteNameStyle = TextStyle(
 )
 val ChatQuotePreviewStyle = TextStyle(
     fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal,
+)
+
+/**
+ * 主页字阶（0.2.6，照官方 Telegram 主页比例放大）：只主页用，
+ * 全局 Typography 别动——对话页（0.2.5 的字阶）与设置页保持原字号。
+ */
+val HomeChatNameStyle = TextStyle(
+    fontSize = 17.sp, lineHeight = 24.sp,
+    fontWeight = FontWeight.SemiBold, letterSpacing = 0.15.sp,
+)
+
+/** 主页最后一条消息预览：15sp。 */
+val HomePreviewStyle = TextStyle(
+    fontSize = 15.sp, lineHeight = 21.sp,
+    fontWeight = FontWeight.Normal, letterSpacing = 0.25.sp,
+)
+
+/** 主页右边时间（03:02 / 昨天 / 11-27）：13sp。 */
+val HomeTimeStyle = TextStyle(
+    fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
+)
+
+/** 主页分类标签（所有 / 联系人 / 群组 / 机器人 / 频道 / 陌生人）与文件夹 chip：15sp。 */
+val HomeFilterTabStyle = TextStyle(
+    fontSize = 15.sp, lineHeight = 21.sp,
+    fontWeight = FontWeight.Normal, letterSpacing = 0.1.sp,
+)
+
+/** 主页分类标签选中态：15sp，加粗（与未选中态区分）。 */
+val HomeFilterTabSelectedStyle = TextStyle(
+    fontSize = 15.sp, lineHeight = 21.sp,
+    fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp,
+)
+
+/** 主页未读角标里的数字（列表角标 / 分类角标 / 导航角标）：12sp。 */
+val HomeBadgeStyle = TextStyle(
+    fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium,
+)
+
+/** 底部导航文字（聊天 / 联系人 / 设置 / 个人资料）：13sp。 */
+val HomeNavLabelStyle = TextStyle(
+    fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
+)
+
+/** 主页顶栏标题“TelePilot”：22sp。 */
+val HomeTopTitleStyle = TextStyle(
+    fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
 )

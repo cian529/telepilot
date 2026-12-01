@@ -6,11 +6,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,12 +25,18 @@ import androidx.compose.ui.unit.dp
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import kotlinx.coroutines.launch
+import org.drinkless.tdlib.TdApi
 
 /**
- * 隐私与安全页（0.2.5，设置 → 隐私与安全，真功能）。
+ * 隐私与安全页（0.2.5，设置 → 隐私与安全，真功能；0.2.7 补齐官方隐私页缺的项）。
  * - 最后上线时间可见性：GetUserPrivacySettingRules / SetUserPrivacySettingRules，
  *   setting=UserPrivacySettingShowStatus，三档（所有人/联系人/没人）；
  *   服务端规则混杂时显示“自定义”，不提供编辑入口（不做假的三档映射）。
+ * - 0.2.7 新增：两步验证（GetPasswordState / SetPassword，真的设/改/取消密码
+ *   + 恢复邮箱）、电话号码、转发消息、群组邀请、通过电话号码找到我、头像、
+ *   简介——同一套三档映射复用（loadPrivacyVisibility / setPrivacyVisibility）。
+ * - 已阻止用户（GetBlockedMessageSenders / SetMessageSenderBlockList，真列表，
+ *   可取消阻止；1.8.71 没有 GetBlockedUsers/BlockUser/UnblockUser）。
  * - 登录设备：已有的真功能 DevicesPage（GetActiveSessions/TerminateSession），
  *   从这里跳过去。
  * - 通行密钥：TDLib 1.8.71 没有对应接口，诚实标“即将推出”，不做假开关。
@@ -39,13 +46,10 @@ fun PrivacyPage(
     client: TdLibClient?,
     onBack: () -> Unit,
     onOpenDevices: () -> Unit,
+    onOpenTwoStep: () -> Unit,
+    onOpenBlocked: () -> Unit,
 ) {
     val repository = remember(client) { client?.let { ChatRepository(it) } }
-    DisposableEffect(repository) { onDispose { repository?.close() } }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var visibility by remember { mutableStateOf("") }
     var passkeySoon by remember { mutableStateOf(false) }
     BackHandler(enabled = passkeySoon) { passkeySoon = false }
 
@@ -58,58 +62,70 @@ fun PrivacyPage(
         return
     }
 
-    LaunchedEffect(repository) {
-        visibility = repository?.loadStatusVisibility() ?: ""
-    }
-
-    fun setVisibility(mode: String) {
-        val previous = visibility
-        visibility = mode
-        scope.launch {
-            val ok = repository?.setStatusVisibility(mode) == true
-            if (!ok) {
-                visibility = previous
-                Toast.makeText(context, "设置失败", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
     SettingsSubPageScaffold(title = "隐私与安全", onBack = onBack) {
         if (repository == null) {
             return@SettingsSubPageScaffold
         }
-        SettingsGroup(title = "最后上线时间") {
-            VisibilityRow(
-                label = "所有人",
-                selected = visibility == "all",
-                onClick = { setVisibility("all") },
+        PrivacyVisibilityGroup(
+            title = "最后上线时间",
+            setting = TdApi.UserPrivacySettingShowStatus(),
+            repository = repository,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        SettingsGroup(title = "两步验证") {
+            SettingsMenuRow(
+                title = "两步验证",
+                subtitle = "给账号加一把密码锁",
+                icon = Icons.Default.Lock,
+                iconBackground = Color(0xFF43A047),
+                onClick = onOpenTwoStep,
             )
-            SettingsDivider()
-            VisibilityRow(
-                label = "我的联系人",
-                selected = visibility == "contacts",
-                onClick = { setVisibility("contacts") },
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        PrivacyVisibilityGroup(
+            title = "电话号码",
+            setting = TdApi.UserPrivacySettingShowPhoneNumber(),
+            repository = repository,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        PrivacyVisibilityGroup(
+            title = "转发消息",
+            setting = TdApi.UserPrivacySettingShowLinkInForwardedMessages(),
+            repository = repository,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        PrivacyVisibilityGroup(
+            title = "群组邀请",
+            setting = TdApi.UserPrivacySettingAllowChatInvites(),
+            repository = repository,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        PrivacyVisibilityGroup(
+            title = "通过电话号码找到我",
+            setting = TdApi.UserPrivacySettingAllowFindingByPhoneNumber(),
+            repository = repository,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        PrivacyVisibilityGroup(
+            title = "头像",
+            setting = TdApi.UserPrivacySettingShowProfilePhoto(),
+            repository = repository,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        PrivacyVisibilityGroup(
+            title = "简介",
+            setting = TdApi.UserPrivacySettingShowBio(),
+            repository = repository,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        SettingsGroup(title = "已阻止用户") {
+            SettingsMenuRow(
+                title = "已阻止用户",
+                subtitle = "查看并取消阻止",
+                icon = Icons.Default.Block,
+                iconBackground = Color(0xFFF44336),
+                onClick = onOpenBlocked,
             )
-            SettingsDivider()
-            VisibilityRow(
-                label = "没人",
-                selected = visibility == "nobody",
-                onClick = { setVisibility("nobody") },
-            )
-            if (visibility == "custom") {
-                SettingsDivider()
-                SettingsRow(
-                    title = "自定义",
-                    subtitle = "服务端规则较复杂，暂不支持在本页编辑",
-                )
-            }
-            if (visibility.isEmpty()) {
-                SettingsDivider()
-                SettingsRow(
-                    title = "正在加载…",
-                    subtitle = "正在读取当前设置",
-                )
-            }
         }
         Spacer(modifier = Modifier.height(24.dp))
         SettingsGroup(title = "登录设备") {
@@ -132,6 +148,72 @@ fun PrivacyPage(
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+/**
+ * 一组隐私可见性三档（0.2.7，复用件）：
+ * setting 换一个 UserPrivacySetting 就是另一组（电话/转发/群组/头像/简介…），
+ * 读/写都走仓库的通用函数；服务端规则混杂时显示“自定义”不提供编辑入口。
+ */
+@Composable
+private fun PrivacyVisibilityGroup(
+    title: String,
+    setting: TdApi.UserPrivacySetting,
+    repository: ChatRepository,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var visibility by remember { mutableStateOf("") }
+
+    LaunchedEffect(repository, title) {
+        visibility = repository.loadPrivacyVisibility(setting)
+    }
+
+    fun setVisibility(mode: String) {
+        val previous = visibility
+        visibility = mode
+        scope.launch {
+            val ok = repository.setPrivacyVisibility(setting, mode)
+            if (!ok) {
+                visibility = previous
+                Toast.makeText(context, "设置失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    SettingsGroup(title = title) {
+        VisibilityRow(
+            label = "所有人",
+            selected = visibility == "all",
+            onClick = { setVisibility("all") },
+        )
+        SettingsDivider()
+        VisibilityRow(
+            label = "我的联系人",
+            selected = visibility == "contacts",
+            onClick = { setVisibility("contacts") },
+        )
+        SettingsDivider()
+        VisibilityRow(
+            label = "没人",
+            selected = visibility == "nobody",
+            onClick = { setVisibility("nobody") },
+        )
+        if (visibility == "custom") {
+            SettingsDivider()
+            SettingsRow(
+                title = "自定义",
+                subtitle = "服务端规则较复杂，暂不支持在本页编辑",
+            )
+        }
+        if (visibility.isEmpty()) {
+            SettingsDivider()
+            SettingsRow(
+                title = "正在加载…",
+                subtitle = "正在读取当前设置",
+            )
+        }
     }
 }
 

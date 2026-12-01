@@ -2,7 +2,11 @@ package com.chan.telepilot
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
+import androidx.core.content.IntentCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -53,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,10 +72,12 @@ import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.tdlib.ChatRepository
+import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.ui.AccountsScreen
 import com.chan.telepilot.ui.ChatListScreen
 import com.chan.telepilot.ui.ChatScreen
 import com.chan.telepilot.ui.ContactsScreen
+import com.chan.telepilot.ui.DirectShareHelper
 import com.chan.telepilot.ui.LocaleHelper
 import com.chan.telepilot.ui.LoginCodeScreen
 import com.chan.telepilot.ui.LoginPasswordScreen
@@ -78,11 +85,16 @@ import com.chan.telepilot.ui.LoginPhoneScreen
 import com.chan.telepilot.ui.NotificationHelper
 import com.chan.telepilot.ui.ProfileScreen
 import com.chan.telepilot.ui.SettingsScreen
+import com.chan.telepilot.ui.ShareTargetScreen
 import com.chan.telepilot.ui.rememberAppText
 import org.drinkless.tdlib.TdApi
+import com.chan.telepilot.ui.theme.AccentColors
+import com.chan.telepilot.ui.theme.HomeBadgeStyle
+import com.chan.telepilot.ui.theme.HomeNavLabelStyle
 import com.chan.telepilot.ui.theme.TelePilotTheme
 import com.chan.telepilot.ui.theme.appBackground
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * v1 导航脚手架：手写路由，不引 navigation-compose。
@@ -139,6 +151,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 0.2.7：冷启动也可能带着分享进来（别的应用点分享 → TelePilot）。
+        handleShareIntent(intent)
         enableEdgeToEdge()
         setContent {
             val app = LocalContext.current.applicationContext as TelePilotApp
@@ -152,8 +166,10 @@ class MainActivity : ComponentActivity() {
                 "dark" -> true
                 else -> systemDark
             }
+            // 0.2.7：主题强调色五档可切（settings.accentColor），改了整站 primary 跟着变。
+            val accentKey by settings.accentColor.collectAsState()
 
-            TelePilotTheme(darkTheme = darkTheme) {
+            TelePilotTheme(darkTheme = darkTheme, accent = AccentColors.colorFor(accentKey)) {
                 // 0.2.3：状态栏/导航栏图标跟随 App 自己的主题走（深色浅字、浅色深字），
                 // 别跟系统走——用户在 App 里切了浅色、系统还是深色时图标会糊。
                 // 栏本身是透明的，颜色就是底下的 App 背景，整屏一个色。
@@ -168,6 +184,27 @@ class MainActivity : ComponentActivity() {
                 MainContent(app)
             }
         }
+    }
+
+    // 0.2.7：singleTop 下 App 已在运行时分享进来走 onNewIntent（不走 onCreate）。
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    /**
+     * 系统分享入口（0.2.7）：ACTION_SEND 的文字/图片存到 TelePilotApp.pendingShare，
+     * MainContent 在登录就绪后处理。直接分享带 extra "telepilot_share_chat_id"。
+     */
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+        val imageUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        if (text == null && imageUri == null) return
+        val directChatId = intent.getLongExtra(DirectShareHelper.EXTRA_SHARE_CHAT_ID, 0L)
+        val app = application as TelePilotApp
+        app.pendingShare.value = PendingShare(text, imageUri, directChatId)
     }
 }
 
@@ -245,6 +282,41 @@ private fun MainContent(app: TelePilotApp) {
         }
     }
 
+    // 0.2.7：直接分享开关——开着把最近 4 个聊天发布到系统分享面板，关了清空。
+    val directShare by settings.directShare.collectAsState()
+    LaunchedEffect(navChats, directShare) {
+        if (directShare) {
+            DirectShareHelper.publish(appContext, navChats)
+        } else {
+            DirectShareHelper.clear(appContext)
+        }
+    }
+
+    // 0.2.7：把待分享内容发到指定聊天（图片带文字时文字只放图片说明里，不另发一条）。
+    val sendPendingShare: suspend (Long) -> Unit = { chatId ->
+        val share = app.pendingShare.value
+        if (share != null) {
+            if (share.imageUri != null && client != null) {
+                MediaRepository(client, settings, appContext)
+                    .sendPhoto(chatId, share.imageUri, share.text, appContext)
+            } else if (share.text != null) {
+                navRepository?.sendText(chatId, share.text)
+            }
+            app.pendingShare.value = null
+        }
+    }
+    // 0.2.7：待分享内容——登录就绪后处理。带目标聊天的（直接分享点进来）直接发走；
+    // 不带目标的留给分享选择页（screenTarget 的 "share" 分支），那里选完再清。
+    val pendingShare by app.pendingShare.collectAsState()
+    val shareScope = rememberCoroutineScope()
+    LaunchedEffect(pendingShare, authState) {
+        val share = pendingShare ?: return@LaunchedEffect
+        if (authState !is AuthState.Ready) return@LaunchedEffect
+        if (share.directChatId == 0L) return@LaunchedEffect
+        sendPendingShare(share.directChatId)
+        Toast.makeText(appContext, "已分享", Toast.LENGTH_SHORT).show()
+    }
+
     LaunchedEffect(authState) {
         if (authState !is AuthState.Ready) {
             backStack.clear()
@@ -312,6 +384,8 @@ private fun MainContent(app: TelePilotApp) {
         top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title)
         top is Screen.Settings -> ScreenTarget("settings")
         top is Screen.Accounts -> ScreenTarget("accounts")
+        // 0.2.7：待分享内容（未指定目标聊天）——登录就绪且没有页面压在上面时弹出选择页。
+        pendingShare != null && authState is AuthState.Ready -> ScreenTarget("share")
         authState is AuthState.Ready -> ScreenTarget("tab", tab = selectedTab)
         else -> {
             val loginScreen = loginOverride ?: when (authState) {
@@ -365,6 +439,24 @@ private fun MainContent(app: TelePilotApp) {
                 onBack = { backStack.removeLast() },
                 onAddAccount = onAddAccount,
             )
+            // 0.2.7：分享目标选择页（别的应用分享文字/图片进来、未指定目标聊天时）。
+            "share" -> {
+                val share = pendingShare
+                if (share != null) {
+                    ShareTargetScreen(
+                        chats = navChats,
+                        repository = navRepository,
+                        pendingShare = share,
+                        onPick = { chatId ->
+                            shareScope.launch {
+                                sendPendingShare(chatId)
+                                Toast.makeText(appContext, "已分享", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onCancel = { app.pendingShare.value = null },
+                    )
+                }
+            }
             "tab" -> {
             // 根路由：底部导航四 tab；Chat / Accounts 压进 backStack、盖在 tab 之上。
             // Scaffold 的 bottomBar 留出浮动胶囊条的空间，内容不会被胶囊盖住。
@@ -546,7 +638,8 @@ private fun FloatingNavTab(
                         ) {
                             Text(
                                 text = if (unreadCount > 99) "99+" else unreadCount.toString(),
-                                style = MaterialTheme.typography.labelSmall,
+                                // 0.2.6：导航角标数字 11sp→12sp。
+                                style = HomeBadgeStyle,
                             )
                         }
                     }
@@ -562,7 +655,8 @@ private fun FloatingNavTab(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                // 0.2.6：底部导航文字 12sp→13sp。
+                style = HomeNavLabelStyle,
                 color = contentColor,
             )
         }

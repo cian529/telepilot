@@ -1,0 +1,46 @@
+package com.chan.telepilot.ui
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+
+/**
+ * 应用图标切换（0.2.7，activity-alias 方案）。
+ * 三款图标：default（当前 #3 深底霓虹蓝纸飞机，自适应图标）、alt1（方案 1）、
+ * alt2（方案 2）。切换 = 启用选中的组件、停用另外两个（DONT_KILL_APP，
+ * 正在运行的 App 不被杀；桌面图标由启动器刷新，可能需要几秒）。
+ * 注意：部分启动器（尤其 MIUI）换图标后桌面图标可能延迟刷新或需要重回
+ * 桌面才看到；这是启动器行为，不是切换失败。
+ */
+object AppIconHelper {
+    const val KEY_DEFAULT = "default"
+    const val KEY_ALT1 = "alt1"
+    const val KEY_ALT2 = "alt2"
+
+    val options = listOf(KEY_DEFAULT, KEY_ALT1, KEY_ALT2)
+
+    fun labelFor(key: String): String = when (key) {
+        KEY_ALT1 -> "纸飞机 1"
+        KEY_ALT2 -> "纸飞机 2"
+        else -> "默认（霓虹蓝）"
+    }
+
+    private fun componentName(context: Context, key: String): ComponentName = when (key) {
+        KEY_ALT1 -> ComponentName(context, "com.chan.telepilot.MainActivityAliasAlt1")
+        KEY_ALT2 -> ComponentName(context, "com.chan.telepilot.MainActivityAliasAlt2")
+        else -> ComponentName(context, "com.chan.telepilot.MainActivity")
+    }
+
+    fun switchTo(context: Context, key: String) {
+        val pm = context.packageManager
+        for (option in options) {
+            val component = componentName(context, option)
+            val state = if (option == key) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+        }
+    }
+}

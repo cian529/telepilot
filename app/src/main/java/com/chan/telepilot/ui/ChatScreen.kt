@@ -31,19 +31,32 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mood
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +64,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -71,8 +85,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -80,6 +98,7 @@ import androidx.compose.ui.unit.sp
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
+import com.chan.telepilot.data.LinkPreviewData
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
@@ -100,8 +119,10 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -160,6 +181,18 @@ fun ChatScreen(
     // 引用原消息的补查缓存（不在已加载列表里的引用，按 id 取一次放这里）。
     val quotedCache = remember { mutableStateMapOf<Long, ChatMessage>() }
     val isGroup = headerItem?.type == ChatType.Group
+    val isChannel = headerItem?.type == ChatType.Channel
+    // 0.2.7：⋮ 菜单 / 静音 / 本聊天搜索 / 频道信息 / 讨论串。
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showChannelInfo by remember { mutableStateOf(false) }
+    var threadMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    // 0.2.7：回车发送开关、气泡圆角（改了立刻生效）。
+    val sendOnEnter by settings.sendOnEnter.collectAsState()
+    val bubbleRadius by settings.bubbleRadius.collectAsState()
+    // 0.2.7：看图翻页用的全部图片消息（按 id 升序，即时间顺序）。
+    val photoMessages = messages.filter { it.photoFileId != 0 }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -175,6 +208,7 @@ fun ChatScreen(
         headerItem = repository.chatItem(chatId)
         memberCount = repository.loadGroupMemberCount(chatId)
         pinned = repository.loadPinnedMessage(chatId)
+        muted = repository.isChatMuted(chatId)
     }
     // 跳到指定消息（置顶栏/引用块点按）：已加载直接滚；没加载就向上翻页找，
     // 最多翻 6 页，到头或 6 页都没找到就停。
@@ -223,7 +257,73 @@ fun ChatScreen(
             input = ""
         }
     }
+    // 0.2.7：静音开关（⋮ 菜单与频道底栏共用）：先改界面态，再写服务端，失败回滚。
+    val toggleMute = {
+        val next = !muted
+        muted = next
+        scope.launch {
+            val ok = repository.setChatMuted(chatId, next)
+            if (!ok) {
+                muted = !next
+                Toast.makeText(context, "设置失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val readWaterline = readOutboxIds[chatId] ?: 0L
+
+    // 0.2.7：本聊天搜索 / 频道信息 / 讨论串是全屏页，盖在对话页之上
+    // （hooks 都在上面无条件调用完了，这里只按状态选页）。
+    if (showSearch) {
+        LinkUriHandlerProvider(settings) {
+            ChatSearchScreen(
+                chatId = chatId,
+                title = title,
+                repository = repository,
+                onBack = { showSearch = false },
+                onJumpToMessage = { targetId ->
+                    showSearch = false
+                    scrollToMessage(targetId)
+                },
+            )
+        }
+        return
+    }
+    if (showChannelInfo && headerItem != null) {
+        val item = headerItem!!
+        LinkUriHandlerProvider(settings) {
+            ChannelInfoScreen(
+                item = item,
+                memberCount = memberCount,
+                repository = repository,
+                muted = muted,
+                onToggleMute = toggleMute,
+                onOpenSearch = {
+                    showChannelInfo = false
+                    showSearch = true
+                },
+                onBack = { showChannelInfo = false },
+            )
+        }
+        return
+    }
+    val threadRoot = threadMessage
+    if (threadRoot != null) {
+        LinkUriHandlerProvider(settings) {
+            ThreadScreen(
+                root = threadRoot,
+                chatId = chatId,
+                title = title,
+                client = client,
+                settings = settings,
+                translator = translator,
+                repository = repository,
+                photoMessages = photoMessages,
+                bubbleRadius = bubbleRadius,
+                onBack = { threadMessage = null },
+            )
+        }
+        return
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().chatBackground(background).imePadding(),
@@ -235,7 +335,15 @@ fun ChatScreen(
                 title = {
                     val item = headerItem
                     if (item != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // 0.2.7：频道/群组点标题进频道信息（官方同款）。
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = if (isChannel || isGroup) {
+                                Modifier.clickable { showChannelInfo = true }
+                            } else {
+                                Modifier
+                            },
+                        ) {
                             AvatarImage(
                                 chat = item,
                                 repository = repository,
@@ -284,6 +392,52 @@ fun ChatScreen(
                         Icon(Icons.Default.ArrowBack, contentDescription = "返回")
                     }
                 },
+                actions = {
+                    // 0.2.7：右上角 ⋮ 菜单（官方同款）：静音、搜索本聊天、查看频道信息。
+                    IconButton(onClick = { showOverflowMenu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (muted) "取消静音" else "静音") },
+                            onClick = {
+                                showOverflowMenu = false
+                                toggleMute()
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    if (muted) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                    contentDescription = null,
+                                )
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("搜索本聊天") },
+                            onClick = {
+                                showOverflowMenu = false
+                                showSearch = true
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Search, contentDescription = null)
+                            },
+                        )
+                        if (isChannel || isGroup) {
+                            DropdownMenuItem(
+                                text = { Text(if (isChannel) "查看频道信息" else "查看群组信息") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showChannelInfo = true
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Info, contentDescription = null)
+                                },
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
                     scrolledContainerColor = Color.Transparent,
@@ -291,6 +445,28 @@ fun ChatScreen(
             )
         },
         bottomBar = {
+            if (isChannel) {
+                // 0.2.7：频道底部是静音开关（官方样式，广播频道不能直接发消息）。
+                // 群组仍走输入框；静音开关也在 ⋮ 菜单里。
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    TextButton(onClick = toggleMute) {
+                        Icon(
+                            if (muted) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (muted) "已静音，点击取消" else "静音",
+                            style = ChatDateCapsuleStyle,
+                        )
+                    }
+                }
+            } else {
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (showEmoji) {
                     EmojiPanel(onPick = { emoji -> input += emoji })
@@ -323,7 +499,18 @@ fun ChatScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         },
-                        maxLines = 4,
+                        // 0.2.7：输入框自动换行——平时只占一排，字多了自动长高，
+                        // 最多 5 行，超出在框内滚动（BasicTextField 到 maxLines 后
+                        // 内部滚动是默认行为）。回车发送开关开着时回车直接发，
+                        // 关着回车换行（默认）。
+                        singleLine = false,
+                        maxLines = 5,
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = if (sendOnEnter) ImeAction.Send else ImeAction.Default,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onSend = { send() },
+                        ),
                         shape = RoundedCornerShape(24.dp),
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -387,6 +574,7 @@ fun ChatScreen(
                     }
                 }
             }
+            }
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -399,6 +587,8 @@ fun ChatScreen(
                     onClick = { scrollToMessage(pinnedMessage.id) },
                 )
             }
+            // 0.2.7：链接点按走“应用内浏览器”开关（见 LinkHelper），包住整个消息列。
+            LinkUriHandlerProvider(settings) {
             LazyColumn(
                 state = listState,
                 // 0.2.4：消息列左右留边、整体往中间收（官方样式），气泡不贴屏幕边。
@@ -460,12 +650,16 @@ fun ChatScreen(
                                         client = client,
                                         settings = settings,
                                         translator = translator,
+                                        repository = repository,
                                         quotedMessage = quoted,
                                         onQuoteClick = {
                                             if (message.replyToMessageId != 0L) {
                                                 scrollToMessage(message.replyToMessageId)
                                             }
                                         },
+                                        onOpenThread = { threadMessage = it },
+                                        photoMessages = photoMessages,
+                                        bubbleRadius = bubbleRadius,
                                     )
                                 }
                             }
@@ -477,18 +671,23 @@ fun ChatScreen(
                                 client = client,
                                 settings = settings,
                                 translator = translator,
+                                repository = repository,
                                 quotedMessage = quoted,
                                 onQuoteClick = {
                                     if (message.replyToMessageId != 0L) {
                                         scrollToMessage(message.replyToMessageId)
                                     }
                                 },
+                                onOpenThread = { threadMessage = it },
+                                photoMessages = photoMessages,
+                                bubbleRadius = bubbleRadius,
                             )
                         }
                         } // Column
                     } // AnimatedVisibility（0.2.5 消息进场动画）
                 }
             }
+            } // LinkUriHandlerProvider（0.2.7）
         }
     }
 }
@@ -655,6 +854,10 @@ private fun MessageBubble(
     translator: Translator,
     quotedMessage: ChatMessage? = null,
     onQuoteClick: (() -> Unit)? = null,
+    repository: ChatRepository? = null,
+    onOpenThread: ((ChatMessage) -> Unit)? = null,
+    photoMessages: List<ChatMessage> = emptyList(),
+    bubbleRadius: Int = 16,
 ) {
     val own = message.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -685,11 +888,11 @@ private fun MessageBubble(
         translationState.canTranslate(translateEnabled)
 
     // 0.2.3：气泡最宽从 75% 收到 65%，按内容收紧，不再通栏宽。
-    // 0.2.2 气泡臃肿的根因是气泡里有满宽元素（翻译按钮行 fillMaxWidth、
-    // 译文分隔线满宽），把气泡撑到最宽；0.2.3 起气泡里不留满宽元素，
-    // 翻译按钮移出气泡、放气泡下方。
+    // 0.2.6：又放宽到 85%（照官方——官方的长消息气泡几乎占满宽），
+    // 让 https://github.com/2dust/v2rayNG/releases/tag/2.2.0 这类链接消息排两行而不是三行；
+    // 短消息按内容收紧，不受影响。气泡里仍不留满宽元素（翻译按钮在气泡下方）。
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val maxBubbleWidth = maxWidth * 0.65f
+        val maxBubbleWidth = maxWidth * 0.85f
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
             horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
@@ -698,7 +901,7 @@ private fun MessageBubble(
             Column(modifier = Modifier.widthIn(max = maxBubbleWidth)) {
                 Column(
                     modifier = Modifier
-                        .background(color = bubbleColor, shape = bubbleShape(own))
+                        .background(color = bubbleColor, shape = bubbleShape(own, bubbleRadius))
                         // 0.2.3：内边距收小（横 10dp、纵 7/5dp）。
                         // 0.2.5：字放大了，内边距跟着走（横 12dp、纵 8/6dp），别让字贴着气泡边。
                         .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
@@ -722,7 +925,12 @@ private fun MessageBubble(
                     }
                     if (message.photoFileId != 0) {
                         // 图片消息（含说明文字）由 C 的 PhotoMessageContent 全权渲染。
-                        PhotoMessageContent(message = message, client = client, settings = settings)
+                        PhotoMessageContent(
+                            message = message,
+                            client = client,
+                            settings = settings,
+                            photoMessages = photoMessages,
+                        )
                         // 图片消息：时间戳仍在气泡内右下角单独一行——图片宽度固定，
                         // 这行不撑宽气泡；只有纯文本才用 inline 时间戳。
                         Row(
@@ -756,6 +964,12 @@ private fun MessageBubble(
                             MessageTextWithTranslation(
                                 state = translationState,
                                 secondaryColor = bubbleSecondary,
+                                // 0.2.7：链接颜色——己方蓝紫底用白字链接，别方用主题强调色。
+                                linkColor = if (own) {
+                                    Color.White
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
                                 modifier = Modifier.padding(
                                     end = timeReserveWidth(own, message.viewCount > 0),
                                 ),
@@ -785,6 +999,32 @@ private fun MessageBubble(
                                 }
                             }
                         }
+                    }
+                    // 0.2.7：链接预览卡片（带链接的消息下面，官方同款；只有文本消息有预览）。
+                    val preview = message.linkPreview
+                    if (preview != null) {
+                        LinkPreviewCard(
+                            preview = preview,
+                            client = client,
+                            settings = settings,
+                            isDark = isDark,
+                        )
+                    }
+                    // 0.2.7：表情回应行（点表情切换自己的回应，+ 号打开选择器）。
+                    if (message.reactions.isNotEmpty()) {
+                        ReactionsRow(
+                            message = message,
+                            repository = repository,
+                            bubbleSecondary = bubbleSecondary,
+                        )
+                    }
+                    // 0.2.7：频道帖子评论行（点进讨论串）。
+                    if (message.isChannelPost && message.replyCount > 0) {
+                        CommentsRow(
+                            message = message,
+                            bubbleSecondary = bubbleSecondary,
+                            onClick = { onOpenThread?.invoke(message) },
+                        )
                     }
                 }
                 // 0.2.3：翻译按钮移出气泡、放气泡下方，小一点，不撑宽气泡。
@@ -837,15 +1077,19 @@ private fun timeReserveWidth(own: Boolean, showViews: Boolean): Dp = when {
 }
 
 /**
- * 气泡形状：四角 16dp（0.2.3 从 18dp 略收），底部说话侧收成 4dp 小圆角
+ * 气泡形状：四角圆角（0.2.3 从 18dp 略收），底部说话侧收成 4dp 小圆角
  * （官方 Telegram 的收口感）。己方右下收、对方左下收。
+ * 0.2.7：圆角大小走聊天设置的滑条（默认 16dp，可调 4~24dp），实时生效。
  */
-private fun bubbleShape(own: Boolean): Shape = RoundedCornerShape(
-    topStart = 16.dp,
-    topEnd = 16.dp,
-    bottomStart = if (own) 16.dp else 4.dp,
-    bottomEnd = if (own) 4.dp else 16.dp,
-)
+private fun bubbleShape(own: Boolean, radiusDp: Int = 16): Shape {
+    val radius = radiusDp.dp
+    return RoundedCornerShape(
+        topStart = radius,
+        topEnd = radius,
+        bottomStart = if (own) radius else 4.dp,
+        bottomEnd = if (own) 4.dp else radius,
+    )
+}
 
 /** ChatMessage.time 是 Unix 秒，气泡里只显示 HH:mm。 */
 private fun formatMessageTime(epochSeconds: Long): String {
@@ -878,3 +1122,685 @@ private fun formatMessageDate(epochSeconds: Long): String {
 private fun isSameDay(a: Calendar, b: Calendar): Boolean =
     a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
         a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+
+// ================================================================== 0.2.7 新增
+
+/**
+ * 链接预览卡片（0.2.7，官方样式）：气泡里链接消息下面一张小卡——
+ * 站名（强调色小字）+ 标题 + 简介 + 右侧缩略图（有图才显示）。
+ * 点卡片走 LocalUriHandler 打开链接（按“应用内浏览器”开关）。
+ * 预览是 TDLib 随消息给的（MessageText.linkPreview），不是现查的；
+ * TDLib 没给预览的链接只显示裸链接，不做假卡片。
+ */
+@Composable
+private fun LinkPreviewCard(
+    preview: LinkPreviewData,
+    client: TdLibClient,
+    settings: SettingsStore,
+    isDark: Boolean,
+) {
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val mediaRepository = remember(client, settings) {
+        MediaRepository(client, settings, context.applicationContext)
+    }
+    var thumbBitmap by remember(preview.thumbFileId) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+    LaunchedEffect(preview.thumbFileId) {
+        if (preview.thumbFileId != 0) {
+            val file = mediaRepository.localPhotoFile(
+                preview.thumbFileId,
+                MediaRepository.MediaKind.PHOTO,
+            )
+            thumbBitmap = withContext(Dispatchers.IO) {
+                file?.let { android.graphics.BitmapFactory.decodeFile(it.absolutePath) }
+            }
+        }
+    }
+    Surface(
+        color = if (isDark) {
+            Color.White.copy(alpha = 0.10f)
+        } else {
+            Color.Black.copy(alpha = 0.06f)
+        },
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .padding(top = 6.dp)
+            .clickable { uriHandler.openUri(preview.url) },
+    ) {
+        Row(
+            modifier = Modifier.padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                if (preview.siteName.isNotEmpty()) {
+                    Text(
+                        text = preview.siteName,
+                        style = ChatTimeStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (preview.title.isNotEmpty()) {
+                    Text(
+                        text = preview.title,
+                        style = ChatSenderNameStyle,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (preview.description.isNotEmpty()) {
+                    Text(
+                        text = preview.description,
+                        style = ChatQuotePreviewStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (preview.siteName.isEmpty() && preview.title.isEmpty() &&
+                    preview.description.isEmpty()
+                ) {
+                    Text(
+                        text = preview.url,
+                        style = ChatQuotePreviewStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            val bitmap = thumbBitmap
+            if (bitmap != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                androidx.compose.foundation.Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "预览图",
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 表情回应行（0.2.7，官方样式）：表情 + 数量，点自己点过的取消、点别人的加上；
+ * 末尾 + 号打开选择器（GetMessageAvailableReactions 取可选表情）。
+ * 点完不本地改数——等 TDLib 推 UpdateMessageInteractionInfo 回来刷新。
+ */
+@Composable
+private fun ReactionsRow(
+    message: ChatMessage,
+    repository: ChatRepository?,
+    bubbleSecondary: Color,
+) {
+    val scope = rememberCoroutineScope()
+    var showPicker by remember { mutableStateOf(false) }
+    var available by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    LaunchedEffect(showPicker) {
+        if (showPicker && repository != null) {
+            available = repository.loadAvailableReactions(message.chatId, message.id)
+        }
+    }
+
+    Row(
+        modifier = Modifier.padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (reaction in message.reactions) {
+            Surface(
+                color = if (reaction.isChosen) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.clickable {
+                    val repo = repository ?: return@clickable
+                    scope.launch {
+                        repo.addMessageReaction(
+                            message.chatId,
+                            message.id,
+                            if (reaction.isChosen) null else reaction.emoji,
+                        )
+                    }
+                },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(text = reaction.emoji, fontSize = 15.sp)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = reaction.count.toString(),
+                        style = ChatTimeStyle,
+                        color = bubbleSecondary,
+                    )
+                }
+            }
+        }
+        if (repository != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.clickable { showPicker = true },
+            ) {
+                Text(
+                    text = "+",
+                    style = ChatTimeStyle,
+                    color = bubbleSecondary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+
+    if (showPicker) {
+        AlertDialog(
+            onDismissRequest = { showPicker = false },
+            title = { Text("选择回应") },
+            text = {
+                if (available.isEmpty()) {
+                    Text(
+                        text = "没有可用的回应",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 48.dp),
+                        modifier = Modifier.height(200.dp),
+                    ) {
+                        items(available) { emoji ->
+                            TextButton(onClick = {
+                                showPicker = false
+                                scope.launch {
+                                    repository?.addMessageReaction(
+                                        message.chatId,
+                                        message.id,
+                                        emoji,
+                                    )
+                                }
+                            }) {
+                                Text(text = emoji, fontSize = 24.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPicker = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+/** 频道帖子评论行（0.2.7，官方样式）：“N 条评论 · 留言”，点进讨论串。 */
+@Composable
+private fun CommentsRow(
+    message: ChatMessage,
+    bubbleSecondary: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .padding(top = 6.dp)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Comment,
+            contentDescription = null,
+            tint = bubbleSecondary,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = "${message.replyCount} 条评论",
+            style = ChatTimeStyle,
+            color = bubbleSecondary,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "留言",
+            style = ChatTimeStyle,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+/**
+ * 讨论串页（0.2.7）：频道消息的评论——顶部是原帖子，下面是回复列表，
+ * 底部输入框发出去就是对原帖的回复（sendText 的 replyTo）。
+ * 回复列表 = GetMessageThread 拉到的 + 主消息流里 replyTo 指向原帖的
+ * （后者是活的，新回复进来不用刷新页面）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThreadScreen(
+    root: ChatMessage,
+    chatId: Long,
+    title: String,
+    client: TdLibClient,
+    settings: SettingsStore,
+    translator: Translator,
+    repository: ChatRepository,
+    photoMessages: List<ChatMessage>,
+    bubbleRadius: Int,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val background by settings.chatBackground.collectAsState()
+    val messages by repository.messagesFor(chatId).collectAsState()
+    var loaded by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    var input by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(root.id) {
+        loaded = repository.loadMessageThread(chatId, root.id)
+    }
+    // 活的回复：主消息流里 replyTo 指向原帖的消息（新回复实时进来）。
+    val liveReplies = messages.filter { it.replyToMessageId == root.id }
+    val replies = ((loaded ?: emptyList()) + liveReplies)
+        .distinctBy { it.id }.sortedBy { it.id }
+    val lastReplyId = replies.lastOrNull()?.id
+    LaunchedEffect(lastReplyId) {
+        if (replies.isNotEmpty()) listState.animateScrollToItem(replies.size - 1)
+    }
+
+    val send = {
+        val body = input.trim()
+        if (body.isNotEmpty()) {
+            repository.sendText(chatId, body, replyToMessageId = root.id)
+            input = ""
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize().chatBackground(background).imePadding(),
+        containerColor = Color.Transparent,
+        topBar = {
+            TopAppBar(
+                title = { Text("评论", style = MaterialTheme.typography.titleMedium) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = Color.Transparent,
+                ),
+            )
+        },
+        bottomBar = {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                TextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    placeholder = {
+                        Text(
+                            text = "留言…",
+                            style = ChatBodyStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    singleLine = false,
+                    maxLines = 5,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                        cursorColor = MaterialTheme.colorScheme.primary,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    textStyle = ChatBodyStyle,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .clickable { send() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Send,
+                        contentDescription = "发送",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            // 原帖（只读，不带回应/评论行，避免套娃）。
+            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                MessageBubble(
+                    message = root,
+                    failed = false,
+                    isRead = false,
+                    client = client,
+                    settings = settings,
+                    translator = translator,
+                    repository = repository,
+                    photoMessages = photoMessages,
+                    bubbleRadius = bubbleRadius,
+                )
+            }
+            LinkUriHandlerProvider(settings) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    if (loaded == null) {
+                        item {
+                            Text(
+                                text = "正在加载评论…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    } else if (replies.isEmpty()) {
+                        item {
+                            Text(
+                                text = "还没有评论，来抢沙发。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    } else {
+                        items(replies, key = { it.id }) { reply ->
+                            MessageBubble(
+                                message = reply,
+                                failed = false,
+                                isRead = false,
+                                client = client,
+                                settings = settings,
+                                translator = translator,
+                                repository = repository,
+                                photoMessages = photoMessages,
+                                bubbleRadius = bubbleRadius,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 本聊天搜索页（0.2.7，SearchChatMessages）：
+ * 输入关键字（停 400ms 后查），结果按时间升序，点一条跳回对话里那条消息。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatSearchScreen(
+    chatId: Long,
+    title: String,
+    repository: ChatRepository,
+    onBack: () -> Unit,
+    onJumpToMessage: (Long) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    var searching by remember { mutableStateOf(false) }
+
+    LaunchedEffect(query) {
+        if (query.isBlank()) {
+            results = null
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        kotlinx.coroutines.delay(400L)
+        results = repository.searchChatMessages(chatId, query)
+        searching = false
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = {
+                    TextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("搜索本聊天", style = ChatBodyStyle) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                            cursorColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        textStyle = ChatBodyStyle,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "清空")
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            val list = results
+            when {
+                query.isBlank() -> {
+                    Text(
+                        text = "输入关键字搜索本聊天的消息。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                searching -> {
+                    Text(
+                        text = "搜索中…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                list == null || list.isEmpty() -> {
+                    Text(
+                        text = "没有找到相关消息。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                else -> {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(list, key = { it.id }) { message ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable { onJumpToMessage(message.id) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = message.senderName.ifEmpty { "我" },
+                                    style = ChatSenderNameStyle,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = message.text,
+                                    style = ChatBodyStyle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = formatMessageTime(message.time),
+                                    style = ChatTimeStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 频道/群组信息页（0.2.7）：头像 + 名字 + 类型 + 成员数 + 简介 + 静音开关
+ * + 搜索本聊天入口。简介走 GetSupergroupFullInfo/BasicGroupFullInfo。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChannelInfoScreen(
+    item: ChatItem,
+    memberCount: Int,
+    repository: ChatRepository,
+    muted: Boolean,
+    onToggleMute: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onBack: () -> Unit,
+) {
+    var description by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(item.id) {
+        description = repository.loadChatDescription(item.id)
+    }
+    val isChannel = item.type == ChatType.Channel
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = { Text(if (isChannel) "频道信息" else "群组信息") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(modifier = Modifier.height(24.dp))
+            AvatarImage(chat = item, repository = repository, size = 96.dp)
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = when {
+                    isChannel && memberCount > 0 -> "频道 · $memberCount 位订阅者"
+                    isChannel -> "频道"
+                    memberCount > 0 -> "群组 · $memberCount 位成员"
+                    else -> "群组"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            val desc = description
+            if (desc != null && desc.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    Text(
+                        text = "简介",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = linkifyText(desc, MaterialTheme.colorScheme.primary),
+                        style = ChatBodyStyle,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "静音",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    androidx.compose.material3.Switch(
+                        checked = muted,
+                        onCheckedChange = { onToggleMute() },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSearch)
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "搜索本聊天",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}

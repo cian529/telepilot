@@ -8,24 +8,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 /**
- * TelePilot 主题（0.2.2，Turrit 干净感）。
- * - 唯一强调色 Telegram 蓝 #5288C1（深/浅共用）
+ * TelePilot 主题（0.2.2，Turrit 干净感；0.2.7 强调色可切）。
+ * - 强调色默认 Telegram 蓝 #5288C1（深/浅共用），聊天设置里五档可切
+ *   （蓝/绿/紫/粉/橙），primary/secondary/tertiary 与容器色都跟着走；
+ *   容器色由强调色现算（深色往黑里混、浅色往白里混），不硬编码五套。
  * - 深色页面底深蓝灰渐变（见 Background.kt），surface 三档白半透明
  * - surfaceContainerHigh 保持实色——AlertDialog 默认用它做容器，
  *   半透明会让对话框透底。
  */
-private val DarkColorScheme = darkColorScheme(
-    primary = TelePilotColors.Primary,
+private fun buildDarkScheme(accent: Color) = darkColorScheme(
+    primary = accent,
     onPrimary = TelePilotColors.OnPrimary,
-    primaryContainer = TelePilotColors.PrimaryContainerDark,
+    primaryContainer = accent.mixedWith(Color.Black, 0.55f),
     onPrimaryContainer = TelePilotColors.OnPrimaryContainerDark,
-    secondary = TelePilotColors.Primary,
+    secondary = accent,
     onSecondary = TelePilotColors.OnPrimary,
-    secondaryContainer = TelePilotColors.PrimaryContainerDark,
+    secondaryContainer = accent.mixedWith(Color.Black, 0.55f),
     onSecondaryContainer = TelePilotColors.OnPrimaryContainerDark,
-    tertiary = TelePilotColors.Primary,
+    tertiary = accent,
     onTertiary = TelePilotColors.OnPrimary,
-    tertiaryContainer = TelePilotColors.PrimaryContainerDark,
+    tertiaryContainer = accent.mixedWith(Color.Black, 0.55f),
     onTertiaryContainer = TelePilotColors.OnPrimaryContainerDark,
     background = TelePilotColors.Background,
     onBackground = TelePilotColors.OnSurface,
@@ -50,24 +52,24 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 /**
- * 浅色方案：与深色同一套强调蓝，其余全部实色。
+ * 浅色方案：与深色同一套强调色，其余全部实色。
  * 注意：TelePilotColors.Surface / SurfaceContainer / Outline 是白半透明，
  * 只在深色底上才看得见，浅色下绝不能用——这里 surfaceContainer*
  * 各档、outline、surfaceDim/Bright/Tint 全部给浅色实色值。
  */
-private val LightColorScheme = lightColorScheme(
-    primary = TelePilotColors.Primary,
+private fun buildLightScheme(accent: Color) = lightColorScheme(
+    primary = accent,
     onPrimary = TelePilotColors.OnPrimary,
-    primaryContainer = TelePilotColors.PrimaryContainerLight,
-    onPrimaryContainer = TelePilotColors.OnPrimaryContainerLight,
-    secondary = TelePilotColors.Primary,
+    primaryContainer = accent.mixedWith(Color.White, 0.82f),
+    onPrimaryContainer = accent.mixedWith(Color.Black, 0.45f),
+    secondary = accent,
     onSecondary = TelePilotColors.OnPrimary,
-    secondaryContainer = TelePilotColors.PrimaryContainerLight,
-    onSecondaryContainer = TelePilotColors.OnPrimaryContainerLight,
-    tertiary = TelePilotColors.Primary,
+    secondaryContainer = accent.mixedWith(Color.White, 0.82f),
+    onSecondaryContainer = accent.mixedWith(Color.Black, 0.45f),
+    tertiary = accent,
     onTertiary = TelePilotColors.OnPrimary,
-    tertiaryContainer = TelePilotColors.PrimaryContainerLight,
-    onTertiaryContainer = TelePilotColors.OnPrimaryContainerLight,
+    tertiaryContainer = accent.mixedWith(Color.White, 0.82f),
+    onTertiaryContainer = accent.mixedWith(Color.Black, 0.45f),
     background = Color(0xFFFFFFFF),
     onBackground = TelePilotColors.OnSurfaceLight,
     surface = TelePilotColors.SolidSurfaceContainerLight,
@@ -90,15 +92,28 @@ private val LightColorScheme = lightColorScheme(
     onErrorContainer = Color(0xFF7A1F1F),
 )
 
+/** 两种颜色按比例混合（ratio 是 other 占的比重，0~1）。 */
+private fun Color.mixedWith(other: Color, ratio: Float): Color {
+    val r = ratio.coerceIn(0f, 1f)
+    return Color(
+        red = red * (1f - r) + other.red * r,
+        green = green * (1f - r) + other.green * r,
+        blue = blue * (1f - r) + other.blue * r,
+        alpha = alpha,
+    )
+}
+
 @Composable
 fun TelePilotTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    accent: Color = TelePilotColors.Primary,
     content: @Composable () -> Unit
 ) {
     // 按 darkTheme 切深色/浅色两套方案；MainActivity 按 settings.themeMode
-    // 决定传什么（system → isSystemInDarkTheme()，light → false，dark → true）。
+    // 决定传什么（system → isSystemInDarkTheme()，light → false，dark → true），
+    // 强调色按 settings.accentColor 传（0.2.7 五档可切）。
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
+        colorScheme = if (darkTheme) buildDarkScheme(accent) else buildLightScheme(accent),
         typography = TelePilotTypography,
         content = content
     )

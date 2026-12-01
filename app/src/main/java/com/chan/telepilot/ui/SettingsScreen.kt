@@ -74,7 +74,11 @@ import com.chan.telepilot.ui.theme.appBackground
 private sealed interface SettingsSubPage {
     data object Account : SettingsSubPage
     data object ChatSettings : SettingsSubPage
+    data object NameColor : SettingsSubPage
+    data object Stickers : SettingsSubPage
     data object Privacy : SettingsSubPage
+    data object TwoStep : SettingsSubPage
+    data object Blocked : SettingsSubPage
     data object Devices : SettingsSubPage
     data object Notifications : SettingsSubPage
     data object Storage : SettingsSubPage
@@ -126,12 +130,34 @@ fun SettingsScreen(
             )
             SettingsSubPage.ChatSettings -> ChatSettingsPage(
                 settings = settings,
+                client = client,
                 onBack = { subPage = null },
+                onOpenNameColor = { subPage = SettingsSubPage.NameColor },
+                onOpenStickers = { subPage = SettingsSubPage.Stickers },
+            )
+            SettingsSubPage.NameColor -> NameColorPage(
+                manager = manager,
+                client = client,
+                onBack = { subPage = SettingsSubPage.ChatSettings },
+            )
+            SettingsSubPage.Stickers -> StickerSetsPage(
+                client = client,
+                onBack = { subPage = SettingsSubPage.ChatSettings },
             )
             SettingsSubPage.Privacy -> PrivacyPage(
                 client = client,
                 onBack = { subPage = null },
                 onOpenDevices = { subPage = SettingsSubPage.Devices },
+                onOpenTwoStep = { subPage = SettingsSubPage.TwoStep },
+                onOpenBlocked = { subPage = SettingsSubPage.Blocked },
+            )
+            SettingsSubPage.TwoStep -> TwoStepVerificationPage(
+                client = client,
+                onBack = { subPage = SettingsSubPage.Privacy },
+            )
+            SettingsSubPage.Blocked -> BlockedUsersPage(
+                client = client,
+                onBack = { subPage = SettingsSubPage.Privacy },
             )
             SettingsSubPage.Devices -> DevicesPage(
                 client = client,

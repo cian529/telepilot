@@ -116,3 +116,22 @@ val ColorScheme.onSurfaceTertiary: Color
 
 val ColorScheme.warning: Color
     get() = TelePilotColors.Warning
+
+/**
+ * 主题强调色五档（0.2.7，聊天设置 → 主题颜色）：
+ * 蓝（默认，Telegram 蓝）/ 绿 / 紫 / 粉 / 橙。key 存 settings.accentColor。
+ */
+object AccentColors {
+    data class Option(val key: String, val label: String, val color: Color)
+
+    val options = listOf(
+        Option("blue", "蓝", Color(0xFF5288C1)),
+        Option("green", "绿", Color(0xFF43A047)),
+        Option("purple", "紫", Color(0xFF7E57C2)),
+        Option("pink", "粉", Color(0xFFEC407A)),
+        Option("orange", "橙", Color(0xFFFB8C00)),
+    )
+
+    fun colorFor(key: String): Color =
+        options.firstOrNull { it.key == key }?.color ?: TelePilotColors.Primary
+}

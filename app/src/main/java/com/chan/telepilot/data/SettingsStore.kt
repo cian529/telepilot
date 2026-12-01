@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * 键名写死在这里，各模块不许自己另开偏好文件。
  *
  * - themeMode：system（跟随系统）| light（浅色）| dark（深色），默认 system。
- * - chatBackground：default（紫渐变）| green | blue | purple | image:<content uri>，
+ * - chatBackground：default（紫渐变）| green | blue | purple |
+ *   builtin:plane|aurora|geo（0.2.7 内置图）| image:<content uri>，
  *   默认 default。聊天背景模块负责解释这个值。
  * - translateEnabled：翻译总开关，默认开。
  * - autoTranslate：自动翻译开关（0.2.2），默认开；开着时外语消息进聊天自动翻。
@@ -45,6 +46,9 @@ class SettingsStore(context: Context) {
     private fun longFlow(key: String, default: Long): MutableStateFlow<Long> =
         MutableStateFlow(prefs.getLong(key, default))
 
+    private fun intFlow(key: String, default: Int): MutableStateFlow<Int> =
+        MutableStateFlow(prefs.getInt(key, default))
+
     private fun putString(key: String, value: String, flow: MutableStateFlow<String>) {
         prefs.edit().putString(key, value).apply()
         flow.value = value
@@ -57,6 +61,11 @@ class SettingsStore(context: Context) {
 
     private fun putLong(key: String, value: Long, flow: MutableStateFlow<Long>) {
         prefs.edit().putLong(key, value).apply()
+        flow.value = value
+    }
+
+    private fun putInt(key: String, value: Int, flow: MutableStateFlow<Int>) {
+        prefs.edit().putInt(key, value).apply()
         flow.value = value
     }
 
@@ -108,6 +117,44 @@ class SettingsStore(context: Context) {
     private val _language = stringFlow("language", "system")
     val language: StateFlow<String> = _language.asStateFlow()
     fun setLanguage(mode: String) = putString("language", mode, _language)
+
+    // ---- 0.2.7 聊天设置 ----
+    /** 主题强调色：blue（默认，Telegram 蓝 #5288C1）| green | purple | pink | orange。 */
+    private val _accentColor = stringFlow("accent_color", "blue")
+    val accentColor: StateFlow<String> = _accentColor.asStateFlow()
+    fun setAccentColor(color: String) = putString("accent_color", color, _accentColor)
+
+    /** 消息气泡圆角（dp，默认 16，可调 4~24，聊天设置滑条改，改了立刻生效）。 */
+    private val _bubbleRadius = intFlow("bubble_radius", 16)
+    val bubbleRadius: StateFlow<Int> = _bubbleRadius.asStateFlow()
+    fun setBubbleRadius(radiusDp: Int) =
+        putInt("bubble_radius", radiusDp.coerceIn(4, 24), _bubbleRadius)
+
+    /** 聊天列表预览行数：2 或 3（默认 2，官方“预览聊天列表”同款切换）。 */
+    private val _chatListPreviewLines = intFlow("chat_list_preview_lines", 2)
+    val chatListPreviewLines: StateFlow<Int> = _chatListPreviewLines.asStateFlow()
+    fun setChatListPreviewLines(lines: Int) =
+        putInt("chat_list_preview_lines", if (lines == 3) 3 else 2, _chatListPreviewLines)
+
+    /** 应用图标：default（当前纸飞机）| alt1 | alt2（activity-alias 切换）。 */
+    private val _appIcon = stringFlow("app_icon", "default")
+    val appIcon: StateFlow<String> = _appIcon.asStateFlow()
+    fun setAppIcon(icon: String) = putString("app_icon", icon, _appIcon)
+
+    /** 应用内浏览器：开着链接在应用内（Custom Tab）打开，关了走系统浏览器。默认开。 */
+    private val _inAppBrowser = booleanFlow("in_app_browser", true)
+    val inAppBrowser: StateFlow<Boolean> = _inAppBrowser.asStateFlow()
+    fun setInAppBrowser(enabled: Boolean) = putBoolean("in_app_browser", enabled, _inAppBrowser)
+
+    /** 回车键发送消息：开着输入框按回车直接发，关着回车换行。默认关（沿用现习惯）。 */
+    private val _sendOnEnter = booleanFlow("send_on_enter", false)
+    val sendOnEnter: StateFlow<Boolean> = _sendOnEnter.asStateFlow()
+    fun setSendOnEnter(enabled: Boolean) = putBoolean("send_on_enter", enabled, _sendOnEnter)
+
+    /** 直接分享：开着把最近对话发到系统分享菜单（长效快捷方式），关了撤掉。默认开。 */
+    private val _directShare = booleanFlow("direct_share", true)
+    val directShare: StateFlow<Boolean> = _directShare.asStateFlow()
+    fun setDirectShare(enabled: Boolean) = putBoolean("direct_share", enabled, _directShare)
 
     // ---- 0.2.5 第二批：通知本地偏好（private / group / channel 各 4 项） ----
 

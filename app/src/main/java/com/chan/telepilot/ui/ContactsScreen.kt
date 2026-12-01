@@ -34,6 +34,10 @@ import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.data.ContactItem
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.HomeBadgeStyle
+import com.chan.telepilot.ui.theme.HomeChatNameStyle
+import com.chan.telepilot.ui.theme.HomePreviewStyle
+import com.chan.telepilot.ui.theme.HomeTimeStyle
 import com.chan.telepilot.ui.theme.appBackground
 import kotlinx.coroutines.launch
 
@@ -69,7 +73,8 @@ fun ContactsScreen(
             ) {
                 Text(
                     text = "暂无联系人",
-                    style = MaterialTheme.typography.bodyMedium,
+                    // 0.2.6：空状态文案跟预览一样 15sp。
+                    style = HomePreviewStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -117,7 +122,8 @@ private fun ContactRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = contact.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    // 0.2.6：联系人名字跟聊天名字一样放大到 17sp。
+                    style = HomeChatNameStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -130,7 +136,8 @@ private fun ContactRow(
                     ) {
                         Text(
                             text = "机器人",
-                            style = MaterialTheme.typography.labelSmall,
+                            // 0.2.6：“机器人”小标签 11sp→12sp。
+                            style = HomeBadgeStyle,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
@@ -140,7 +147,8 @@ private fun ContactRow(
             if (contact.phone.isNotBlank()) {
                 Text(
                     text = contact.phone,
-                    style = MaterialTheme.typography.bodyMedium,
+                    // 0.2.6：联系人电话跟预览一样 15sp。
+                    style = HomePreviewStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

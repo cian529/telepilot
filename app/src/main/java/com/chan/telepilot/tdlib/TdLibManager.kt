@@ -29,7 +29,7 @@ object TdLibConfig {
     const val API_ID = 38067533
     const val API_HASH = "a85686e9682a3b10405c4650f1de21f9"
     const val USE_TEST_DC = false
-    const val APP_VERSION = "0.2.5"
+    const val APP_VERSION = "0.2.7"
 }
 
 class TdLibManager(context: Context) {
@@ -42,6 +42,19 @@ class TdLibManager(context: Context) {
 
     private val _accounts = MutableStateFlow(accountStore.load())
     val accounts: StateFlow<List<TdLibAccount>> = _accounts.asStateFlow()
+
+    /**
+     * 名称颜色候选（0.2.7，UpdateAccentColors / UpdateProfileAccentColors）。
+     * TDLib 没有 GetAccentColors 这类拉取函数，颜色表只能靠登录后推来的更新；
+     * 这里在全局更新订阅里缓存（只收当前激活账号的），名称颜色页直接读，
+     * 不用等页面打开时再碰运气。登录前为空，页面显示“正在加载…”。
+     */
+    private val _accentColors = MutableStateFlow<List<TdApi.AccentColor>>(emptyList())
+    val accentColors: StateFlow<List<TdApi.AccentColor>> = _accentColors.asStateFlow()
+    private val _profileAccentColors =
+        MutableStateFlow<List<TdApi.ProfileAccentColor>>(emptyList())
+    val profileAccentColors: StateFlow<List<TdApi.ProfileAccentColor>> =
+        _profileAccentColors.asStateFlow()
 
     private val _activeAccountId = MutableStateFlow<String?>(accountStore.loadActiveId())
     val activeAccountId: StateFlow<String?> = _activeAccountId.asStateFlow()
@@ -140,6 +153,16 @@ class TdLibManager(context: Context) {
                             update.authorizationState is TdApi.AuthorizationStateReady
                         ) {
                             fillAccountInfo(accountId, impl)
+                        }
+                        // 0.2.7：名称颜色表只收激活账号的（多账号切换时别串）。
+                        if (accountId == _activeAccountId.value) {
+                            if (update is TdApi.UpdateAccentColors) {
+                                _accentColors.value = update.colors?.toList() ?: emptyList()
+                            }
+                            if (update is TdApi.UpdateProfileAccentColors) {
+                                _profileAccentColors.value =
+                                    update.colors?.toList() ?: emptyList()
+                            }
                         }
                     }
                 }

@@ -3,23 +3,39 @@ package com.chan.telepilot.ui
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.chan.telepilot.R
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.ui.theme.AppBackgroundBrush
 
@@ -35,6 +51,8 @@ import com.chan.telepilot.ui.theme.AppBackgroundBrush
  * （takePersistableUriPermission），重启后仍能读到图。
  * 点“自定义图片”行打开选图（可换一张）；选了自定义图后出现
  * “清除自定义图片”行，点它回默认。
+ * 0.2.7：再加三张内置背景（纸飞机夜空/暗色极光/深色几何，drawable-nodpi，
+ * 存 `builtin:plane|aurora|geo`），点缩略图就换上，选中描边。
  */
 @Composable
 fun ThemeModeSettings(settings: SettingsStore) {
@@ -151,8 +169,60 @@ fun ChatBackgroundSettings(settings: SettingsStore) {
                 onClick = { settings.setChatBackground("default") },
             )
         }
+        // 0.2.7：内置背景（三张图，点缩略图即换，选中描边；3 号浅色水彩他不要，没放进来）。
+        SettingsDivider()
+        SettingsRow(title = "内置背景")
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            for ((key, label, resId) in BuiltinBackgrounds) {
+                val selected = chatBackground == "builtin:$key"
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Image(
+                        painter = painterResource(resId),
+                        contentDescription = label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(9f / 16f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            .clickable { settings.setChatBackground("builtin:$key") },
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        }
     }
 }
+
+/** 内置背景三张（0.2.7）：key 存 chatBackground，label 显示用，图在 drawable-nodpi。 */
+private val BuiltinBackgrounds = listOf(
+    Triple("plane", "纸飞机夜空", R.drawable.bg_plane),
+    Triple("aurora", "暗色极光", R.drawable.bg_aurora),
+    Triple("geo", "深色几何", R.drawable.bg_geo),
+)
 
 @Composable
 private fun ThemeOptionRow(label: String, selected: Boolean, onClick: () -> Unit) {

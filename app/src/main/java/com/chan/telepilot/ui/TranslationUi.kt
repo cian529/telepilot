@@ -17,6 +17,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.SettingsStore
@@ -185,24 +192,36 @@ fun MessageTextWithTranslation(
     state: TranslationState,
     secondaryColor: Color? = null,
     modifier: Modifier = Modifier,
+    /** 链接颜色（0.2.7）：气泡里不用主题 primary（己方蓝紫底上看不清），由气泡方给。 */
+    linkColor: Color = MaterialTheme.colorScheme.primary,
 ) {
     val message = state.message
     val translatedTextColor = secondaryColor ?: MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(modifier = modifier) {
         Text(
-            text = message.text,
+            // 0.2.7：正文里的裸链接可点（LinkAnnotation.Url），点开走
+            // LocalUriHandler（对话页按“应用内浏览器”开关提供实现）；
+            // 只有链接 span 响应点击，气泡本身没有点按，不冲突。
+            text = linkifyText(message.text, linkColor),
             style = ChatBodyStyle,
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (state.showTranslation && state.translated != null) {
             Spacer(modifier = Modifier.height(4.dp))
             // 点译文切回只看原文（再点气泡下的“翻译”按钮可重新展开缓存的译文）。
+            // 0.2.7：译文里带链接时不挂整行点击——链接点击和收回点击会抢手势，
+            // 有链接的译文用气泡下的“收起译文”按钮收回。
+            val translated = state.translated!!
             Text(
-                text = state.translated!!,
+                text = linkifyText(translated, linkColor),
                 style = ChatBodyStyle,
                 color = translatedTextColor,
-                modifier = Modifier.clickable { state.collapse() },
+                modifier = if (UrlRegex.containsMatchIn(translated)) {
+                    Modifier
+                } else {
+                    Modifier.clickable { state.collapse() }
+                },
             )
         }
         if (state.failed) {
@@ -213,6 +232,41 @@ fun MessageTextWithTranslation(
                 color = MaterialTheme.colorScheme.error,
             )
         }
+    }
+}
+
+/**
+ * 把纯文本里的裸链接变成可点链接（0.2.7）：
+ * 匹配 http(s)://… 与 www.…，末尾粘上的标点（句号/逗号/括号等）不算进 URL；
+ * www. 开头的补 https:// 再打开。非链接部分原样。
+ * 打开走 LocalUriHandler（Compose 1.7 的 Text 会处理 LinkAnnotation.Url 的点击）。
+ */
+private val UrlRegex = Regex("""https?://[^\s]+|www\.[^\s]+""")
+
+fun linkifyText(text: String, linkColor: Color): AnnotatedString {
+    return buildAnnotatedString {
+        var cursor = 0
+        for (match in UrlRegex.findAll(text)) {
+            var urlEnd = match.range.last + 1
+            while (urlEnd > match.range.first && text[urlEnd - 1] in ".,;:!?)]}\"'") {
+                urlEnd--
+            }
+            if (urlEnd <= match.range.first) continue
+            val url = text.substring(match.range.first, urlEnd)
+            if (match.range.first > cursor) {
+                append(text.substring(cursor, match.range.first))
+            }
+            val href = if (url.startsWith("www.", ignoreCase = true)) "https://$url" else url
+            withLink(LinkAnnotation.Url(href)) {
+                withStyle(
+                    SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+                ) {
+                    append(url)
+                }
+            }
+            cursor = urlEnd
+        }
+        if (cursor < text.length) append(text.substring(cursor))
     }
 }
 

@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.paint
+import androidx.compose.ui.res.painterResource
+import com.chan.telepilot.R
 import com.chan.telepilot.ui.theme.AppBackgroundBrush
 
 /**
@@ -23,6 +25,8 @@ import com.chan.telepilot.ui.theme.AppBackgroundBrush
  * - "green"   → 纯色深绿底 #0B2E1F
  * - "blue"    → 纯色深蓝底 #0B1E33
  * - "purple"  → 纯色深紫底 #1D1528
+ * - "builtin:plane|aurora|geo" → 内置背景图（0.2.7，drawable-nodpi 里的
+ *   bg_plane/bg_aurora/bg_geo：纸飞机夜空/暗色极光/深色几何），全屏铺满 Crop。
  * - "image:<uri>" → BitmapFactory 解 Uri，全屏铺满（ContentScale.Crop），
  *   解失败回落 default。
  * - 其他未知值一律回落 default。
@@ -37,6 +41,23 @@ import com.chan.telepilot.ui.theme.AppBackgroundBrush
 @Composable
 fun Modifier.chatBackground(value: String): Modifier = composed {
     when {
+        value.startsWith("builtin:") -> {
+            val resId = when (value.removePrefix("builtin:")) {
+                "plane" -> R.drawable.bg_plane
+                "aurora" -> R.drawable.bg_aurora
+                "geo" -> R.drawable.bg_geo
+                else -> 0
+            }
+            if (resId != 0) {
+                this.paint(
+                    painter = painterResource(resId),
+                    sizeToIntrinsics = false,
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                this.background(brush = AppBackgroundBrush)
+            }
+        }
         value.startsWith("image:") -> {
             val context = LocalContext.current
             val uriString = value.removePrefix("image:")

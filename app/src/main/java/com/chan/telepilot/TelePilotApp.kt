@@ -10,6 +10,7 @@ import com.chan.telepilot.tdlib.TdLibManager
 import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.ui.LocaleHelper
 import com.chan.telepilot.ui.NotificationHelper
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * 应用级单例：设置、TDLib 多账号管理、翻译器。
@@ -24,6 +25,13 @@ class TelePilotApp : Application() {
     val settings: SettingsStore by lazy { SettingsStore(this) }
     val tdLib: TdLibManager by lazy { TdLibManager(this) }
     val translator: Translator by lazy { FreeTranslator { settings.translateApiKey.value } }
+
+    /**
+     * 待分享内容（0.2.7，系统分享入口）：别的 App 分享文字/图片进来时，
+     * MainActivity 把它存在这里；MainContent 在登录就绪后处理——
+     * 带 directChatId（直接分享点进来的）直接发走，否则弹聊天选择页。
+     */
+    val pendingShare = MutableStateFlow<PendingShare?>(null)
 
     @Volatile
     private var startedActivities = 0
@@ -54,3 +62,10 @@ class TelePilotApp : Application() {
         tdLib.start()
     }
 }
+
+/** 待分享内容（0.2.7）：text 与 imageUri 至少一个非空；directChatId != 0 表示直接分享的目标聊天。 */
+data class PendingShare(
+    val text: String?,
+    val imageUri: android.net.Uri?,
+    val directChatId: Long = 0L,
+)

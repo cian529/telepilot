@@ -6,6 +6,8 @@ import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.data.ContactItem
+import com.chan.telepilot.data.LinkPreviewData
+import com.chan.telepilot.data.MessageReactionData
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -777,18 +779,31 @@ class ChatRepository(private val client: TdLibClient) {
         }
     }
 
-    fun sendText(chatId: Long, text: String) {
+    /**
+     * 发文字消息。replyToMessageId 非 0 时作为对那条消息的回复发
+     * （0.2.7 讨论串用；SendMessage.replyTo = MessageReplyToMessage）。
+     */
+    fun sendText(chatId: Long, text: String, replyToMessageId: Long = 0L) {
         val body = text.trim()
         if (body.isEmpty()) return
         val targetChatId = chatId
+        val targetReplyId = replyToMessageId
         scope.launch {
             val content = TdApi.InputMessageText().apply {
                 this.text = TdApi.FormattedText().apply { this.text = body }
             }
             val request = TdApi.SendMessage().apply {
                 this.chatId = targetChatId
-                // topicId / replyTo / options / replyMarkup 全留 null：
+                // 0.2.7：有回复目标时带上 replyTo（只设 chatId + messageId，
+                // 其余字段留 null）；没有回复目标时留 null。
+                // topicId / options / replyMarkup 全留 null：
                 // td_api.tl 原文就是 "pass null if none" / "pass null to use default options"。
+                if (targetReplyId != 0L) {
+                    replyTo = TdApi.MessageReplyToMessage().apply {
+                        this.chatId = targetChatId
+                        this.messageId = targetReplyId
+                    }
+                }
                 inputMessageContent = content
             }
             val result = sendAwait(request)
@@ -904,6 +919,9 @@ class ChatRepository(private val client: TdLibClient) {
         // 0.2.4：引用回复（msg.replyTo 是 MessageReplyToMessage，带 chatId + messageId；
         // 1.8.26 起的新字段，旧的 reply_to_message_id 已删）、浏览数
         // （msg.interactionInfo.viewCount，私聊没有，天然为 0）。
+        // 0.2.7：链接预览（MessageText.linkPreview）、表情回应
+        // （interactionInfo.reactions）、评论数（interactionInfo.replyInfo）、
+        // 频道标记（msg.isChannelPost）。
         val replyTo = msg.replyTo as? TdApi.MessageReplyToMessage
         return ChatMessage(
             id = msg.id,
@@ -920,7 +938,45 @@ class ChatRepository(private val client: TdLibClient) {
             replyToMessageId = replyTo?.messageId ?: 0L,
             viewCount = msg.interactionInfo?.viewCount ?: 0,
             senderUserId = (msg.senderId as? TdApi.MessageSenderUser)?.userId ?: 0L,
+            linkPreview = toLinkPreview(content),
+            reactions = toReactions(msg.interactionInfo),
+            replyCount = msg.interactionInfo?.replyInfo?.replyCount ?: 0,
+            isChannelPost = msg.isChannelPost,
         )
+    }
+
+    /** MessageText.linkPreview → 预览卡片数据（0.2.7）：没有预览返回 null。 */
+    private fun toLinkPreview(content: TdApi.MessageContent?): LinkPreviewData? {
+        val messageText = content as? TdApi.MessageText ?: return null
+        val preview = messageText.linkPreview ?: return null
+        val thumbFileId = when (val type = preview.type) {
+            is TdApi.LinkPreviewTypePhoto ->
+                type.photo?.sizes?.maxByOrNull { it.width }?.photo?.id ?: 0
+            is TdApi.LinkPreviewTypeVideo ->
+                type.cover?.sizes?.maxByOrNull { it.width }?.photo?.id
+                    ?: type.video?.thumbnail?.file?.id ?: 0
+            else -> 0
+        }
+        return LinkPreviewData(
+            url = preview.url ?: "",
+            siteName = preview.siteName ?: "",
+            title = preview.title ?: "",
+            description = preview.description?.text ?: "",
+            thumbFileId = thumbFileId,
+        )
+    }
+
+    /** interactionInfo.reactions → 表情回应列表（0.2.7）：只取 Emoji 类回应。 */
+    private fun toReactions(info: TdApi.MessageInteractionInfo?): List<MessageReactionData> {
+        val reactions = info?.reactions?.reactions ?: return emptyList()
+        return reactions.mapNotNull { reaction ->
+            val emoji = (reaction.type as? TdApi.ReactionTypeEmoji)?.emoji ?: return@mapNotNull null
+            MessageReactionData(
+                emoji = emoji,
+                count = reaction.totalCount,
+                isChosen = reaction.isChosen,
+            )
+        }
     }
 
     private fun senderNameOf(msg: TdApi.Message): String {
@@ -1062,6 +1118,12 @@ class ChatRepository(private val client: TdLibClient) {
             is TdApi.UpdateNewMessage -> onNewMessage(update.message)
             is TdApi.UpdateMessageContent ->
                 onMessageContentChanged(update.chatId, update.messageId, update.newContent)
+            is TdApi.UpdateMessageInteractionInfo ->
+                onMessageInteractionChanged(
+                    update.chatId,
+                    update.messageId,
+                    update.interactionInfo,
+                )
             is TdApi.UpdateDeleteMessages -> onMessagesDeleted(update.chatId, update.messageIds)
             is TdApi.UpdateMessageSendSucceeded -> onSendSucceeded(update)
             is TdApi.UpdateMessageSendFailed -> onSendFailed(update)
@@ -1121,7 +1183,37 @@ class ChatRepository(private val client: TdLibClient) {
                     } else {
                         msg.photoFileId
                     }
-                    msg.copy(text = newText, photoFileId = newPhotoId)
+                    msg.copy(
+                        text = newText,
+                        photoFileId = newPhotoId,
+                        linkPreview = toLinkPreview(newContent) ?: msg.linkPreview,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 互动信息变了（0.2.7）：浏览数/回应/评论数实时更新（点赞后 TDLib 推这个更新，
+     * 不经过 UpdateMessageContent，所以以前回应数永远不变）。
+     * 只改互动字段，文本/翻译/预览原样保留。
+     */
+    private suspend fun onMessageInteractionChanged(
+        chatId: Long,
+        messageId: Long,
+        info: TdApi.MessageInteractionInfo?,
+    ) {
+        val flow = messageFlows[chatId] ?: return
+        stateMutex.withLock {
+            flow.value = flow.value.map { msg ->
+                if (msg.id != messageId) {
+                    msg
+                } else {
+                    msg.copy(
+                        viewCount = info?.viewCount ?: msg.viewCount,
+                        reactions = if (info == null) msg.reactions else toReactions(info),
+                        replyCount = info?.replyInfo?.replyCount ?: msg.replyCount,
+                    )
                 }
             }
         }
@@ -1292,10 +1384,22 @@ class ChatRepository(private val client: TdLibClient) {
      * （规则混杂，页面上按“自定义”显示但不提供编辑入口）/ ""（取不到）。
      * 规则只看第一条 AllowAll / AllowContacts / RestrictAll。
      */
-    suspend fun loadStatusVisibility(): String {
+    suspend fun loadStatusVisibility(): String =
+        loadPrivacyVisibility(TdApi.UserPrivacySettingShowStatus())
+
+    /** 设最后上线时间可见性：单条规则（AllowAll / AllowContacts / RestrictAll）。 */
+    suspend fun setStatusVisibility(mode: String): Boolean =
+        setPrivacyVisibility(TdApi.UserPrivacySettingShowStatus(), mode)
+
+    /**
+     * 通用隐私可见性读（0.2.7）：setting 换成电话号码/转发/群组邀请/头像/简介
+     * 就能复用同一套三档映射。返回 all / contacts / nobody / custom / ""。
+     */
+    suspend fun loadPrivacyVisibility(setting: TdApi.UserPrivacySetting): String {
+        val targetSetting = setting
         val result = sendAwait(
             TdApi.GetUserPrivacySettingRules().apply {
-                setting = TdApi.UserPrivacySettingShowStatus()
+                this.setting = targetSetting
             },
         )
         val rules = result as? TdApi.UserPrivacySettingRules
@@ -1303,7 +1407,7 @@ class ChatRepository(private val client: TdLibClient) {
             val error = result as? TdApi.Error
             Log.d(
                 "ChatRepository",
-                "loadStatusVisibility failed: " +
+                "loadPrivacyVisibility failed: " +
                     (error?.let { "Error code=${it.code} message=${it.message}" }
                         ?: "timeout/no response"),
             )
@@ -1318,8 +1422,12 @@ class ChatRepository(private val client: TdLibClient) {
         }
     }
 
-    /** 设最后上线时间可见性：单条规则（AllowAll / AllowContacts / RestrictAll）。 */
-    suspend fun setStatusVisibility(mode: String): Boolean {
+    /** 通用隐私可见性写（0.2.7）：单条规则（AllowAll / AllowContacts / RestrictAll）。 */
+    suspend fun setPrivacyVisibility(
+        setting: TdApi.UserPrivacySetting,
+        mode: String,
+    ): Boolean {
+        val targetSetting = setting
         val rule: TdApi.UserPrivacySettingRule = when (mode) {
             "contacts" -> TdApi.UserPrivacySettingRuleAllowContacts()
             "nobody" -> TdApi.UserPrivacySettingRuleRestrictAll()
@@ -1327,13 +1435,397 @@ class ChatRepository(private val client: TdLibClient) {
         }
         val result = sendAwait(
             TdApi.SetUserPrivacySettingRules().apply {
-                setting = TdApi.UserPrivacySettingShowStatus()
+                this.setting = targetSetting
                 rules = TdApi.UserPrivacySettingRules().apply {
                     this.rules = arrayOf(rule)
                 }
             },
         )
         return result is TdApi.Ok
+    }
+
+    // ------------------------------------------------------------ 两步验证（0.2.7）
+
+    /** 两步验证当前状态：GetPasswordState。取不到返回 null。 */
+    suspend fun loadPasswordState(): PasswordStateInfo? {
+        val result = sendAwait(TdApi.GetPasswordState())
+        val state = result as? TdApi.PasswordState ?: return null
+        return PasswordStateInfo(
+            hasPassword = state.hasPassword,
+            hint = state.passwordHint ?: "",
+            hasRecoveryEmail = state.hasRecoveryEmailAddress,
+            recoveryEmailPending = state.recoveryEmailAddressCodeInfo != null,
+        )
+    }
+
+    /**
+     * 设/改两步验证密码（0.2.7，SetPassword）。
+     * 成功返回 null；失败返回 TDLib 的错误文案（页面直接显示）。
+     * 注意：1.8.71 没有 RemovePassword——取消密码就是 SetPassword 时
+     * newPassword 传空串（TDLib 文档语义，javap 核对过 SetPassword 5 参）。
+     * 新密码 + 恢复邮箱一起提交时，若邮箱未验证，TDLib 回 EMAIL_UNCONFIRMED
+     * 且改动暂缓，需走 confirmRecoveryEmailCode 完成验证。
+     */
+    suspend fun setPassword(
+        oldPassword: String,
+        newPassword: String,
+        hint: String,
+    ): String? {
+        val result = sendAwait(
+            TdApi.SetPassword().apply {
+                this.oldPassword = oldPassword
+                this.newPassword = newPassword
+                this.newHint = hint
+                setRecoveryEmailAddress = false
+                this.newRecoveryEmailAddress = ""
+            },
+        )
+        val error = result as? TdApi.Error
+        return error?.let { "${it.message} (${it.code})" }
+    }
+
+    /**
+     * 设恢复邮箱（0.2.7，SetRecoveryEmailAddress）。
+     * 返回 null = 已确认生效；"code_sent" = 验证码已发到邮箱，需输码确认；
+     * 其他 = TDLib 错误文案。
+     */
+    suspend fun setRecoveryEmail(password: String, email: String): String? {
+        val result = sendAwait(
+            TdApi.SetRecoveryEmailAddress().apply {
+                this.password = password
+                this.newRecoveryEmailAddress = email
+            },
+        )
+        val error = result as? TdApi.Error
+        if (error != null) {
+            return if (error.message == "EMAIL_UNCONFIRMED") {
+                "code_sent"
+            } else {
+                "${error.message} (${error.code})"
+            }
+        }
+        return null
+    }
+
+    /** 确认恢复邮箱验证码（0.2.7，CheckRecoveryEmailAddressCode）。成功返回 null。 */
+    suspend fun confirmRecoveryEmailCode(code: String): String? {
+        val result = sendAwait(
+            TdApi.CheckRecoveryEmailAddressCode().apply { this.code = code },
+        )
+        val error = result as? TdApi.Error
+        return error?.let { "${it.message} (${it.code})" }
+    }
+
+    /** 查已绑定的恢复邮箱（0.2.7，GetRecoveryEmailAddress）。失败返回 null。 */
+    suspend fun loadRecoveryEmail(password: String): String? {
+        val result = sendAwait(
+            TdApi.GetRecoveryEmailAddress().apply { this.password = password },
+        )
+        return (result as? TdApi.RecoveryEmailAddress)?.recoveryEmailAddress
+    }
+
+    // ------------------------------------------------------------ 已阻止用户（0.2.7）
+
+    /**
+     * 已阻止的发送者（0.2.7，GetBlockedMessageSenders + BlockListMain）。
+     * 1.8.71 没有 GetBlockedUsers/BlockUser/UnblockUser，黑名单走
+     * GetBlockedMessageSenders / SetMessageSenderBlockList。
+     * 名字逐个补查（GetUser / GetChat，本地库，失败留空名）。
+     */
+    suspend fun loadBlockedSenders(): List<BlockedSender> {
+        val result = sendAwait(
+            TdApi.GetBlockedMessageSenders().apply {
+                blockList = TdApi.BlockListMain()
+                offset = 0
+                limit = 100
+            },
+        )
+        val senders = result as? TdApi.MessageSenders ?: return emptyList()
+        return (senders.senders ?: emptyArray()).mapNotNull { sender ->
+            when (sender) {
+                is TdApi.MessageSenderUser -> {
+                    val userId = sender.userId
+                    val userResult = sendAwait(
+                        TdApi.GetUser().apply { this.userId = userId },
+                    )
+                    val user = userResult as? TdApi.User
+                    val name = listOf(user?.firstName ?: "", user?.lastName ?: "")
+                        .filter { it.isNotEmpty() }.joinToString(" ")
+                    BlockedSender(userId = userId, name = name.ifEmpty { "用户 $userId" })
+                }
+                is TdApi.MessageSenderChat -> {
+                    val chatId = sender.chatId
+                    val chat = fetchChat(chatId)
+                    BlockedSender(chatId = chatId, name = chat?.title ?: "频道/群组 $chatId")
+                }
+                else -> null
+            }
+        }
+    }
+
+    /** 取消阻止（0.2.7，SetMessageSenderBlockList + blockList=null 即解除）。 */
+    suspend fun unblockSender(sender: BlockedSender): Boolean {
+        val targetSender: TdApi.MessageSender = if (sender.userId != 0L) {
+            TdApi.MessageSenderUser(sender.userId)
+        } else {
+            TdApi.MessageSenderChat(sender.chatId)
+        }
+        val result = sendAwait(
+            TdApi.SetMessageSenderBlockList().apply {
+                senderId = targetSender
+                blockList = null
+            },
+        )
+        return result is TdApi.Ok
+    }
+
+    // ------------------------------------------------------------ 对话静音 / 讨论串 / 本聊天搜索（0.2.7）
+
+    /** 该对话当前是不是静音（GetChat.notificationSettings.muteFor > 0）。 */
+    suspend fun isChatMuted(chatId: Long): Boolean {
+        val chat = fetchChat(chatId) ?: return false
+        return (chat.notificationSettings?.muteFor ?: 0) > 0
+    }
+
+    /**
+     * 设对话静音（0.2.7，SetChatNotificationSettings）。
+     * 先取现有设置只改 muteFor（其他字段原样带回），静音 = muteFor 31536000 秒
+     * （一年，沿用 0.2.5 通知页的做法），取消 = 0。
+     */
+    suspend fun setChatMuted(chatId: Long, muted: Boolean): Boolean {
+        val targetChatId = chatId
+        val chat = fetchChat(targetChatId) ?: return false
+        val updated = (chat.notificationSettings ?: TdApi.ChatNotificationSettings()).apply {
+            useDefaultMuteFor = false
+            muteFor = if (muted) 31536000 else 0
+        }
+        val result = sendAwait(
+            TdApi.SetChatNotificationSettings().apply {
+                this.chatId = targetChatId
+                notificationSettings = updated
+            },
+        )
+        return result is TdApi.Ok
+    }
+
+    /** 讨论串（0.2.7，GetMessageThread）：某条频道消息的全部回复，按 id 升序。 */
+    suspend fun loadMessageThread(chatId: Long, messageId: Long): List<ChatMessage> {
+        val targetChatId = chatId
+        val targetMessageId = messageId
+        val result = sendAwait(
+            TdApi.GetMessageThread().apply {
+                this.chatId = targetChatId
+                this.messageId = targetMessageId
+            },
+        )
+        val info = result as? TdApi.MessageThreadInfo ?: return emptyList()
+        return info.messages?.map { toChatMessage(it) }?.sortedBy { it.id } ?: emptyList()
+    }
+
+    /** 本聊天搜索（0.2.7，SearchChatMessages）：按时间升序回，前 50 条。 */
+    suspend fun searchChatMessages(chatId: Long, keyword: String): List<ChatMessage> {
+        val targetChatId = chatId
+        val query = keyword.trim()
+        if (query.isEmpty()) return emptyList()
+        val result = sendAwait(
+            TdApi.SearchChatMessages().apply {
+                this.chatId = targetChatId
+                topicId = null
+                this.query = query
+                senderId = null
+                fromMessageId = 0
+                offset = 0
+                limit = 50
+                filter = TdApi.SearchMessagesFilterEmpty()
+            },
+        )
+        val found = result as? TdApi.FoundChatMessages ?: return emptyList()
+        return found.messages?.map { toChatMessage(it) }?.sortedBy { it.id } ?: emptyList()
+    }
+
+    /** 频道/群组简介（0.2.7）：超大群组/频道走 GetSupergroupFullInfo，普通群组走 GetBasicGroupFullInfo。 */
+    suspend fun loadChatDescription(chatId: Long): String {
+        val targetChatId = chatId
+        val chat = fetchChat(targetChatId) ?: return ""
+        return when (val type = chat.type) {
+            is TdApi.ChatTypeSupergroup -> {
+                val targetSupergroupId = type.supergroupId
+                val result = sendAwait(
+                    TdApi.GetSupergroupFullInfo().apply {
+                        this.supergroupId = targetSupergroupId
+                    },
+                )
+                (result as? TdApi.SupergroupFullInfo)?.description ?: ""
+            }
+            is TdApi.ChatTypeBasicGroup -> {
+                val targetBasicGroupId = type.basicGroupId
+                val result = sendAwait(
+                    TdApi.GetBasicGroupFullInfo().apply {
+                        this.basicGroupId = targetBasicGroupId
+                    },
+                )
+                (result as? TdApi.BasicGroupFullInfo)?.description ?: ""
+            }
+            else -> ""
+        }
+    }
+
+    /** 给消息加/取消回应（0.2.7，AddMessageReaction）：reactionType 传 null 即取消已有回应。 */
+    suspend fun addMessageReaction(
+        chatId: Long,
+        messageId: Long,
+        emoji: String?,
+    ): Boolean {
+        val targetChatId = chatId
+        val targetMessageId = messageId
+        val result = sendAwait(
+            TdApi.AddMessageReaction().apply {
+                this.chatId = targetChatId
+                this.messageId = targetMessageId
+                reactionType = emoji?.let { TdApi.ReactionTypeEmoji(it) }
+                isBig = false
+                updateRecentReactions = true
+            },
+        )
+        return result is TdApi.Ok
+    }
+
+    /** 该消息可选的回应（0.2.7，GetMessageAvailableReactions）：只取 Emoji 类。 */
+    suspend fun loadAvailableReactions(chatId: Long, messageId: Long): List<String> {
+        val targetChatId = chatId
+        val targetMessageId = messageId
+        val result = sendAwait(
+            TdApi.GetMessageAvailableReactions().apply {
+                this.chatId = targetChatId
+                this.messageId = targetMessageId
+                rowSize = 8
+            },
+        )
+        val available = result as? TdApi.AvailableReactions ?: return emptyList()
+        val all = (available.topReactions ?: emptyArray()) +
+            (available.recentReactions ?: emptyArray()) +
+            (available.popularReactions ?: emptyArray())
+        return all.mapNotNull { (it.type as? TdApi.ReactionTypeEmoji)?.emoji }
+            .distinct()
+    }
+
+    // ------------------------------------------------------------ 名称颜色（0.2.7）
+
+    /** 我自己的名称颜色信息（GetMe）：名称色 id + 自定义表情背景 id + 资料色 id。 */
+    suspend fun loadMyAccentInfo(): MyAccentInfo? {
+        val result = sendAwait(TdApi.GetMe())
+        val me = result as? TdApi.User ?: return null
+        return MyAccentInfo(
+            accentColorId = me.accentColorId,
+            backgroundCustomEmojiId = me.backgroundCustomEmojiId,
+            profileAccentColorId = me.profileAccentColorId,
+            profileBackgroundCustomEmojiId = me.profileBackgroundCustomEmojiId,
+        )
+    }
+
+    /**
+     * 设我自己的名称颜色（0.2.7，SetAccentColor）。
+     * 成功返回 null；失败返回 TDLib 错误文案（需要助推/ Premium 的颜色会失败，
+     * 页面直接显示原因）。自定义表情背景沿用现有的，不清掉。
+     */
+    suspend fun setMyAccentColor(colorId: Int): String? {
+        val current = loadMyAccentInfo()
+        val result = sendAwait(
+            TdApi.SetAccentColor().apply {
+                this.accentColorId = colorId
+                backgroundCustomEmojiId = current?.backgroundCustomEmojiId ?: 0
+            },
+        )
+        val error = result as? TdApi.Error
+        return error?.let { "${it.message} (${it.code})" }
+    }
+
+    /** 设我自己的资料颜色（0.2.7，SetProfileAccentColor）。成功返回 null。 */
+    suspend fun setMyProfileAccentColor(colorId: Int): String? {
+        val current = loadMyAccentInfo()
+        val result = sendAwait(
+            TdApi.SetProfileAccentColor().apply {
+                this.profileAccentColorId = colorId
+                profileBackgroundCustomEmojiId = current?.profileBackgroundCustomEmojiId ?: 0
+            },
+        )
+        val error = result as? TdApi.Error
+        return error?.let { "${it.message} (${it.code})" }
+    }
+
+    // ------------------------------------------------------------ 贴纸与表情管理（0.2.7）
+
+    /** 已安装的贴纸包（0.2.7，GetInstalledStickerSets + StickerTypeRegular）。 */
+    suspend fun loadInstalledStickerSets(): List<StickerSetItem> {
+        val result = sendAwait(
+            TdApi.GetInstalledStickerSets().apply {
+                stickerType = TdApi.StickerTypeRegular()
+            },
+        )
+        val sets = result as? TdApi.StickerSets ?: return emptyList()
+        return (sets.sets ?: emptyArray()).map { toStickerSetItem(it) }
+    }
+
+    /** 已归档的贴纸包（0.2.7，GetArchivedStickerSets）。 */
+    suspend fun loadArchivedStickerSets(): List<StickerSetItem> {
+        val result = sendAwait(
+            TdApi.GetArchivedStickerSets().apply {
+                stickerType = TdApi.StickerTypeRegular()
+                offsetStickerSetId = 0
+                limit = 100
+            },
+        )
+        val sets = result as? TdApi.StickerSets ?: return emptyList()
+        return (sets.sets ?: emptyArray()).map { toStickerSetItem(it) }
+    }
+
+    private fun toStickerSetItem(info: TdApi.StickerSetInfo): StickerSetItem =
+        StickerSetItem(
+            id = info.id,
+            title = info.title ?: "",
+            name = info.name ?: "",
+            size = info.size,
+            isOfficial = info.isOfficial,
+            isArchived = info.isArchived,
+        )
+
+    /** 贴纸包安装/归档/取消归档（0.2.7，ChangeStickerSet）。 */
+    suspend fun changeStickerSet(setId: Long, installed: Boolean, archived: Boolean): Boolean {
+        val targetSetId = setId
+        val result = sendAwait(
+            TdApi.ChangeStickerSet().apply {
+                this.setId = targetSetId
+                this.isInstalled = installed
+                this.isArchived = archived
+            },
+        )
+        return result is TdApi.Ok
+    }
+
+    // ------------------------------------------------------------ 显示 18+ 内容（0.2.7）
+
+    /**
+     * 显示 18+ 内容开关（0.2.7，SetOption ignore_sensitive_content_restrictions）。
+     * 这是 TDLib 官方选项（官方客户端同款）：开着时含敏感内容的频道/消息正常显示。
+     */
+    suspend fun setSensitiveContentVisible(visible: Boolean): Boolean {
+        val result = sendAwait(
+            TdApi.SetOption().apply {
+                name = "ignore_sensitive_content_restrictions"
+                value = TdApi.OptionValueBoolean(visible)
+            },
+        )
+        return result is TdApi.Ok
+    }
+
+    /** 读当前 18+ 内容开关（GetOption）。失败返回 false。 */
+    suspend fun isSensitiveContentVisible(): Boolean {
+        val result = sendAwait(
+            TdApi.GetOption().apply {
+                name = "ignore_sensitive_content_restrictions"
+            },
+        )
+        return (result as? TdApi.OptionValueBoolean)?.value ?: false
     }
 
     // ------------------------------------------------------------ 通知范围设置（0.2.5）
