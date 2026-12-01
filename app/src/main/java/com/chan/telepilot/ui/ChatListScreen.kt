@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.ChatItem
@@ -779,9 +780,14 @@ private fun ChatRow(
         AvatarImage(chat = chat, repository = repository, size = 48.dp)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
+            // 0.2.10：名字行改左对齐——之前用 SpaceBetween，置顶/静音图标和 4dp
+            // Spacer 也算一个孩子，空闲空间被均分到图标与名字之间的缝里，名字就被
+            // 顶到了中间、离头像老远（无图标的行反而是贴左的）。改 Start 后图标紧贴
+            // 名字前面，名字 Text 用 weight(1f) 占满剩余宽度把时间顶到最右，文字
+            // 从 Text 左边缘起、和下面预览同一起始位置，和官方 Telegram 一样。
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 0.2.8：置顶/静音图标（名字前面）。
@@ -811,7 +817,9 @@ private fun ChatRow(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    // 0.2.10：占满剩余宽度（fill=true）+ 显式左对齐，名字贴头像。
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.weight(1f),
                 )
                 if (chat.lastMessageTime > 0) {
                     Text(
