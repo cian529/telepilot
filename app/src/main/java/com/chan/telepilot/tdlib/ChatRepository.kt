@@ -137,6 +137,18 @@ class ChatRepository(private val client: TdLibClient) {
         }
     }
 
+    /**
+     * 0.2.14：未读分割线用的收件水位（GetChat.lastReadInboxMessageId）。
+     * 挂起函数——对话页打开时先 await 它再 markChatRead，否则 mark 完
+     * 服务端水位就变最新，未读分割线没处放了。有未读才返回水位 id，
+     * 没未读返回 0（不显示分割线）。字段名 javap 核过 TdApi.Chat（1.8.71 有）。
+     */
+    suspend fun loadUnreadDividerId(chatId: Long): Long {
+        val chat = fetchChat(chatId) ?: return 0L
+        if (chat.unreadCount <= 0) return 0L
+        return chat.lastReadInboxMessageId
+    }
+
     /** 每个打开过的对话一条消息流（正序展示，id 升序）。 */
     private val messageFlows = ConcurrentHashMap<Long, MutableStateFlow<List<ChatMessage>>>()
     /** GetChat 拿到的原始 Chat，供头像/未读/最后消息 id 等复用。 */
@@ -1025,6 +1037,9 @@ class ChatRepository(private val client: TdLibClient) {
             linkPreview = toLinkPreview(content),
             reactions = toReactions(msg.interactionInfo),
             replyCount = msg.interactionInfo?.replyInfo?.replyCount ?: 0,
+            recentReplierUserIds = msg.interactionInfo?.replyInfo?.recentReplierIds
+                ?.mapNotNull { (it as? TdApi.MessageSenderUser)?.userId }
+                ?.take(3) ?: emptyList(),
             isChannelPost = msg.isChannelPost,
             voiceDurationSec = voiceNote?.duration ?: 0,
             videoFileId = video?.video?.id ?: 0,
@@ -1042,13 +1057,26 @@ class ChatRepository(private val client: TdLibClient) {
     private fun toLinkPreview(content: TdApi.MessageContent?): LinkPreviewData? {
         val messageText = content as? TdApi.MessageText ?: return null
         val preview = messageText.linkPreview ?: return null
-        val thumbFileId = when (val type = preview.type) {
-            is TdApi.LinkPreviewTypePhoto ->
-                type.photo?.sizes?.maxByOrNull { it.width }?.photo?.id ?: 0
-            is TdApi.LinkPreviewTypeVideo ->
-                type.cover?.sizes?.maxByOrNull { it.width }?.photo?.id
-                    ?: type.video?.thumbnail?.file?.id ?: 0
-            else -> 0
+        // 0.2.14：大图取最大尺寸的 file id + 宽高（显示比例用）；Video 类型用封面图，
+        // 没有封面再用视频缩略图。showLargeMedia / showMediaAboveDescription
+        // 是服务端给的展示指令（javap 核过 TdApi.LinkPreview 的字段，1.8.71 有）。
+        var thumbFileId = 0
+        var thumbWidth = 0
+        var thumbHeight = 0
+        when (val type = preview.type) {
+            is TdApi.LinkPreviewTypePhoto -> {
+                val size = type.photo?.sizes?.maxByOrNull { it.width }
+                thumbFileId = size?.photo?.id ?: 0
+                thumbWidth = size?.width ?: 0
+                thumbHeight = size?.height ?: 0
+            }
+            is TdApi.LinkPreviewTypeVideo -> {
+                val size = type.cover?.sizes?.maxByOrNull { it.width }
+                thumbFileId = size?.photo?.id ?: type.video?.thumbnail?.file?.id ?: 0
+                thumbWidth = size?.width ?: 0
+                thumbHeight = size?.height ?: 0
+            }
+            else -> { /* 其他类型没有图 */ }
         }
         return LinkPreviewData(
             url = preview.url ?: "",
@@ -1056,6 +1084,10 @@ class ChatRepository(private val client: TdLibClient) {
             title = preview.title ?: "",
             description = preview.description?.text ?: "",
             thumbFileId = thumbFileId,
+            showLargeMedia = preview.showLargeMedia,
+            showMediaAboveDescription = preview.showMediaAboveDescription,
+            thumbWidth = thumbWidth,
+            thumbHeight = thumbHeight,
         )
     }
 

@@ -252,6 +252,8 @@ fun ChatListScreen(
                             // 1. 日间/夜间：深色时显示“日间模式”（切过去），浅色时显示“夜间模式”。
                             // 切到夜间恢复上一次的夜间模式（dark/pureblack，默认 dark）；切到日间
                             // 前先把当前夜间模式记下来，下次切回不用重新选。
+                            // 0.2.14：走 applyThemeMode——切换时也按“选主题时同时换壁纸”
+                            // 开关换配套壁纸（切夜间配当前强调色的那张，切纯黑配纯黑壁纸）。
                             DropdownMenuItem(
                                 text = {
                                     Text(if (isDark) text.dayMode else text.nightMode)
@@ -272,9 +274,9 @@ fun ChatListScreen(
                                         if (themeMode == "dark" || themeMode == "pureblack") {
                                             settings.setThemeNightMode(themeMode)
                                         }
-                                        settings.setThemeMode("light")
+                                        settings.applyThemeMode("light")
                                     } else {
-                                        settings.setThemeMode(nightMode)
+                                        settings.applyThemeMode(nightMode)
                                     }
                                 },
                             )

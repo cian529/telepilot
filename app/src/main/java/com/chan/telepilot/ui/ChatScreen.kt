@@ -14,20 +14,25 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,17 +51,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -115,7 +123,7 @@ import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.tdlib.Translator
-import com.chan.telepilot.ui.chatBackground
+import com.chan.telepilot.ui.chatBackgroundMoving
 import com.chan.telepilot.ui.theme.BubbleColors
 import com.chan.telepilot.ui.theme.ChatBodyStyle
 import com.chan.telepilot.ui.theme.ChatDateCapsuleStyle
@@ -197,6 +205,28 @@ fun ChatScreen(
     var draftLoaded by remember { mutableStateOf(false) }
     var showEmoji by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    // 0.2.14：未读分割线——水位（lastReadInboxMessageId）+ 是否已取到 + 首次滚动守卫。
+    // remember(chatId)：换对话时清掉，别把上一个对话的水位带过来。
+    var unreadDividerId by remember(chatId) { mutableStateOf(0L) }
+    var dividerLoaded by remember(chatId) { mutableStateOf(false) }
+    var initialScrollDone by remember(chatId) { mutableStateOf(false) }
+    // 列表项 = 消息 +（有未读时）第一条未读消息前的分割线。
+    val displayItems: List<DisplayItem> = remember(messages, unreadDividerId) {
+        if (unreadDividerId == 0L) {
+            messages.map { DisplayItem.Message(it) }
+        } else {
+            val items = mutableListOf<DisplayItem>()
+            var inserted = false
+            for (m in messages) {
+                if (!inserted && m.id > unreadDividerId) {
+                    items += DisplayItem.UnreadDivider
+                    inserted = true
+                }
+                items += DisplayItem.Message(m)
+            }
+            items
+        }
+    }
     // 0.2.4：顶栏信息（头像/type/成员数）与置顶消息，进对话时一次取好。
     var headerItem by remember { mutableStateOf<ChatItem?>(null) }
     var memberCount by remember { mutableStateOf(0) }
@@ -225,6 +255,10 @@ fun ChatScreen(
 
     LaunchedEffect(chatId) {
         repository.openChat(chatId)
+        // 0.2.14：先取未读水位（GetChat 的 lastReadInboxMessageId），再 markChatRead——
+        // 反过来水位变最新，分割线没处放。取完立刻记 dividerLoaded，首次滚动等它。
+        unreadDividerId = repository.loadUnreadDividerId(chatId)
+        dividerLoaded = true
         repository.loadHistory(chatId)
         repository.loadReadState(chatId)
         repository.markChatRead(chatId)
@@ -247,7 +281,11 @@ fun ChatScreen(
     // 最多翻 6 页，到头或 6 页都没找到就停。
     val scrollToMessage: (Long) -> Unit = { targetId ->
         scope.launch {
-            fun indexOf(id: Long) = messages.indexOfFirst { it.id == id }
+            // 0.2.14：按 displayItems 的下标滚（列表里插了未读分割线，messages 的
+            // 下标会偏一位），没加载就向上翻页找，最多翻 6 页。
+            fun indexOf(id: Long) = displayItems.indexOfFirst {
+                it is DisplayItem.Message && it.message.id == id
+            }
             var idx = indexOf(targetId)
             var tries = 0
             while (idx < 0 && tries < 6 && !repository.isHistoryExhausted(chatId)) {
@@ -266,11 +304,24 @@ fun ChatScreen(
     LaunchedEffect(lastIncomingId) {
         if (lastIncomingId != null) repository.markChatRead(chatId)
     }
-    // 只在最新一条消息的 id 变化时滚到底部（新消息到达/刚打开）。
-    // 上滑分页 prepend 旧消息时最新 id 不变，不把用户拽到底部。
+    // 0.2.14：首次打开——有未读分割线就滚到它（让他一眼看到未读从哪开始），
+    // 没分割线滚到底；之后新消息到达再滚到底。等 dividerLoaded 先到手，
+    // 避免水位还没回来就先滚到底、分割线白插了。上滑分页 prepend 旧消息时
+    // 最新 id 不变，不把用户拽到底部。
     val lastMessageId = messages.lastOrNull()?.id
-    LaunchedEffect(lastMessageId) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+    LaunchedEffect(lastMessageId, dividerLoaded) {
+        if (messages.isEmpty() || !dividerLoaded) return@LaunchedEffect
+        if (!initialScrollDone) {
+            val dividerIndex = displayItems.indexOfFirst { it is DisplayItem.UnreadDivider }
+            if (dividerIndex >= 0) {
+                listState.scrollToItem(dividerIndex)
+            } else {
+                listState.scrollToItem(displayItems.size - 1)
+            }
+            initialScrollDone = true
+        } else {
+            listState.animateScrollToItem(displayItems.size - 1)
+        }
     }
     // 滑到顶部加载更多旧消息。只盯 firstVisibleItemIndex：翻页后它仍是 0，
     // effect 不重跑，不会一页接一页连锁拉；loadingMoreIds 守卫防重复触发，
@@ -365,7 +416,8 @@ fun ChatScreen(
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().chatBackground(background).imePadding(),
+        // 0.2.14：动态壁纸（科幻图才动，倾斜+滚动视差；动画总开关/省电关了就不动）。
+        modifier = Modifier.fillMaxSize().chatBackgroundMoving(background, listState, animEnabled).imePadding(),
         containerColor = Color.Transparent,
         topBar = {
             // 0.2.3：顶栏透明，露出聊天背景——整屏一个色，别像 0.2.2 那样顶上一块纯黑。
@@ -400,14 +452,16 @@ fun ChatScreen(
                                     ChatType.Group -> {
                                         val online = onlineMemberCounts[chatId]
                                         when {
+                                            // 0.2.14：成员数走官方紧缩格式（93.3K 式）。
                                             memberCount > 0 && online != null ->
-                                                "$memberCount 位成员，$online 人在线"
-                                            memberCount > 0 -> "$memberCount 位成员"
+                                                "${formatShortNumber(memberCount)} 位成员，${formatShortNumber(online)} 人在线"
+                                            memberCount > 0 -> "${formatShortNumber(memberCount)} 位成员"
                                             else -> null
                                         }
                                     }
                                     ChatType.Channel -> {
-                                        if (memberCount > 0) "$memberCount 位订阅者" else null
+                                        // 0.2.14：订阅数走官方紧缩格式（93.3K 式）。
+                                        if (memberCount > 0) "${formatShortNumber(memberCount)} 位订阅者" else null
                                     }
                                     else -> null
                                 }
@@ -691,10 +745,30 @@ fun ChatScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                itemsIndexed(displayItems, key = { _, item ->
+                    when (item) {
+                        is DisplayItem.Message -> item.message.id
+                        DisplayItem.UnreadDivider -> -1L
+                    }
+                }) { index, item ->
+                    if (item is DisplayItem.UnreadDivider) {
+                        // 0.2.14：未读分割线（全宽一行，插在第一条未读消息之前）。
+                        UnreadDivider()
+                        return@itemsIndexed
+                    }
+                    val message = (item as DisplayItem.Message).message
                     // 同一天的第一条消息前放一个日期胶囊（今天/昨天/月日/年月日）。
-                    val showDate = index == 0 ||
-                        messageDateKey(message.time) != messageDateKey(messages[index - 1].time)
+                    // 前一条按“上一条消息”算——分割线不算消息，往前再取一条。
+                    val prevMessage: ChatMessage? = when {
+                        index == 0 -> null
+                        displayItems[index - 1] is DisplayItem.Message ->
+                            (displayItems[index - 1] as DisplayItem.Message).message
+                        index >= 2 ->
+                            (displayItems[index - 2] as? DisplayItem.Message)?.message
+                        else -> null
+                    }
+                    val showDate = prevMessage == null ||
+                        messageDateKey(message.time) != messageDateKey(prevMessage.time)
                     // 引用原消息：先找已加载的，没有就按 id 补查一次（缓存进 quotedCache）。
                     val quotedFromList = if (message.replyToMessageId != 0L) {
                         messages.firstOrNull { it.id == message.replyToMessageId }
@@ -761,6 +835,8 @@ fun ChatScreen(
                                             }
                                         },
                                         onOpenThread = { threadMessage = it },
+                                        // 0.2.14：评论行右侧分享按钮——走已有的转发选择器。
+                                        onShare = { forwardMessage = it },
                                         photoMessages = photoMessages,
                                         bubbleRadius = bubbleRadius,
                                         pureBlack = pureBlack,
@@ -783,6 +859,8 @@ fun ChatScreen(
                                     }
                                 },
                                 onOpenThread = { threadMessage = it },
+                                // 0.2.14：评论行右侧分享按钮——走已有的转发选择器。
+                                onShare = { forwardMessage = it },
                                 photoMessages = photoMessages,
                                 bubbleRadius = bubbleRadius,
                                 pureBlack = pureBlack,
@@ -1128,6 +1206,40 @@ private fun DateSeparator(label: String) {
 }
 
 /**
+ * 未读分割线（0.2.14，照官方 ChatUnreadCell.java 移植）：
+ * 全宽 32dp 的一行、强调色 12% 的底带、居中加粗 14sp“未读消息”、右侧下箭头。
+ * 插在第一条未读消息之前（ChatActivity 里以虚拟消息对象插在首条未读之前，
+ * 这里用 DisplayItem.UnreadDivider 同样做法）。不是分隔线组件，是列表里的一项，
+ * 所以左右留边与消息列一致（contentPadding 已给）。
+ */
+@Composable
+private fun UnreadDivider() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = "未读消息",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        Icon(
+            imageVector = Icons.Default.KeyboardArrowDown,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/**
  * 置顶消息栏（0.2.4，官方样式）：顶栏下面一条，左侧竖线 + “置顶消息”标题 +
  * 内容预览，点它跳到那条消息。
  */
@@ -1270,6 +1382,8 @@ private fun MessageBubble(
     onQuoteClick: (() -> Unit)? = null,
     repository: ChatRepository? = null,
     onOpenThread: ((ChatMessage) -> Unit)? = null,
+    // 0.2.14：评论行右侧分享按钮（频道帖子才传，点开转发选择器）。
+    onShare: ((ChatMessage) -> Unit)? = null,
     photoMessages: List<ChatMessage> = emptyList(),
     bubbleRadius: Int = 16,
     // 0.2.8：纯黑主题——对方气泡用提亮的 #25364A（#182533 在纯黑底上太暗），
@@ -1304,6 +1418,16 @@ private fun MessageBubble(
     val targetLang by settings.translateTargetLang.collectAsState()
     val showTranslateButton = message.photoFileId == 0 &&
         translationState.canTranslate(translateEnabled)
+
+    // 0.2.14：大图预览（官方样式）——showLargeMedia 且有图时，大图放正文下方
+    // （全宽、按原图比例、高 ≤280dp），时间戳+浏览数不 inline，改放气泡底部一行。
+    // 只对纯文本消息生效（图片/视频消息本身已有图，不再叠一张大图）。
+    val preview = message.linkPreview
+    val isTextMessage = message.photoFileId == 0 && message.videoFileId == 0 &&
+        message.animationFileId == 0 && message.stickerFileId == 0 &&
+        message.voiceDurationSec <= 0
+    val largePreview = isTextMessage && preview != null &&
+        preview.showLargeMedia && preview.thumbFileId != 0
 
     // 0.2.3：气泡最宽从 75% 收到 65%，按内容收紧，不再通栏宽。
     // 0.2.6：又放宽到 85%（照官方——官方的长消息气泡几乎占满宽），
@@ -1427,6 +1551,8 @@ private fun MessageBubble(
                     } else {
                         // 0.2.3：时间戳 inline——跟在正文最后一行末尾，不单独占一行。
                         // 内容右侧预留时间戳宽度，时间戳行贴在 Box 右下角。
+                        // 0.2.14：大图预览时不预留也不 inline——时间戳+浏览数改放
+                        // 气泡底部一行（ReactionsRow 的 footer），和官方一样。
                         Box {
                             MessageTextWithTranslation(
                                 state = translationState,
@@ -1438,37 +1564,42 @@ private fun MessageBubble(
                                     MaterialTheme.colorScheme.primary
                                 },
                                 modifier = Modifier.padding(
-                                    end = timeReserveWidth(own, message.viewCount > 0),
+                                    end = if (largePreview) {
+                                        0.dp
+                                    } else {
+                                        timeReserveWidth(own, message.viewCount > 0)
+                                    },
                                 ),
                             )
-                            Row(
-                                modifier = Modifier.align(Alignment.BottomEnd),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                // 0.2.4：浏览数（👁 158）显示在时间戳旁边。
-                                if (message.viewCount > 0) {
-                                    ViewCount(viewCount = message.viewCount, color = bubbleSecondary)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                }
-                                Text(
-                                    text = formatMessageTime(message.time),
-                                    style = ChatTimeStyle,
-                                    color = bubbleSecondary,
-                                )
-                                if (own) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
-                                        contentDescription = if (isRead) "已读" else "已发送",
-                                        tint = bubbleSecondary,
-                                        modifier = Modifier.size(16.dp),
+                            if (!largePreview) {
+                                Row(
+                                    modifier = Modifier.align(Alignment.BottomEnd),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    // 0.2.4：浏览数（👁 158）显示在时间戳旁边。
+                                    if (message.viewCount > 0) {
+                                        ViewCount(viewCount = message.viewCount, color = bubbleSecondary)
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                    }
+                                    Text(
+                                        text = formatMessageTime(message.time),
+                                        style = ChatTimeStyle,
+                                        color = bubbleSecondary,
                                     )
+                                    if (own) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
+                                            contentDescription = if (isRead) "已读" else "已发送",
+                                            tint = bubbleSecondary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                     // 0.2.7：链接预览卡片（带链接的消息下面，官方同款；只有文本消息有预览）。
-                    val preview = message.linkPreview
                     if (preview != null) {
                         LinkPreviewCard(
                             preview = preview,
@@ -1478,19 +1609,35 @@ private fun MessageBubble(
                         )
                     }
                     // 0.2.7：表情回应行（点表情切换自己的回应，+ 号打开选择器）。
-                    if (message.reactions.isNotEmpty()) {
+                    // 0.2.14：大图预览时时间戳+浏览数放这行右端（footer），没回应也
+                    // 显示这行（只放时间戳+浏览数），和官方一样。
+                    if (message.reactions.isNotEmpty() || largePreview) {
                         ReactionsRow(
                             message = message,
                             repository = repository,
                             bubbleSecondary = bubbleSecondary,
+                            footer = if (largePreview) {
+                                {
+                                    BubbleFooterContent(
+                                        message = message,
+                                        own = own,
+                                        isRead = isRead,
+                                        color = bubbleSecondary,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                         )
                     }
                     // 0.2.7：频道帖子评论行（点进讨论串）。
                     if (message.isChannelPost && message.replyCount > 0) {
                         CommentsRow(
                             message = message,
+                            repository = repository,
                             bubbleSecondary = bubbleSecondary,
                             onClick = { onOpenThread?.invoke(message) },
+                            onShare = onShare?.let { share -> { share(message) } },
                         )
                     }
                 }
@@ -1516,7 +1663,7 @@ private fun MessageBubble(
     }
 }
 
-/** 浏览数（0.2.4，官方样式）：👁 158，跟在时间戳旁边。 */
+/** 浏览数（0.2.4，官方样式）：👁 158，跟在时间戳旁边。0.2.14：数字走官方紧缩格式（55.1K 式）。 */
 @Composable
 private fun ViewCount(viewCount: Int, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1528,10 +1675,44 @@ private fun ViewCount(viewCount: Int, color: Color) {
         )
         Spacer(modifier = Modifier.width(2.dp))
         Text(
-            text = viewCount.toString(),
+            text = formatShortNumber(viewCount),
             style = ChatTimeStyle,
             color = color,
         )
+    }
+}
+
+/**
+ * 气泡底部的时间戳块（0.2.14）：浏览数 + 时间 + 已读双勾。
+ * 大图预览时放回应行右端；媒体消息放气泡内右下角单独一行（BubbleTimestampRow），
+ * 两处共用这一份，别各写一套。
+ */
+@Composable
+private fun BubbleFooterContent(
+    message: ChatMessage,
+    own: Boolean,
+    isRead: Boolean,
+    color: Color,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (message.viewCount > 0) {
+            ViewCount(viewCount = message.viewCount, color = color)
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        Text(
+            text = formatMessageTime(message.time),
+            style = ChatTimeStyle,
+            color = color,
+        )
+        if (own) {
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
+                contentDescription = if (isRead) "已读" else "已发送",
+                tint = color,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 
@@ -1551,24 +1732,7 @@ private fun BubbleTimestampRow(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (message.viewCount > 0) {
-            ViewCount(viewCount = message.viewCount, color = color)
-            Spacer(modifier = Modifier.width(4.dp))
-        }
-        Text(
-            text = formatMessageTime(message.time),
-            style = ChatTimeStyle,
-            color = color,
-        )
-        if (own) {
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                imageVector = if (isRead) Icons.Default.DoneAll else Icons.Default.Done,
-                contentDescription = if (isRead) "已读" else "已发送",
-                tint = color,
-                modifier = Modifier.size(16.dp),
-            )
-        }
+        BubbleFooterContent(message = message, own = own, isRead = isRead, color = color)
     }
 }
 
@@ -1883,6 +2047,39 @@ private fun isSameDay(a: Calendar, b: Calendar): Boolean =
     a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
         a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
 
+/**
+ * 数字紧缩格式（0.2.14，照官方 Telegram Android 的 LocaleController.formatShortNumber
+ * 移植，/tmp/tg-ref/LocaleController.java 约 3000 行附近；ChatMessageCell 用它显示
+ * 浏览数与评论数，频道顶栏用它显示订阅数）。
+ * 规则：<1000 原样；≥1000 除以 1000 保留一位小数（55100 → "55.1K"、
+ * 20920 → "20.9K"、93377 → "93.3K"），≥1,000,000 除以一百万（"1.2M"）。
+ * 小数部分为 0 时不带小数（1000 → "1K"）。负数按 0 算。
+ */
+private fun formatShortNumber(number: Int): String {
+    if (number < 1000) return number.toString()
+    val value: Double
+    val suffix: String
+    if (number < 1_000_000) {
+        value = number / 1000.0
+        suffix = "K"
+    } else {
+        value = number / 1_000_000.0
+        suffix = "M"
+    }
+    val rounded = (value * 10).toInt() / 10.0
+    return if (rounded == rounded.toInt().toDouble()) {
+        "${rounded.toInt()}$suffix"
+    } else {
+        "$rounded$suffix"
+    }
+}
+
+/** 对话列表项：一条消息，或未读分割线（0.2.14，插在第一条未读消息之前）。 */
+private sealed interface DisplayItem {
+    data class Message(val message: ChatMessage) : DisplayItem
+    data object UnreadDivider : DisplayItem
+}
+
 // ================================================================== 0.2.7 新增
 
 /**
@@ -1891,6 +2088,10 @@ private fun isSameDay(a: Calendar, b: Calendar): Boolean =
  * 点卡片走 LocalUriHandler 打开链接（按“应用内浏览器”开关）。
  * 预览是 TDLib 随消息给的（MessageText.linkPreview），不是现查的；
  * TDLib 没给预览的链接只显示裸链接，不做假卡片。
+ * 0.2.14（照官方 ChatMessageCell）：卡片左侧加 3dp 强调色竖条；
+ * showLargeMedia 且有图时大图放正文下方（全宽、按原图比例、高 ≤280dp、
+ * 圆角 10dp），showMediaAboveDescription 时放描述上面、否则放描述下面；
+ * 其余情况保持右边 56dp 小缩略图。
  */
 @Composable
 private fun LinkPreviewCard(
@@ -1918,6 +2119,70 @@ private fun LinkPreviewCard(
             }
         }
     }
+    // 大图分支：服务端让大图展示（showLargeMedia）且图已到手。
+    val largeMedia = preview.showLargeMedia && thumbBitmap != null
+    val headContent: @Composable () -> Unit = {
+        if (preview.siteName.isNotEmpty()) {
+            Text(
+                text = preview.siteName,
+                style = ChatTimeStyle,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (preview.title.isNotEmpty()) {
+            Text(
+                text = preview.title,
+                style = ChatSenderNameStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    val descriptionContent: @Composable () -> Unit = {
+        if (preview.description.isNotEmpty()) {
+            Text(
+                text = preview.description,
+                style = ChatQuotePreviewStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (preview.siteName.isEmpty() && preview.title.isEmpty() &&
+            preview.description.isEmpty()
+        ) {
+            Text(
+                text = preview.url,
+                style = ChatQuotePreviewStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    val largeImage: @Composable () -> Unit = {
+        val bitmap = thumbBitmap
+        if (bitmap != null) {
+            // 按原图比例（取的那个尺寸的宽高，未知按 16:9），高封顶 280dp。
+            val ratio = if (preview.thumbWidth > 0 && preview.thumbHeight > 0) {
+                preview.thumbWidth.toFloat() / preview.thumbHeight
+            } else {
+                16f / 9f
+            }
+            androidx.compose.foundation.Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "预览图",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .aspectRatio(ratio)
+                    .heightIn(max = 280.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+                contentScale = ContentScale.Crop,
+            )
+        }
+    }
     Surface(
         color = if (isDark) {
             Color.White.copy(alpha = 0.10f)
@@ -1929,59 +2194,43 @@ private fun LinkPreviewCard(
             .padding(top = 6.dp)
             .clickable { uriHandler.openUri(preview.url) },
     ) {
-        Row(
-            modifier = Modifier.padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                if (preview.siteName.isNotEmpty()) {
-                    Text(
-                        text = preview.siteName,
-                        style = ChatTimeStyle,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+            // 左侧 3dp 强调色竖条（官方样式，Surface 会按圆角裁掉它两端）。
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            if (largeMedia) {
+                Column(modifier = Modifier.weight(1f).padding(8.dp)) {
+                    headContent()
+                    if (preview.showMediaAboveDescription) largeImage()
+                    descriptionContent()
+                    if (!preview.showMediaAboveDescription) largeImage()
                 }
-                if (preview.title.isNotEmpty()) {
-                    Text(
-                        text = preview.title,
-                        style = ChatSenderNameStyle,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (preview.description.isNotEmpty()) {
-                    Text(
-                        text = preview.description,
-                        style = ChatQuotePreviewStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (preview.siteName.isEmpty() && preview.title.isEmpty() &&
-                    preview.description.isEmpty()
+            } else {
+                Row(
+                    modifier = Modifier.weight(1f).padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = preview.url,
-                        style = ChatQuotePreviewStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        headContent()
+                        descriptionContent()
+                    }
+                    val bitmap = thumbBitmap
+                    if (bitmap != null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        androidx.compose.foundation.Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = "预览图",
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
                 }
-            }
-            val bitmap = thumbBitmap
-            if (bitmap != null) {
-                Spacer(modifier = Modifier.width(8.dp))
-                androidx.compose.foundation.Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "预览图",
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(8.dp)),
-                    contentScale = ContentScale.Crop,
-                )
             }
         }
     }
@@ -1991,12 +2240,15 @@ private fun LinkPreviewCard(
  * 表情回应行（0.2.7，官方样式）：表情 + 数量，点自己点过的取消、点别人的加上；
  * 末尾 + 号打开选择器（GetMessageAvailableReactions 取可选表情）。
  * 点完不本地改数——等 TDLib 推 UpdateMessageInteractionInfo 回来刷新。
+ * 0.2.14：footer（大图预览时用）——放行右端的时间戳块（浏览数 + 时间 + 已读勾），
+ * 和官方一样；没回应也显示这行（只放时间戳块）。
  */
 @Composable
 private fun ReactionsRow(
     message: ChatMessage,
     repository: ChatRepository?,
     bubbleSecondary: Color,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var showPicker by remember { mutableStateOf(false) }
@@ -2008,9 +2260,12 @@ private fun ReactionsRow(
         }
     }
 
+    // 0.2.14：footer 在行右端（回应 pills 在左、时间戳在右），行须占满气泡宽，
+    // 否则 weight Spacer 拿不到剩余空间、footer 贴不到右边缘。
     Row(
-        modifier = Modifier.padding(top = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         for (reaction in message.reactions) {
             Surface(
@@ -2059,6 +2314,11 @@ private fun ReactionsRow(
                 )
             }
         }
+        // 0.2.14：大图预览的时间戳块放行右端（回应 pills 在左，时间戳在右）。
+        if (footer != null) {
+            Spacer(modifier = Modifier.weight(1f))
+            footer()
+        }
     }
 
     if (showPicker) {
@@ -2101,36 +2361,135 @@ private fun ReactionsRow(
     }
 }
 
-/** 频道帖子评论行（0.2.7，官方样式）：“N 条评论 · 留言”，点进讨论串。 */
+/**
+ * 频道帖子评论行（0.2.7，官方样式）：“N 条评论 · 留言”，点进讨论串。
+ * 0.2.14（照官方截图）：左半 = 最近 3 个回帖人的头像叠堆 + “N 条评论”（紧缩格式）
+ * + “留言” + chevron，点进讨论串；右侧分享按钮（点开转发选择器），和评论区点按分开。
+ * 头像拿不到（没头像/没下到）回落评论图标。
+ */
 @Composable
 private fun CommentsRow(
     message: ChatMessage,
+    repository: ChatRepository?,
     bubbleSecondary: Color,
     onClick: () -> Unit,
+    onShare: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
-            .padding(top = 6.dp)
-            .clickable(onClick = onClick),
+            .fillMaxWidth()
+            .padding(top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onClick),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ReplierAvatarStack(message = message, repository = repository)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "${formatShortNumber(message.replyCount)} 条评论",
+                style = ChatTimeStyle,
+                color = bubbleSecondary,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "留言",
+                style = ChatTimeStyle,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        // 右侧分享按钮（点开转发选择器），和评论区点按分开。
+        if (onShare != null) {
+            IconButton(
+                onClick = onShare,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Share,
+                    contentDescription = "分享",
+                    tint = bubbleSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 最近 3 个回帖人的头像叠堆（0.2.14，replyInfo.recentReplierIds 前 3 个）。 */
+@Composable
+private fun ReplierAvatarStack(
+    message: ChatMessage,
+    repository: ChatRepository?,
+) {
+    val replierIds = message.recentReplierUserIds.take(3)
+    if (replierIds.isEmpty() || repository == null) {
+        // 没有回帖人（或拿不到仓库）回落评论图标。
         Icon(
             imageVector = Icons.Default.Comment,
             contentDescription = null,
-            tint = bubbleSecondary,
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
             modifier = Modifier.size(16.dp),
         )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = "${message.replyCount} 条评论",
-            style = ChatTimeStyle,
-            color = bubbleSecondary,
+        return
+    }
+    // 每个头像 20dp，相邻重叠 6dp（间距 14dp），固定宽不撑布局。
+    Box(
+        modifier = Modifier
+            .width((20 + (replierIds.size - 1) * 14).dp)
+            .height(20.dp),
+    ) {
+        for ((index, userId) in replierIds.withIndex()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = (index * 14).dp),
+            ) {
+                ReplierAvatar(userId = userId, repository = repository)
+            }
+        }
+    }
+}
+
+/** 一个回帖人的头像（0.2.14）：GetUser 取小头像下载显示，没头像/失败显示灰色占位圆。 */
+@Composable
+private fun ReplierAvatar(userId: Long, repository: ChatRepository) {
+    var bitmap by remember(userId) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+    LaunchedEffect(userId) {
+        val file = repository.userAvatarFile(userId)
+        bitmap = withContext(Dispatchers.IO) {
+            file?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        }
+    }
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = "留言",
-            style = ChatTimeStyle,
-            color = MaterialTheme.colorScheme.primary,
+    } else {
+        // 头像还没下到：灰色占位圆（别留空白）。
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
+                .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
         )
     }
 }
@@ -2161,6 +2520,10 @@ private fun ThreadScreen(
     // 0.2.8：纯黑主题透传给气泡（和主对话页一致）。
     val themeMode by settings.themeMode.collectAsState()
     val pureBlack = themeMode == "pureblack"
+    // 0.2.14：动态壁纸开关（和主对话页一致：动画总开关 + 省电模式视为关）。
+    val animationsEnabled by settings.animationsEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val animEnabled = animationsEnabled && !powerSaver
     val messages by repository.messagesFor(chatId).collectAsState()
     var loaded by remember { mutableStateOf<List<ChatMessage>?>(null) }
     var input by remember { mutableStateOf("") }
@@ -2187,7 +2550,8 @@ private fun ThreadScreen(
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().chatBackground(background).imePadding(),
+        // 0.2.14：动态壁纸（科幻图才动，倾斜+滚动视差；动画总开关/省电关了就不动）。
+        modifier = Modifier.fillMaxSize().chatBackgroundMoving(background, listState, animEnabled).imePadding(),
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
@@ -2502,10 +2866,11 @@ private fun ChannelInfoScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
+                // 0.2.14：订阅数/成员数走官方紧缩格式（93.3K 式）。
                 text = when {
-                    isChannel && memberCount > 0 -> "频道 · $memberCount 位订阅者"
+                    isChannel && memberCount > 0 -> "频道 · ${formatShortNumber(memberCount)} 位订阅者"
                     isChannel -> "频道"
-                    memberCount > 0 -> "群组 · $memberCount 位成员"
+                    memberCount > 0 -> "群组 · ${formatShortNumber(memberCount)} 位成员"
                     else -> "群组"
                 },
                 style = MaterialTheme.typography.bodyMedium,

@@ -99,6 +99,9 @@ data class ChatMessage(
     val reactions: List<MessageReactionData> = emptyList(),
     /** 评论/回复数（interactionInfo.replyInfo.replyCount，0.2.7）：频道消息用。 */
     val replyCount: Int = 0,
+    /** 评论者的 userId（interactionInfo.replyInfo.recentReplierIds 里 MessageSenderUser 的部分，
+     * 0.2.14：评论行头像叠堆用；最多取前 3 个）。 */
+    val recentReplierUserIds: List<Long> = emptyList(),
     /** 是不是频道帖子（msg.isChannelPost，0.2.7）：频道帖子才显示评论行。 */
     val isChannelPost: Boolean = false,
     /** 翻译模块填：自动翻译后的文本，null 表示未翻译/翻译失败。 */
@@ -126,6 +129,16 @@ data class LinkPreviewData(
     val description: String,
     /** 预览缩略图 file id（LinkPreviewTypePhoto/Video 里取最大尺寸），0 表示没有图。 */
     val thumbFileId: Int = 0,
+    /** 0.2.14：服务端让不让显示大图（TdApi.LinkPreview.showLargeMedia）。
+     * 官方逻辑（ChatMessageCell.isSmallImageLinkPreviewType + force_large/small_media）：
+     * 默认有图就大图展示（全宽放正文下方），只有小图类型（app/profile/article/telegram_*）
+     * 才缩右边小图；TDLib 把服务端这个判断收敛成 showLargeMedia，直接照它做。 */
+    val showLargeMedia: Boolean = false,
+    /** 0.2.14：大图放描述上面还是下面（TdApi.LinkPreview.showMediaAboveDescription）。 */
+    val showMediaAboveDescription: Boolean = false,
+    /** 0.2.14：大图宽高（取的那个尺寸的原值，算显示比例用；0 表示未知，按 16:9）。 */
+    val thumbWidth: Int = 0,
+    val thumbHeight: Int = 0,
 )
 
 /** 一条表情回应（0.2.7）：表情 + 数量 + 是不是我点的。 */

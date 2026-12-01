@@ -1,5 +1,6 @@
 package com.chan.telepilot.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -29,7 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
@@ -88,13 +92,15 @@ fun ChatSettingsPage(
                     else -> "关闭后跟随系统"
                 },
                 onClick = {
-                    settings.setThemeMode(if (nightMode) "system" else "dark")
+                    // 0.2.14：走 applyThemeMode——切夜间模式也按“选主题时同时换壁纸”
+                    // 开关换配套壁纸（切到纯黑配纯黑壁纸，切回日间配当前强调色的那张）。
+                    settings.applyThemeMode(if (nightMode) "system" else "dark")
                 },
                 trailing = {
                     Switch(
                         checked = nightMode,
                         onCheckedChange = { on ->
-                            settings.setThemeMode(if (on) "dark" else "system")
+                            settings.applyThemeMode(if (on) "dark" else "system")
                         },
                     )
                 },
@@ -122,6 +128,9 @@ fun ChatSettingsPage(
         }
         Spacer(modifier = Modifier.height(24.dp))
         // ---- 0.2.7：主题颜色（五档强调色，点了真改主题）----
+        // 0.2.14：每档下面加它配的壁纸缩略图（主题配壁纸，见 ThemeWallpaper），
+        // 点圆圈或缩略图都换颜色 + 配套壁纸；不想一起换壁纸，去主题设置里关
+        // “选主题时同时换壁纸”。
         val accentKey by settings.accentColor.collectAsState()
         SettingsGroup(title = "主题颜色") {
             Row(
@@ -130,39 +139,65 @@ fun ChatSettingsPage(
             ) {
                 for (option in AccentColors.options) {
                     val selected = accentKey == option.key
-                    Box(
-                        modifier = Modifier.size(40.dp)
-                            .clip(CircleShape)
-                            .background(option.color)
-                            .then(
-                                if (selected) {
-                                    Modifier.border(
-                                        2.dp,
-                                        MaterialTheme.colorScheme.onSurface,
-                                        CircleShape,
-                                    )
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .clickable { settings.setAccentColor(option.key) },
-                        contentAlignment = Alignment.Center,
+                    val wallpaperRes = ThemeWallpaper.accentWallpaper[option.key]
+                        ?.let { builtinResId(it.removePrefix("builtin:")) } ?: 0
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { settings.applyAccentColor(option.key) },
                     ) {
-                        if (selected) {
-                            Text(
-                                text = "✓",
-                                color = androidx.compose.ui.graphics.Color.White,
-                                style = MaterialTheme.typography.titleMedium,
+                        Box(
+                            modifier = Modifier.size(40.dp)
+                                .clip(CircleShape)
+                                .background(option.color)
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(
+                                            2.dp,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            CircleShape,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) {
+                                Text(
+                                    text = "✓",
+                                    color = androidx.compose.ui.graphics.Color.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                        }
+                        if (wallpaperRes != 0) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Image(
+                                painter = painterResource(wallpaperRes),
+                                contentDescription = "${option.label}配套壁纸",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(40.dp, 60.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outline
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                    ),
                             )
                         }
                     }
                 }
             }
             Text(
-                text = "当前：${AccentColors.options.firstOrNull { it.key == accentKey }?.label ?: "蓝"}",
+                text = "当前：${AccentColors.options.firstOrNull { it.key == accentKey }?.label ?: "蓝"}；选颜色会同时换上配套壁纸，只想换颜色，在主题设置里关掉“选主题时同时换壁纸”。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, bottom = 12.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             )
         }
         Spacer(modifier = Modifier.height(24.dp))

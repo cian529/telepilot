@@ -130,6 +130,17 @@ class SettingsStore(context: Context) {
     val accentColor: StateFlow<String> = _accentColor.asStateFlow()
     fun setAccentColor(color: String) = putString("accent_color", color, _accentColor)
 
+    /**
+     * 0.2.14：选主题/主题颜色时同时换配套壁纸（默认开）。
+     * 关了只换颜色，壁纸不动——这是“只换颜色、不换壁纸”的办法，主题页有开关。
+     * 配对关系见 ChatBackground.kt 的 ThemeWallpaper（TDLib ThemeSettings.background
+     * 的本地版：主题自带一张壁纸，javap 核过 1.8.71 的 ThemeSettings 确实有 background 字段）。
+     */
+    private val _themeFollowWallpaper = booleanFlow("theme_follow_wallpaper", true)
+    val themeFollowWallpaper: StateFlow<Boolean> = _themeFollowWallpaper.asStateFlow()
+    fun setThemeFollowWallpaper(value: Boolean) =
+        putBoolean("theme_follow_wallpaper", value, _themeFollowWallpaper)
+
     /** 消息气泡圆角（dp，默认 16，可调 4~24，聊天设置滑条改，改了立刻生效）。 */
     private val _bubbleRadius = intFlow("bubble_radius", 16)
     val bubbleRadius: StateFlow<Int> = _bubbleRadius.asStateFlow()
