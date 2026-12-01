@@ -276,6 +276,11 @@ class FreeTranslator(private val apiKeyProvider: () -> String = { "" }) : Transl
  *   宁可多翻；只有看着像英文的才跳过。
  * - 目标 zh-CN/ja 时中英混合消息旧门整条跳过：现在拉丁字母占比够大
  *   （≥8 个且 ≥25%）就翻。
+ * 0.2.24：zh 分支删掉 isSubstantialLatin——中文群聊的消息常带英文词、
+ * 链接、App 名，拉丁字母很容易 ≥8 个且 ≥25%，整条中文消息被当成
+ * “中英混合”拿去翻了（用户原话“中文不要翻译”）。改完后含 CJK 且无
+ * 假名/谚文/西里尔/阿拉伯/其他字母脚本的消息一律跳过；纯外文、日文
+ * （有假名）、韩文、俄文等照旧翻。ja 分支的中日混合规则没动。
  * 启发式仍可能误判，误判方向是多翻（译文与原文相同也无害）；手动“翻译”
  * 按钮仍可翻任何消息，不走这道门。
  *
@@ -293,9 +298,13 @@ fun translationSkipReason(text: String, targetLang: String): String? {
     if (p.totalLetters == 0) return "no-letters"
     val needs = when {
         target.startsWith("zh") -> {
-            // 日/韩/俄/阿/其他字母脚本翻；纯中文系只在拉丁文占比够大时翻（中英混合）。
+            // 0.2.24：含 CJK 的消息一律不翻——中文群聊的消息常带英文词、链接、
+            // App 名，拉丁字母很容易 ≥8 个且 ≥25%，整条中文消息会被当成
+            // “中英混合”拿去翻（用户原话“中文不要翻译”）。只翻纯外文
+            // （无 CJK）与日/韩/俄/阿/其他字母脚本；hasKana 在先，带假名的
+            // 日文（含汉字）照旧翻。
             p.hasKana || p.hasHangul || p.hasCyrillic || p.hasArabic || p.otherLetters > 0 ||
-                !p.hasCjk || isSubstantialLatin(p)
+                !p.hasCjk
         }
         target.startsWith("en") -> {
             // 非拉丁脚本翻；拉丁文看法/德/西/意/葡/荷特征或英文证据。
