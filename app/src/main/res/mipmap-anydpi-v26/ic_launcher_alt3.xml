@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 0.2.15：默认星星图标改成自适应图标——背景层就是占满视口的大球（无黑底），
-     前景只有白星星；启动器无论套圆/方遮罩，看到的都是一颗大球 + 星星。
-     旧版 PNG（mipmap-xxxhdpi/ic_launcher_alt3*.png）已同步重画成同款大球，
-     作 API 26 以下的回落。 -->
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@drawable/ic_launcher_alt3_background" />
-    <foreground android:drawable="@drawable/ic_launcher_alt3_foreground" />
-</adaptive-icon>

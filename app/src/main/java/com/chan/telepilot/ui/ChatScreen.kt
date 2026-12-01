@@ -313,14 +313,20 @@ fun ChatScreen(
         if (messages.isEmpty() || !dividerLoaded) return@LaunchedEffect
         if (!initialScrollDone) {
             val dividerIndex = displayItems.indexOfFirst { it is DisplayItem.UnreadDivider }
-            if (dividerIndex >= 0) {
-                listState.scrollToItem(dividerIndex)
-            } else {
-                listState.scrollToItem(displayItems.size - 1)
+            // 0.2.16：下标必须 >= 0 才能传给 scrollToItem——displayItems 为空时
+            // size - 1 = -1，Compose 直接抛 IllegalArgumentException（真机
+            // 16:33:41 闪退堆栈 ChatScreen.kt:319）。没有未读就滚到底部最后一条；
+            // 列表为空就不滚（没东西可滚）。
+            val targetIndex = if (dividerIndex >= 0) dividerIndex else displayItems.size - 1
+            if (targetIndex >= 0) {
+                listState.scrollToItem(targetIndex)
             }
             initialScrollDone = true
         } else {
-            listState.animateScrollToItem(displayItems.size - 1)
+            val lastIndex = displayItems.size - 1
+            if (lastIndex >= 0) {
+                listState.animateScrollToItem(lastIndex)
+            }
         }
     }
     // 滑到顶部加载更多旧消息。只盯 firstVisibleItemIndex：翻页后它仍是 0，

@@ -10,10 +10,9 @@ import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executors
 
 /**
-* 闪退捕获 + 诊断日志（0.2.15）。
+* 闪退捕获 + 诊断日志（0.2.15；0.2.16 改持久化）。
 *
 * 背景：0.2.14 在真机上出现两次无征兆闪退（聊天列表滚动、从聊天返回列表时
 * 回桌面），代码里没找到确切原因，不许宣称“已修”。这套日志是兜底：
@@ -23,9 +22,14 @@ import java.util.concurrent.Executors
 * 闪退时把时间/版本/线程/异常/全堆栈写进 filesDir/crash-logs/crash-<时间>.txt，
 * 写完必须链回原来的 handler（否则进程挂起不死）；原来没有 handler 时
 * 自己杀进程，不吞异常。
-* - log()：隐私读写等诊断行记进内存环形缓冲（60 行）+ filesDir/diagnostics.txt
-* （文件写在单线程池里，不占主线程；文件超 256KB 时只留最后 200 行）。
-* - latestCrash() / recentDiagnostics() / clearAll() / diagnosticsShareText()：
+* - log()：隐私读写等诊断行记进内存环形缓冲（60 行）+ filesDir/diagnostics.txt。
+* 0.2.16：写文件改同步（原来是单线程池异步写，闪退一来排队的写盘没跑，
+* 记录就丢了——用户 16:33 点隐私“关闭”的读写记录在 16:33:41 闪退后全没了，
+* 诊断页只剩新进程的 1 条）。单行 append 很快，不占主线程多少时间；
+* 文件超 256KB 时只留最后 200 行。
+* - recentDiagnostics()：先读 diagnostics.txt 文件（闪退后重启也能看到旧进程
+* 的记录），文件没有/读不到时退回内存环形缓冲。
+* - latestCrash() / clearAll() / diagnosticsShareText()：
 * 供设置页“诊断日志”行展示、复制、分享、清除。
 */
 object CrashLogger {
@@ -36,7 +40,6 @@ private const val MAX_DIAG_FILE_BYTES = 256 * 1024L
 
 private val lock = Any()
 private val ring = ArrayDeque<String>()
-private val fileWriter = Executors.newSingleThreadExecutor()
 
 @Volatile
 private var appContext: Context? = null
@@ -100,16 +103,14 @@ file.writeText(text)
 Log.d(TAG, "crash written: ${file.name}")
 }
 
-/** 记一行诊断（内存环形缓冲 + diagnostics.txt 文件）。 */
+/** 记一行诊断（内存环形缓冲 + diagnostics.txt 文件，同步写盘）。 */
 fun log(line: String) {
 val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
 val entry = "[$stamp] $line"
 synchronized(lock) {
 ring.addLast(entry)
 while (ring.size > MAX_RING_LINES) ring.removeFirst()
-}
 val ctx = appContext?: return
-fileWriter.execute {
 try {
 val file = File(ctx.filesDir, "diagnostics.txt")
 if (file.exists() && file.length() > MAX_DIAG_FILE_BYTES) {
@@ -144,8 +145,26 @@ val headline = lines.firstOrNull { it.startsWith("异常：")}
 return CrashInfo(file.name, timeText, headline, text)
 }
 
-/** 最近的诊断行（新在后，最多 60 行）。 */
-fun recentDiagnostics(): List<String> = synchronized(lock) { ring.toList()}
+/** 最近的诊断行（新在后，最多 60 行）。先读 diagnostics.txt 文件（闪退后
+ * 重启也能看到旧进程的记录），再并上 install() 之前只进内存没落盘的记录
+ * （极少，按文本去重）；文件没有/读不到时退回内存环形缓冲。 */
+fun recentDiagnostics(): List<String> {
+val ctx = appContext
+if (ctx != null) {
+try {
+val file = File(ctx.filesDir, "diagnostics.txt")
+if (file.exists()) {
+val fromFile = file.readLines().takeLast(MAX_RING_LINES)
+val merged = (fromFile + synchronized(lock) { ring.toList() })
+.distinct().takeLast(MAX_RING_LINES)
+if (merged.isNotEmpty()) return merged
+}
+} catch (_: Exception) {
+// 读文件失败就退回内存。
+}
+}
+return synchronized(lock) { ring.toList() }
+}
 
 /** 清掉全部闪退文件 + 诊断记录。 */
 fun clearAll() {

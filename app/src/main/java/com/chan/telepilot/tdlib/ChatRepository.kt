@@ -22,6 +22,7 @@ import com.chan.telepilot.diagnostics.CrashLogger
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -211,15 +212,23 @@ class ChatRepository(
     private val updatesJob: Job = scope.launch {
         // 0.2.15：单条更新抛异常不能悄悄杀掉整个收集器（SupervisorJob 下只死
         // 这一个协程，更新流断了界面再也不刷新），也不能带崩 App——逐条接住记日志。
+        // 0.2.16：CancellationException 是正常取消（界面销毁/退出登录），不是
+        // 故障——必须原样再抛（否则取消被吞、协程停不掉），也不记进诊断日志
+        // （16:34:56 那条“updates collect died: JobCancellationException”就是
+        // 取消噪音，害用户以为又出问题了）。
         try {
             client.updates.collect { update ->
                 try {
                     onUpdate(update)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.d("ChatRepository", "onUpdate threw: $e")
                     CrashLogger.log("updates onUpdate threw: ${e::class.simpleName}: ${e.message}")
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d("ChatRepository", "updates collect died: $e")
             CrashLogger.log("updates collect died: ${e::class.simpleName}: ${e.message}")
@@ -1317,6 +1326,16 @@ class ChatRepository(
                 // 0.2.8：回应通知设置只有推送、没有 getter，收到就记下来。
                 _reactionNotificationSettings.value = update.notificationSettings
             }
+            is TdApi.UpdateUserPrivacySettingRules -> {
+                // 0.2.16：隐私规则推送——TDLib 的 Get 读的是本地缓存，缓存刷新
+                // 只靠这个推送（或 Set 成功后的回写）。之前 onUpdate 直接忽略它，
+                // 推送到了都不知道。记下来才能判断：Set Ok 后推送到没到、官方改
+                // 了设置后推送到没到。只记类型 + 名单人数，不记具体 id。
+                val settingName = update.setting?.let { it::class.simpleName } ?: "?"
+                val rulesText = privacyRulesText(update.rules)
+                Log.d("ChatRepository", "privacy push $settingName: [$rulesText]")
+                CrashLogger.log("privacy push $settingName: [$rulesText]")
+            }
             else -> { /* 其他更新本模块不关心 */ }
         }
     }
@@ -1603,10 +1622,30 @@ class ChatRepository(
      * AllowAll / AllowContacts / RestrictAll 才对应 all / contacts / nobody；
      * 两条以上有效规则（基线 + 例外名单）一律 custom；规则为空按默认 all。
      */
+
     suspend fun loadPrivacyVisibility(setting: TdApi.UserPrivacySetting): String {
         val mode = loadPrivacyVisibilityFromServer(setting)
         if (mode.isNotEmpty()) updatePrivacyCache(setting, mode)
         return mode
+    }
+
+    /** 规则列表摘要（只记类型名 + 每个带名单规则的人数/群数，不记具体 id），
+     * 供诊断日志比对用（读/推两处共用，格式一致才能对照）。 */
+    private fun privacyRulesText(rules: TdApi.UserPrivacySettingRules?): String {
+        val list = rules?.rules?.toList().orEmpty()
+        return list.joinToString(", ") { rule ->
+            when (rule) {
+                is TdApi.UserPrivacySettingRuleAllowUsers ->
+                    "AllowUsers(${rule.userIds?.size ?: 0})"
+                is TdApi.UserPrivacySettingRuleRestrictUsers ->
+                    "RestrictUsers(${rule.userIds?.size ?: 0})"
+                is TdApi.UserPrivacySettingRuleAllowChatMembers ->
+                    "AllowChatMembers(${rule.chatIds?.size ?: 0})"
+                is TdApi.UserPrivacySettingRuleRestrictChatMembers ->
+                    "RestrictChatMembers(${rule.chatIds?.size ?: 0})"
+                else -> rule::class.simpleName ?: "?"
+            }
+        }
     }
 
     /** 服务端直读（不走缓存；原始规则行记进诊断日志，供根因实证）。 */
@@ -1631,19 +1670,7 @@ class ChatRepository(
         }
         val list = rules.rules?.toList().orEmpty()
         // 只打规则类型名 + 每个带名单规则的人数/群数，不打具体 userId/chatId。
-        val rulesText = list.joinToString(", ") { rule ->
-            when (rule) {
-                is TdApi.UserPrivacySettingRuleAllowUsers ->
-                    "AllowUsers(${rule.userIds?.size ?: 0})"
-                is TdApi.UserPrivacySettingRuleRestrictUsers ->
-                    "RestrictUsers(${rule.userIds?.size ?: 0})"
-                is TdApi.UserPrivacySettingRuleAllowChatMembers ->
-                    "AllowChatMembers(${rule.chatIds?.size ?: 0})"
-                is TdApi.UserPrivacySettingRuleRestrictChatMembers ->
-                    "RestrictChatMembers(${rule.chatIds?.size ?: 0})"
-                else -> rule::class.simpleName ?: "?"
-            }
-        }
+        val rulesText = privacyRulesText(rules)
         Log.d(
             "ChatRepository",
             "loadPrivacyVisibility ${targetSetting::class.simpleName}: [$rulesText]",
@@ -1714,11 +1741,17 @@ class ChatRepository(
         if (result is TdApi.Ok) {
             // 0.2.13：写成功也记一行。重读比对时靠它区分“写成功但服务端没变”
             // （写/读路径之一在撒谎）和“写失败”（下面那行 failed 日志）。
+            // 0.2.16：把实际发出去的规则类型也记下来（之前只记了 intended mode，
+            // 没法实证写路径到底拼了什么）——H1 验证就靠这行。
             Log.d(
                 "ChatRepository",
-                "setPrivacyVisibility ${targetSetting::class.simpleName}: Ok, mode=$mode",
+                "setPrivacyVisibility ${targetSetting::class.simpleName}: Ok, mode=$mode, " +
+                    "rules=[${rule::class.simpleName}]",
             )
-            CrashLogger.log("privacy set ${targetSetting::class.simpleName}: Ok mode=$mode")
+            CrashLogger.log(
+                "privacy set ${targetSetting::class.simpleName}: Ok mode=$mode " +
+                    "rules=[${rule::class.simpleName}]",
+            )
             // 0.2.15：写成功先按新值更新缓存（子页随后的重读比对会再纠正一次，
             // 万一重读超时，列表也不会把刚设好的值丢回旧值）。
             updatePrivacyCache(setting, mode)
@@ -1728,7 +1761,10 @@ class ChatRepository(
         val detail = error?.let { "code=${it.code} message=${it.message}" }
             ?: "timeout/no response"
         Log.d("ChatRepository", "setPrivacyVisibility failed: $detail")
-        CrashLogger.log("privacy set ${targetSetting::class.simpleName} failed: $detail")
+        CrashLogger.log(
+            "privacy set ${targetSetting::class.simpleName} failed: $detail " +
+                "rules=[${rule::class.simpleName}]",
+        )
         return error?.message ?: "未知错误"
     }
 

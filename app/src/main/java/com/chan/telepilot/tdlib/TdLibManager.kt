@@ -6,6 +6,7 @@ import com.chan.telepilot.data.TdLibAccount
 import com.chan.telepilot.diagnostics.CrashLogger
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -168,6 +169,9 @@ class TdLibManager(context: Context) {
                                         update.colors?.toList() ?: emptyList()
                                 }
                             }
+                        } catch (e: CancellationException) {
+                            // 0.2.16：正常取消不记日志、不吞掉。
+                            throw e
                         } catch (e: Exception) {
                             CrashLogger.log(
                                 "TdLibManager updates threw: ${e::class.simpleName}: ${e.message}",

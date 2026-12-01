@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 0.2.15 的自适应图标（大球 + 白星星），0.2.16 起停用、留作回退：
+     MIUI 会给自适应图标套圆角方框遮罩，大球看起来还是方的，默认图标改成
+     本身就是圆形的 legacy PNG（各 mipmap 的 ic_launcher_alt3.png）。
+     若圆形 PNG 在某些启动器下被加白底/仍套框，恢复办法：把本文件改回名
+     ic_launcher_alt3.xml 即可。 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_alt3_background" />
+    <foreground android:drawable="@drawable/ic_launcher_alt3_foreground" />
+</adaptive-icon>
