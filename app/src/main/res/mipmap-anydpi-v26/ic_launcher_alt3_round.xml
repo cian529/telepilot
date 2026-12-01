@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 0.2.19：roundIcon 也用自适应（与 ic_launcher_alt3.xml 同层），圆形启动器下球同样占 78%。 -->
+<!-- 0.2.29：roundIcon 也用自适应（与 ic_launcher_alt3.xml 同层），圆形启动器下
+     纸飞机同样占约六成。 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_alt3_background" />
     <foreground android:drawable="@drawable/ic_launcher_alt3_foreground" />
