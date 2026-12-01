@@ -1015,13 +1015,27 @@ fun ChatScreen(
                     item.message.id <= entryLatestId
             }
         }
-        val jumpButtonVisible by remember(displayItems) {
+        // 0.2.28：isAtBottom 抽成单独的 derivedStateOf——到底判断（最后可见项
+        // 下标 >= size - 2）按钮和“拉到底默认全部已读”两处共用。
+        val isAtBottom by remember(displayItems) {
             derivedStateOf {
                 val lastVisible =
                     listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                val atBottom =
-                    displayItems.isNotEmpty() && lastVisible >= displayItems.size - 2
-                listState.canScrollForward && !atBottom
+                displayItems.isNotEmpty() && lastVisible >= displayItems.size - 2
+            }
+        }
+        val jumpButtonVisible by remember(displayItems) {
+            derivedStateOf { listState.canScrollForward && !isAtBottom }
+        }
+        // 0.2.28：拉到底默认全部已读——0.2.27 的水位只按视口顶边上面那条消息推进，
+        // 拉到底时视口里还看得见的几条未读没被推进去（它们在顶边之下、还没滚过去），
+        // 往回一滚角标又把它们数出来。所以到底时水位直接拉满到 entryLatestId，
+        // 角标归零且不再回来。列表很短、一屏能放下时到底一开始就为真，水位直接
+        // 拉满、角标 0，是对的（都看得见就是都读了）；落在分割线时没到底，
+        // 不会提前清零。
+        LaunchedEffect(isAtBottom) {
+            if (isAtBottom && entryLatestId != 0L && entryLatestId > readUpToId) {
+                readUpToId = entryLatestId
             }
         }
         AnimatedVisibility(
