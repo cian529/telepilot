@@ -92,6 +92,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,7 +129,6 @@ import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.tdlib.Translator
-import com.chan.telepilot.ui.chatBackgroundMoving
 import com.chan.telepilot.ui.theme.BubbleColors
 import com.chan.telepilot.ui.theme.ChatBodyStyle
 import com.chan.telepilot.ui.theme.ChatDateCapsuleStyle
@@ -219,6 +219,10 @@ fun ChatScreen(
     // remember(chatId)：换对话时清掉。首次 messages 非空时记一次，之后不再变——
     // 进对话后新到的消息由 markChatRead 清掉，不算未读。
     var entryLatestId by remember(chatId) { mutableStateOf(0L) }
+    // 0.2.27：单调已读水位——滚过去的消息就是读了，往回滚不能复活。
+    // 初始值 = unreadDividerId（进对话时取完水位后一起赋）。角标只数
+    // id 在 (readUpToId, entryLatestId] 内的消息；水位只往前推，不回退。
+    var readUpToId by remember(chatId) { mutableStateOf(0L) }
     var initialScrollDone by remember(chatId) { mutableStateOf(false) }
     // 0.2.25：初次滚动往上翻页时的防空转计数——连续 3 次翻页没带来新消息
     // （报错/超时）就先滚到分割线，不再刷服务器。
@@ -261,7 +265,9 @@ fun ChatScreen(
     // 0.2.21：气泡不透明度（默认 75%，改了立刻生效）。
     val bubbleOpacity by settings.bubbleOpacity.collectAsState()
     // 0.2.7：看图翻页用的全部图片消息（按 id 升序，即时间顺序）。
-    val photoMessages = messages.filter { it.photoFileId != 0 }
+    // 0.2.27：包进 remember——原来是组合里直接 filter，ChatScreen 每次重组
+    // 都跑一遍（0.2.26 之前每滚一像素就重组一次，白白烧主线程）。
+    val photoMessages = remember(messages) { messages.filter { it.photoFileId != 0 } }
 
     // 0.2.25：发图配文字——选完图先出预览+配文框，点发送才发（之前是选完直接发，
     // 配文写死 ""，没地方输文字）。
@@ -281,6 +287,8 @@ fun ChatScreen(
         // 0.2.14：先取未读水位（GetChat 的 lastReadInboxMessageId），再 markChatRead——
         // 反过来水位变最新，分割线没处放。取完立刻记 dividerLoaded，首次滚动等它。
         unreadDividerId = repository.loadUnreadDividerId(chatId)
+        // 0.2.27：已读水位从进对话时的水位开始（没未读就是 0，角标恒 0）。
+        readUpToId = unreadDividerId
         dividerLoaded = true
         repository.loadHistory(chatId)
         repository.loadReadState(chatId)
@@ -412,6 +420,18 @@ fun ChatScreen(
             entryLatestId = lastMessageId
         }
     }
+    // 0.2.27：已读水位推进——视口顶边上面最后一条消息就是刚滚过去的，
+    // 它的 id 就是新的水位（只取 max，不回退）。往上翻页 prepend 会整体
+    // 移下标，但水位只认消息 id，不认下标，所以仍正确；上面那项是分割线
+    // 或下标不存在时不推进。
+    LaunchedEffect(listState.firstVisibleItemIndex, displayItems) {
+        val aboveIndex = listState.firstVisibleItemIndex - 1
+        if (aboveIndex < 0) return@LaunchedEffect
+        val item = displayItems.getOrNull(aboveIndex) ?: return@LaunchedEffect
+        if (item is DisplayItem.Message && item.message.id > readUpToId) {
+            readUpToId = item.message.id
+        }
+    }
     // 滑到顶部加载更多旧消息。只盯 firstVisibleItemIndex：翻页后它仍是 0，
     // effect 不重跑，不会一页接一页连锁拉；loadingMoreIds 守卫防重复触发，
     // 仓库里还有到头标记与去重合并兜底。
@@ -507,9 +527,12 @@ fun ChatScreen(
         return
     }
 
+    // 0.2.27：背景单独一层画在 Scaffold 底下（ChatBackgroundLayer，graphicsLayer
+    // 位移，不重栅格化）；Scaffold 保持透明，背景从底下透出来。
+    Box(modifier = Modifier.fillMaxSize()) {
+        ChatBackgroundLayer(background, listState, animEnabled, Modifier.fillMaxSize())
     Scaffold(
-        // 0.2.14：动态壁纸（科幻图才动，倾斜+滚动视差；动画总开关/省电关了就不动）。
-        modifier = Modifier.fillMaxSize().chatBackgroundMoving(background, listState, animEnabled).imePadding(),
+        modifier = Modifier.fillMaxSize().imePadding(),
         containerColor = Color.Transparent,
         topBar = {
             // 0.2.3：顶栏透明，露出聊天背景——整屏一个色，别像 0.2.2 那样顶上一块纯黑。
@@ -973,32 +996,38 @@ fun ChatScreen(
         } // Column（消息列）
         // 0.2.19：一键到底按钮（照官方）：没滚到底时出现，点一下滚到最后一条；
         // 未读数 >0 时顶上挂蓝色角标。
-        // 0.2.26：角标改成实时算——未读消息 = id 在 (unreadDividerId, entryLatestId] 内，
-        // 只数还在视口顶边或其下的（displayItems 下标 >= firstVisibleItemIndex）。
-        // 停在分割线时全在下面 → 角标 = 进对话未读数；往下滚经过一条少一条；
-        // 滚到底时全在视口顶边之上 → 角标 0。0.2.19 的 entryUnreadCount 是进对话时
-        // 取的一次性快照，从不清零，滚到底了角标还挂着，就是这次要修的 bug。
-        // 到底判断也改用可见项：最后可见项下标 >= size - 2 算到底（与 0.2.25 的
-        // nearBottom 口径一致，留 1 项容差）。canScrollForward 在到底时仍可能为
-        // true（contentPadding 8dp，最后一项差一像素就判不准），只靠它不行；
-        // 保留它是为首帧 layoutInfo 还没出来时不闪一下按钮。
+        // 0.2.27：角标改单调水位——只数 id 在 (readUpToId, entryLatestId] 内的
+        // 消息；滚过去的水位就推上去，往回滚不再复活。0.2.26 的视口相对算法
+        // （下标 >= firstVisibleItemIndex）一往上滚就把同一批消息重新数进来，
+        // 角标复活，就是这次要修的 bug。
+        // 到底判断包进 derivedStateOf：最后可见项下标 >= size - 2 算到底
+        // （与 0.2.25 的 nearBottom 口径一致，留 1 项容差）。layoutInfo 每滚
+        // 一像素就变，直接在组合里读（0.2.26 的写法）等于让整个 ChatScreen
+        // 每帧重组，是上下滚卡顿的主因之一；derivedStateOf 只有布尔值翻转时
+        // 才触发重组。canScrollForward 也一样（它同样读 layoutInfo），一起
+        // 包进来；保留它是为首帧 layoutInfo 还没出来时不闪一下按钮。
         // 下标守卫同 0.2.16：列表为空（size - 1 = -1）时不滚。
         // 注意：它必须是外层 Box 的直接子项（ColumnScope 之外），否则
         // AnimatedVisibility 会被解析成 ColumnScope 扩展、编不过（首版 CI 失败）。
-        val firstVisibleIndex = listState.firstVisibleItemIndex
-        val liveUnreadCount = remember(displayItems, unreadDividerId, entryLatestId, firstVisibleIndex) {
+        val liveUnreadCount = remember(displayItems, unreadDividerId, readUpToId, entryLatestId) {
             if (unreadDividerId == 0L || entryLatestId == 0L) 0
-            else displayItems.withIndex().count { (index, item) ->
-                index >= firstVisibleIndex &&
-                    item is DisplayItem.Message &&
-                    item.message.id > unreadDividerId &&
+            else displayItems.count { item ->
+                item is DisplayItem.Message &&
+                    item.message.id > readUpToId &&
                     item.message.id <= entryLatestId
             }
         }
-        val lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        val isAtBottom = displayItems.isNotEmpty() && lastVisibleIndex >= displayItems.size - 2
+        val jumpButtonVisible by remember(displayItems) {
+            derivedStateOf {
+                val lastVisible =
+                    listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val atBottom =
+                    displayItems.isNotEmpty() && lastVisible >= displayItems.size - 2
+                listState.canScrollForward && !atBottom
+            }
+        }
         AnimatedVisibility(
-            visible = listState.canScrollForward && !isAtBottom,
+            visible = jumpButtonVisible,
             modifier = Modifier.align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 16.dp),
             enter = fadeIn(animationSpec = tween(200)),
@@ -1055,6 +1084,7 @@ fun ChatScreen(
         }
         } // Box（0.2.19：内容区外层，一键到底按钮的定位容器）
     }
+    } // Box（0.2.27：背景层容器）
 
     // 0.2.8：长按消息的操作菜单（回复/复制/转发/删除/编辑/置顶）。
     val pressed = longPressMessage
@@ -2850,9 +2880,11 @@ private fun ThreadScreen(
         }
     }
 
+    // 0.2.27：背景单独一层画在 Scaffold 底下（同主对话页）。
+    Box(modifier = Modifier.fillMaxSize()) {
+        ChatBackgroundLayer(background, listState, animEnabled, Modifier.fillMaxSize())
     Scaffold(
-        // 0.2.14：动态壁纸（科幻图才动，倾斜+滚动视差；动画总开关/省电关了就不动）。
-        modifier = Modifier.fillMaxSize().chatBackgroundMoving(background, listState, animEnabled).imePadding(),
+        modifier = Modifier.fillMaxSize().imePadding(),
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
@@ -2982,6 +3014,7 @@ private fun ThreadScreen(
             }
         }
     }
+    } // Box（0.2.27：背景层容器）
 }
 
 /**

@@ -8,7 +8,10 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -18,19 +21,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.paint
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.R
@@ -51,15 +56,13 @@ import kotlin.math.roundToInt
  * - "builtin:scifi_01..10" → 0.2.14 的 10 张科幻内置图（drawable-nodpi，
  *   bg_scifi_01..10：赛博朋克/太空宇航员/未来女战士/白衣仿生人/沙漠机甲/
  *   雪原极光/深海仿生人/赛博歌手/未来都市女警/机械花园），全屏铺满 Crop。
- *   动态视差见 chatBackgroundMoving（只对这 10 张生效）。
+ *   动态视差见 ChatBackgroundLayer（只对这 10 张生效）。
  * - "image:<uri>" → BitmapFactory 解 Uri，全屏铺满（ContentScale.Crop），
  *   解失败回落 default。
  * - 其他未知值一律回落 default。
  *
- * 注意：这是 Modifier 扩展，须在 @Composable 作用域里调用（内部用
- * remember + LocalContext 解图）；ChatScreen 根部加
- * `.chatBackgroundMoving(settings.chatBackground, listState, animEnabled)`
- * （0.2.14，科幻图才动；非科幻图它内部退回 chatBackground）。
+ * 注意：背景是单独一层，ChatScreen 的 Scaffold 外包一个 Box，先放
+ * ChatBackgroundLayer 再放 Scaffold（0.2.27，科幻图才动；非科幻图它内部退回 chatBackground）。
  * 纯色深底配的是深色消息气泡/文字；浅色主题下用户若选了深底，
  * 消息文字仍走 MaterialTheme.colorScheme（浅色深字），在深底上会偏暗，
  * 这是背景值本身的取舍，v1 不做按背景反转文字色的逻辑。
@@ -135,22 +138,24 @@ val SciFiBackgrounds = listOf(
 )
 
 /**
- * 动态壁纸（0.2.14）：只对 10 张科幻内置图生效。
- * 效果 = TDLib backgroundTypeWallpaper.isMoving 的语义（javap 核过 1.8.71：
- * isMoving = "True, if the background needs to be slightly moved when device is tilted"，
- * 即倾斜手机时壁纸轻微移动），再加滑动聊天列表时的视差移动。
- * 实现：图按 1.12 倍放大画在底下（留出移动余量），drawBehind 里按倾斜偏移 +
- * 滚动偏移平移；动画总开关关了（或省电开着）就不动，退回静态 chatBackground。
- * 非科幻图 / 纯色 / 渐变 / 自定义图一律走普通 chatBackground，不动。
- * 注意：hooks（remember/LaunchedEffect/DisposableEffect）必须每轮都按同样顺序
- * 调用，所以不能在 hooks 之后 early return——先算好 moving 再分支选修饰器。
+ * 聊天背景层（0.2.27）：单独一层，画在消息列底下（调用方把它放在 Scaffold
+ * 前面，Scaffold 透明，背景从底下透出来）。
+ * 动态视差只对 10 张科幻内置图生效（同 0.2.14 的效果：图 1.12 倍留白、
+ * 倾斜 ±10px、滑动三角波 ±28px；动画总开关/省电关了就不动）。
+ * 性能：图只按屏幕尺寸预缩放一次（IO 线程，1:1 贴图，不再每帧缩放）；
+ * 滚动/倾斜位移走 graphicsLayer 的 translation（GPU 图层变换，不重栅格化）。
+ * 0.2.14–0.2.26 的旧实现是 drawBehind：每滚一像素就整张图重画一遍，
+ * 再叠加 75% 透明气泡逐像素混合，是上下滚卡顿的另一主因。
+ * 非科幻图 / 纯色 / 渐变 / 自定义图走普通 chatBackground（静态，不动）。
+ * 没解出来（或还没解完）时先走静态背景，与旧实现一致。
  */
 @Composable
-fun Modifier.chatBackgroundMoving(
+fun ChatBackgroundLayer(
     value: String,
     listState: LazyListState?,
     motionEnabled: Boolean,
-): Modifier = composed {
+    modifier: Modifier = Modifier,
+) {
     val resId = if (value.startsWith("builtin:")) {
         builtinResId(value.removePrefix("builtin:"))
     } else {
@@ -160,47 +165,64 @@ fun Modifier.chatBackgroundMoving(
     val context = LocalContext.current
     val density = LocalDensity.current
     val maxShiftPx = with(density) { 10.dp.toPx() }
-    // 图在 IO 线程解（1152x2048 的 jpg 主线程解会卡一帧），没解出来先走静态背景。
-    var bitmap by remember(resId) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(resId) {
-        bitmap = if (isSciFi) {
-            withContext(Dispatchers.IO) {
-                BitmapFactory.decodeResource(context.resources, resId)
-            }
-        } else {
-            null
+    // 容器尺寸（px）：图按它预缩放；旋转/键盘改了尺寸就重算一次。
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    // 预缩放后的图（1:1 贴图用）。
+    var scaledBitmap by remember(resId) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(resId, containerSize) {
+        if (!isSciFi || containerSize == IntSize.Zero) {
+            scaledBitmap = null
+            return@LaunchedEffect
+        }
+        scaledBitmap = withContext(Dispatchers.IO) {
+            val raw = BitmapFactory.decodeResource(context.resources, resId)
+                ?: return@withContext null
+            // 与旧 drawBehind 同一套尺寸：按 max 边比 * 1.12 放大，留出移动余量。
+            val scale = maxOf(
+                containerSize.width / raw.width.toFloat(),
+                containerSize.height / raw.height.toFloat(),
+            ) * 1.12f
+            val w = (raw.width * scale).roundToInt().coerceAtLeast(1)
+            val h = (raw.height * scale).roundToInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(raw, w, h, true)
+            if (scaled != raw) raw.recycle()
+            scaled.asImageBitmap()
         }
     }
-    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
     // 倾斜监听只在真正要动时注册（enabled=false 时只留一个全 0 的 State，不耗电）。
     val tilt = rememberTiltOffset(enabled = isSciFi && motionEnabled && listState != null)
-    val moving = isSciFi && motionEnabled && listState != null && imageBitmap != null
-    if (moving) {
-        this.drawBehind {
-            // 0.2.15：listState/imageBitmap 进 drawBehind 前再判一次空（moving
-            // 是组合时算的，绘制那一刻未必还非空；判空失败就跳过这帧，不崩）。
-            val ls = listState
-            val bmp = imageBitmap
-            if (ls == null || bmp == null) return@drawBehind
-            // 滚动视差：已滚过的像素 * 0.06，三角波包在 ±28px 里来回——
-            // 一直往下滚也不会跑出画布，也不会突然跳一下。
-            val scrolled = ls.firstVisibleItemIndex * 600f +
-                ls.firstVisibleItemScrollOffset
-            val phase = (scrolled * 0.06f) % 112f
-            val scrollShift = if (phase < 56f) phase - 28f else 84f - phase
-            val scale = maxOf(size.width / bmp.width, size.height / bmp.height) * 1.12f
-            val w = bmp.width * scale
-            val h = bmp.height * scale
-            val dx = (size.width - w) / 2f + tilt.value.x * maxShiftPx
-            val dy = (size.height - h) / 2f + tilt.value.y * maxShiftPx + scrollShift
-            drawImage(
-                image = bmp,
-                dstOffset = IntOffset(dx.roundToInt(), dy.roundToInt()),
-                dstSize = IntSize(w.roundToInt(), h.roundToInt()),
+    val moving = isSciFi && motionEnabled && listState != null && scaledBitmap != null
+    Box(
+        modifier = modifier
+            .onSizeChanged { containerSize = it }
+            .then(if (moving) Modifier else Modifier.chatBackground(value)),
+    ) {
+        val bmp = scaledBitmap
+        if (moving && bmp != null) {
+            val imgWidth = with(density) { bmp.width.toDp() }
+            val imgHeight = with(density) { bmp.height.toDp() }
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(imgWidth, imgHeight)
+                    .graphicsLayer {
+                        // 滚动视差：与旧实现同一条三角波（已滚像素 * 0.06，包在 ±28px）。
+                        val ls = listState
+                        val scrolled = if (ls == null) 0f else {
+                            ls.firstVisibleItemIndex * 600f +
+                                ls.firstVisibleItemScrollOffset
+                        }
+                        val phase = (scrolled * 0.06f) % 112f
+                        val scrollShift = if (phase < 56f) phase - 28f else 84f - phase
+                        translationX = tilt.value.x * maxShiftPx
+                        translationY = tilt.value.y * maxShiftPx + scrollShift
+                    },
+                // 预缩放过的图 1:1 贴，不再缩放。
+                contentScale = ContentScale.None,
             )
         }
-    } else {
-        this.chatBackground(value)
     }
 }
 
