@@ -159,12 +159,14 @@ fun rememberTranslationState(
     val state = remember(stateKey) { TranslationState(message, translator, scope) }
     val translateEnabled by settings.translateEnabled.collectAsState()
     val autoTranslate by settings.autoTranslate.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
     val targetLang by settings.translateTargetLang.collectAsState()
     val canTranslate = state.canTranslate(translateEnabled)
 
     // 自动翻译：气泡进入组合（滚动到可见）时触发一次。
-    LaunchedEffect(stateKey, autoTranslate, targetLang) {
-        if (!enableAutoTranslate || !autoTranslate || !canTranslate) return@LaunchedEffect
+    // 0.2.5：省电模式开着时不自动预取（只手动点“翻译”才翻），autoTranslate 开关本身不动。
+    LaunchedEffect(stateKey, autoTranslate, targetLang, powerSaver) {
+        if (!enableAutoTranslate || !autoTranslate || powerSaver || !canTranslate) return@LaunchedEffect
         if (!needsTranslation(message.text, targetLang)) return@LaunchedEffect
         if (state.translated != null) {
             // 已有缓存译文（滚动回来 / 分页保留），自动展开显示。

@@ -1,6 +1,6 @@
 package com.chan.telepilot.ui
 
-import androidx.activity.compose.BackHandler
+import android.app.Activity
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
@@ -9,58 +9,85 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.chan.telepilot.data.SettingsStore
 
 /**
- * 语言页（0.2.2，设置 → 语言）。
- * 目前只有简体中文（已选中）；英文点进去是“即将推出”占位页，
- * 界面翻译尚未做，不做点了没反应的假选项。
+ * 语言页（0.2.5，设置 → 语言，真功能）。
+ * 三选：跟随系统 / 简体中文 / English。选完立刻写 settings.language，
+ * 并 recreate 当前 Activity——attachBaseContext 会按新模式包 Locale，
+ * 界面文案（AppText 对照表：设置页、底部导航、聊天列表、对话页 chrome、
+ * 通用按钮）立刻变英文/中文并记住，重启还在。
+ * 注意：项目无 appcompat，不能用 AppCompatDelegate.setApplicationLocales，
+ * 用经典做法（attachBaseContext 换 Locale + recreate）。
  */
 @Composable
-fun LanguagePage(onBack: () -> Unit) {
-    var comingSoon by remember { mutableStateOf(false) }
-    BackHandler(enabled = comingSoon) { comingSoon = false }
+fun LanguagePage(
+    settings: SettingsStore,
+    onBack: () -> Unit,
+) {
+    val mode by settings.language.collectAsState()
+    val context = LocalContext.current
 
-    if (comingSoon) {
-        ComingSoonPage(
-            title = "English",
-            description = "英文界面即将推出，目前只有简体中文。",
-            onBack = { comingSoon = false },
-        )
-        return
+    fun select(newMode: String) {
+        if (newMode == mode) return
+        settings.setLanguage(newMode)
+        (context as? Activity)?.recreate()
     }
 
     SettingsSubPageScaffold(title = "语言", onBack = onBack) {
         SettingsGroup(title = "语言") {
-            SettingsMenuRow(
-                title = "简体中文",
-                subtitle = "当前语言",
-                icon = Icons.Default.Language,
-                iconBackground = Color(0xFFF44336),
-                onClick = { /* 已是当前语言，无操作 */ },
-                trailing = {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = "当前语言",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                },
+            LanguageOptionRow(
+                label = "跟随系统",
+                subtitle = "按手机系统语言显示",
+                selected = mode == "system",
+                onClick = { select("system") },
             )
             SettingsDivider()
-            SettingsMenuRow(
-                title = "English",
-                subtitle = "即将推出",
-                icon = Icons.Default.Language,
-                iconBackground = Color(0xFFF44336),
-                onClick = { comingSoon = true },
+            LanguageOptionRow(
+                label = "简体中文",
+                subtitle = "中文界面",
+                selected = mode == "zh",
+                onClick = { select("zh") },
+            )
+            SettingsDivider()
+            LanguageOptionRow(
+                label = "English",
+                subtitle = "English interface",
+                selected = mode == "en",
+                onClick = { select("en") },
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
     }
+}
+
+@Composable
+private fun LanguageOptionRow(
+    label: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    SettingsMenuRow(
+        title = label,
+        subtitle = subtitle,
+        icon = Icons.Default.Language,
+        iconBackground = Color(0xFFF44336),
+        onClick = onClick,
+        trailing = {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "当前语言",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
+    )
 }

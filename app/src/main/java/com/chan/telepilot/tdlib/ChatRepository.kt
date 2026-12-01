@@ -80,6 +80,16 @@ class ChatRepository(private val client: TdLibClient) {
     private val _readOutboxIds = MutableStateFlow<Map<Long, Long>>(emptyMap())
     val readOutboxIds: StateFlow<Map<Long, Long>> = _readOutboxIds.asStateFlow()
 
+    /**
+     * 聊天文件夹列表（0.2.5，ChatFolderInfo）。
+     * 注意：TDLib 1.8.71 没有 GetChatFolders 这类拉列表的函数（javap 核过，
+     * 只有 GetChatFolder(id) 查单个），文件夹列表只能靠 TDLib 主动推的
+     * UpdateChatFolders（登录就绪后自动推，建/改/删文件夹后也推）。
+     * 首页文件夹 chips 与文件夹页都读这份流。
+     */
+    private val _folders = MutableStateFlow<List<TdApi.ChatFolderInfo>>(emptyList())
+    val folders: StateFlow<List<TdApi.ChatFolderInfo>> = _folders.asStateFlow()
+
     /** 打开对话时取该对话的已读水位（GetChat.lastReadOutboxMessageId）。 */
     fun loadReadState(chatId: Long) {
         val targetId = chatId
@@ -136,11 +146,17 @@ class ChatRepository(private val client: TdLibClient) {
 
     // ------------------------------------------------------------------ 对话列表
 
-    fun loadChats() {
+    /**
+     * 拉对话列表（0.2.5：chatList 参数化，默认主列表；传 ChatListFolder(id)
+     * 就是该文件夹的对话，首页文件夹 chips 用）。
+     * 注意：这里只换列表来源，消息历史加载逻辑一字不动。
+     */
+    fun loadChats(chatList: TdApi.ChatList = TdApi.ChatListMain()) {
+        val targetList = chatList
         scope.launch {
             val result = sendAwait(
                 TdApi.GetChats().apply {
-                    chatList = TdApi.ChatListMain()
+                    chatList = targetList
                     limit = 100
                 },
             )
@@ -1055,6 +1071,10 @@ class ChatRepository(private val client: TdLibClient) {
                     fileUpdates.tryEmit(file)
                 }
             }
+            is TdApi.UpdateChatFolders -> {
+                // 0.2.5：文件夹列表只靠这个更新推（1.8.71 没有 GetChatFolders）。
+                _folders.value = update.chatFolders?.toList() ?: emptyList()
+            }
             else -> { /* 其他更新本模块不关心 */ }
         }
     }
@@ -1153,6 +1173,237 @@ class ChatRepository(private val client: TdLibClient) {
                 flow.value = current
             }
         }
+    }
+
+    // ------------------------------------------------------------ 聊天文件夹（0.2.5）
+
+    /**
+     * 建文件夹：名字必填；包含类型用 include* 五个开关（includedChatIds 先空，
+     * 靠类型过滤；想把指定对话放进文件夹用 [addChatToFolder]）。
+     * colorId 传 -1（禁用颜色）；icon 传 null（默认图标）。
+     * 成功返回新建的 ChatFolderInfo，失败返回 null。
+     */
+    suspend fun createFolder(
+        name: String,
+        includeContacts: Boolean,
+        includeNonContacts: Boolean,
+        includeBots: Boolean,
+        includeGroups: Boolean,
+        includeChannels: Boolean,
+    ): TdApi.ChatFolderInfo? {
+        val folderName = TdApi.ChatFolderName().apply {
+            text = TdApi.FormattedText().apply {
+                this.text = name
+                entities = arrayOf<TdApi.TextEntity>()
+            }
+            animateCustomEmoji = false
+        }
+        val folder = TdApi.ChatFolder().apply {
+            this.name = folderName
+            icon = null
+            colorId = -1
+            isShareable = false
+            pinnedChatIds = longArrayOf()
+            includedChatIds = longArrayOf()
+            excludedChatIds = longArrayOf()
+            excludeMuted = false
+            excludeRead = false
+            excludeArchived = false
+            this.includeContacts = includeContacts
+            this.includeNonContacts = includeNonContacts
+            this.includeBots = includeBots
+            this.includeGroups = includeGroups
+            this.includeChannels = includeChannels
+        }
+        val result = sendAwait(TdApi.CreateChatFolder().apply { this.folder = folder })
+        val info = result as? TdApi.ChatFolderInfo
+        if (info == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "createFolder name=$name failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+        }
+        return info
+    }
+
+    /** 删文件夹（leaveChatIds 传空：文件夹里的对话回到主列表，不退群/不删聊）。 */
+    suspend fun deleteFolder(folderId: Int): Boolean {
+        val targetFolderId = folderId
+        val result = sendAwait(
+            TdApi.DeleteChatFolder().apply {
+                this.chatFolderId = targetFolderId
+                leaveChatIds = longArrayOf()
+            },
+        )
+        return result is TdApi.Ok
+    }
+
+    /** 查单个文件夹的完整定义（改 includedChatIds 前先取它）。失败返回 null。 */
+    suspend fun getFolder(folderId: Int): TdApi.ChatFolder? {
+        val targetFolderId = folderId
+        val result = sendAwait(
+            TdApi.GetChatFolder().apply { this.chatFolderId = targetFolderId },
+        )
+        return result as? TdApi.ChatFolder
+    }
+
+    /** 把指定对话放进文件夹（取现有定义 → includedChatIds 追加 → EditChatFolder）。 */
+    suspend fun addChatToFolder(folderId: Int, chatId: Long): Boolean {
+        val folder = getFolder(folderId) ?: return false
+        if (chatId in folder.includedChatIds) return true
+        val updated = folder.apply {
+            includedChatIds = folder.includedChatIds + chatId
+            excludedChatIds = folder.excludedChatIds.filter { it != chatId }.toLongArray()
+        }
+        return editFolder(folderId, updated)
+    }
+
+    /** 把指定对话移出文件夹（includedChatIds 删掉该 id → EditChatFolder）。 */
+    suspend fun removeChatFromFolder(folderId: Int, chatId: Long): Boolean {
+        val folder = getFolder(folderId) ?: return false
+        if (chatId !in folder.includedChatIds) return true
+        val updated = folder.apply {
+            includedChatIds = folder.includedChatIds.filter { it != chatId }.toLongArray()
+        }
+        return editFolder(folderId, updated)
+    }
+
+    private suspend fun editFolder(folderId: Int, folder: TdApi.ChatFolder): Boolean {
+        val targetFolderId = folderId
+        val result = sendAwait(
+            TdApi.EditChatFolder().apply {
+                this.chatFolderId = targetFolderId
+                this.folder = folder
+            },
+        )
+        return result is TdApi.ChatFolderInfo
+    }
+
+    // ------------------------------------------------------------ 隐私与安全（0.2.5）
+
+    /**
+     * 最后上线时间可见性：GetUserPrivacySettingRules(UserPrivacySettingShowStatus)。
+     * 返回 "all"（所有人）/ "contacts"（联系人）/ "nobody"（没人）/ "custom"
+     * （规则混杂，页面上按“自定义”显示但不提供编辑入口）/ ""（取不到）。
+     * 规则只看第一条 AllowAll / AllowContacts / RestrictAll。
+     */
+    suspend fun loadStatusVisibility(): String {
+        val result = sendAwait(
+            TdApi.GetUserPrivacySettingRules().apply {
+                setting = TdApi.UserPrivacySettingShowStatus()
+            },
+        )
+        val rules = result as? TdApi.UserPrivacySettingRules
+        if (rules == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "loadStatusVisibility failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+            return ""
+        }
+        val first = rules.rules?.firstOrNull()
+        return when (first) {
+            is TdApi.UserPrivacySettingRuleAllowAll -> "all"
+            is TdApi.UserPrivacySettingRuleAllowContacts -> "contacts"
+            is TdApi.UserPrivacySettingRuleRestrictAll -> "nobody"
+            else -> "custom"
+        }
+    }
+
+    /** 设最后上线时间可见性：单条规则（AllowAll / AllowContacts / RestrictAll）。 */
+    suspend fun setStatusVisibility(mode: String): Boolean {
+        val rule: TdApi.UserPrivacySettingRule = when (mode) {
+            "contacts" -> TdApi.UserPrivacySettingRuleAllowContacts()
+            "nobody" -> TdApi.UserPrivacySettingRuleRestrictAll()
+            else -> TdApi.UserPrivacySettingRuleAllowAll()
+        }
+        val result = sendAwait(
+            TdApi.SetUserPrivacySettingRules().apply {
+                setting = TdApi.UserPrivacySettingShowStatus()
+                rules = TdApi.UserPrivacySettingRules().apply {
+                    this.rules = arrayOf(rule)
+                }
+            },
+        )
+        return result is TdApi.Ok
+    }
+
+    // ------------------------------------------------------------ 通知范围设置（0.2.5）
+
+    /** 取某范围的通知设置（私聊/群组/频道）。失败返回 null，页面用本地偏好兜底。 */
+    suspend fun scopeSettings(
+        scope: TdApi.NotificationSettingsScope,
+    ): TdApi.ScopeNotificationSettings? {
+        val targetScope = scope
+        val result = sendAwait(
+            TdApi.GetScopeNotificationSettings().apply { this.scope = targetScope },
+        )
+        val settings = result as? TdApi.ScopeNotificationSettings
+        if (settings == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "scopeSettings failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+        }
+        return settings
+    }
+
+    /** 写某范围的通知设置。成功返回 true。 */
+    suspend fun setScopeSettings(
+        scope: TdApi.NotificationSettingsScope,
+        settings: TdApi.ScopeNotificationSettings,
+    ): Boolean {
+        val targetScope = scope
+        val targetSettings = settings
+        val result = sendAwait(
+            TdApi.SetScopeNotificationSettings().apply {
+                this.scope = targetScope
+                notificationSettings = targetSettings
+            },
+        )
+        return result is TdApi.Ok
+    }
+
+    // ------------------------------------------------------------ 改账号资料（0.2.5）
+
+    /** 改名字（SetName，先名+后名）。成功返回 null，失败返回服务端错误文案。 */
+    suspend fun setMyName(firstName: String, lastName: String): String? {
+        val first = firstName
+        val last = lastName
+        val result = sendAwait(
+            TdApi.SetName().apply {
+                this.firstName = first
+                this.lastName = last
+            },
+        )
+        return (result as? TdApi.Error)?.message
+    }
+
+    /** 改用户名（SetUsername，不带 @；空串表示去掉用户名）。成功返回 null，失败返回错误文案。 */
+    suspend fun setMyUsername(username: String): String? {
+        val name = username
+        val result = sendAwait(
+            TdApi.SetUsername().apply { this.username = name },
+        )
+        return (result as? TdApi.Error)?.message
+    }
+
+    /** 改简介（SetBio）。成功返回 null，失败返回错误文案。 */
+    suspend fun setMyBio(bio: String): String? {
+        val text = bio
+        val result = sendAwait(
+            TdApi.SetBio().apply { this.bio = text },
+        )
+        return (result as? TdApi.Error)?.message
     }
 
     // ------------------------------------------------------------------ 请求工具

@@ -3,6 +3,12 @@ package com.chan.telepilot.ui
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -137,6 +143,11 @@ fun ChatScreen(
     val readOutboxIds by repository.readOutboxIds.collectAsState()
     val onlineMemberCounts by repository.onlineMemberCounts.collectAsState()
     val background by settings.chatBackground.collectAsState()
+    val text = rememberAppText(settings)
+    // 0.2.5：动画实际开关（聊天设置里的开关 + 省电模式视为关）。
+    val animationsEnabled by settings.animationsEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val animEnabled = animationsEnabled && !powerSaver
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
@@ -296,7 +307,7 @@ fun ChatScreen(
                     ) {
                         Icon(
                             Icons.Default.Mood,
-                            contentDescription = "表情",
+                            contentDescription = text.emoji,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp),
                         )
@@ -307,7 +318,7 @@ fun ChatScreen(
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         placeholder = {
                             Text(
-                                "发消息…",
+                                text.sendMessageHint,
                                 style = ChatBodyStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -334,7 +345,7 @@ fun ChatScreen(
                     ) {
                         Icon(
                             Icons.Default.AttachFile,
-                            contentDescription = "附件",
+                            contentDescription = text.attach,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp),
                         )
@@ -351,7 +362,7 @@ fun ChatScreen(
                         ) {
                             Icon(
                                 Icons.Default.Send,
-                                contentDescription = "发送",
+                                contentDescription = text.send,
                                 tint = Color.White,
                                 modifier = Modifier.size(24.dp),
                             )
@@ -368,7 +379,7 @@ fun ChatScreen(
                         ) {
                             Icon(
                                 Icons.Default.Mic,
-                                contentDescription = "语音",
+                                contentDescription = text.voice,
                                 tint = Color.White,
                                 modifier = Modifier.size(24.dp),
                             )
@@ -384,6 +395,7 @@ fun ChatScreen(
             if (pinnedMessage != null) {
                 PinnedMessageBar(
                     message = pinnedMessage,
+                    label = text.pinnedMessage,
                     onClick = { scrollToMessage(pinnedMessage.id) },
                 )
             }
@@ -415,7 +427,20 @@ fun ChatScreen(
                             }
                         }
                     }
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    // 0.2.5：消息进场动画（新消息淡入+上滑），只给最新一条加——
+                    // 旧消息滚动回来不再重播。开关关了（或省电模式开着）直接显示，无动画。
+                    val isNewest = message.id == messages.lastOrNull()?.id
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = if (animEnabled && isNewest) {
+                            fadeIn(animationSpec = tween(250)) +
+                                slideInVertically(animationSpec = tween(250)) { it / 3 }
+                        } else {
+                            EnterTransition.None
+                        },
+                        exit = ExitTransition.None,
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                         if (showDate) {
                             DateSeparator(label = formatMessageDate(message.time))
                         }
@@ -460,7 +485,8 @@ fun ChatScreen(
                                 },
                             )
                         }
-                    }
+                        } // Column
+                    } // AnimatedVisibility（0.2.5 消息进场动画）
                 }
             }
         }
@@ -493,7 +519,7 @@ private fun DateSeparator(label: String) {
  * 内容预览，点它跳到那条消息。
  */
 @Composable
-private fun PinnedMessageBar(message: ChatMessage, onClick: () -> Unit) {
+private fun PinnedMessageBar(message: ChatMessage, label: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -510,7 +536,7 @@ private fun PinnedMessageBar(message: ChatMessage, onClick: () -> Unit) {
         Spacer(modifier = Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "置顶消息",
+                text = label,
                 style = ChatDateCapsuleStyle,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -632,6 +658,7 @@ private fun MessageBubble(
 ) {
     val own = message.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val text = rememberAppText(settings)
     val bubbleColor = if (own) {
         if (isDark) BubbleColors.OwnDark else BubbleColors.OwnLight
     } else {
@@ -695,7 +722,7 @@ private fun MessageBubble(
                     }
                     if (message.photoFileId != 0) {
                         // 图片消息（含说明文字）由 C 的 PhotoMessageContent 全权渲染。
-                        PhotoMessageContent(message = message, client = client)
+                        PhotoMessageContent(message = message, client = client, settings = settings)
                         // 图片消息：时间戳仍在气泡内右下角单独一行——图片宽度固定，
                         // 这行不撑宽气泡；只有纯文本才用 inline 时间戳。
                         Row(
@@ -771,7 +798,7 @@ private fun MessageBubble(
                 // 发送失败提示也放气泡下方（原来在时间戳行里）。
                 if (failed) {
                     Text(
-                        text = "发送失败",
+                        text = text.sendFailed,
                         style = ChatTimeStyle,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.align(Alignment.End).padding(top = 2.dp),

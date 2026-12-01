@@ -1,7 +1,17 @@
 package com.chan.telepilot
 
 import android.app.Activity
+import android.content.Context
 import android.os.Bundle
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -60,11 +70,15 @@ import com.chan.telepilot.ui.AccountsScreen
 import com.chan.telepilot.ui.ChatListScreen
 import com.chan.telepilot.ui.ChatScreen
 import com.chan.telepilot.ui.ContactsScreen
+import com.chan.telepilot.ui.LocaleHelper
 import com.chan.telepilot.ui.LoginCodeScreen
 import com.chan.telepilot.ui.LoginPasswordScreen
 import com.chan.telepilot.ui.LoginPhoneScreen
+import com.chan.telepilot.ui.NotificationHelper
 import com.chan.telepilot.ui.ProfileScreen
 import com.chan.telepilot.ui.SettingsScreen
+import com.chan.telepilot.ui.rememberAppText
+import org.drinkless.tdlib.TdApi
 import com.chan.telepilot.ui.theme.TelePilotTheme
 import com.chan.telepilot.ui.theme.appBackground
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,7 +114,27 @@ private enum class MainTab {
     Chats, Contacts, Settings, Profile,
 }
 
+/**
+ * 0.2.5：转场动画的目标（AnimatedContent 按这个值切屏）。
+ * kind：chat（对话）/ settings / accounts / tab（底部导航某 tab）/ login（登录某屏）。
+ */
+private data class ScreenTarget(
+    val kind: String,
+    val chatId: Long = 0L,
+    val title: String = "",
+    val tab: MainTab = MainTab.Chats,
+    val loginKind: String = "",
+)
+
 class MainActivity : ComponentActivity() {
+
+    // 0.2.5 语言切换：attachBaseContext 里用传进来的 base Context 读语言偏好
+    // 并包一层 Locale（applicationContext 在这里还是 null，别碰它）。
+    override fun attachBaseContext(newBase: Context) {
+        val langMode = newBase.getSharedPreferences("telepilot_settings", Context.MODE_PRIVATE)
+            .getString("language", "system") ?: "system"
+        super.attachBaseContext(LocaleHelper.wrap(newBase, langMode))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -169,6 +203,47 @@ private fun MainContent(app: TelePilotApp) {
         navRepository?.loadChats()
     }
 
+    val text = rememberAppText(settings)
+
+    // 0.2.5：后台新消息通知——应用不在前台时收到的对方新消息弹一条通知
+    // （范围开关/预览开关按本地偏好先过滤，TDLib 侧 muteFor 也已同步）。
+    // 前台时不弹（用户正看着 App）；自己的消息不弹。
+    val appContext = LocalContext.current.applicationContext
+    LaunchedEffect(client) {
+        client?.updates?.collect { update ->
+            if (update !is TdApi.UpdateNewMessage) return@collect
+            val msg = update.message
+            if (msg.isOutgoing) return@collect
+            val app = appContext as? TelePilotApp ?: return@collect
+            if (app.isInForeground()) return@collect
+            val chat = navRepository?.chats?.value?.firstOrNull { it.id == msg.chatId }
+            val scopeKey = when (chat?.type) {
+                ChatType.Group -> NotificationHelper.SCOPE_GROUP
+                ChatType.Channel -> NotificationHelper.SCOPE_CHANNEL
+                else -> NotificationHelper.SCOPE_PRIVATE
+            }
+            if (!settings.isNotifEnabled(scopeKey)) return@collect
+            val preview = when (val content = msg.content) {
+                is TdApi.MessageText -> content.text?.text ?: ""
+                is TdApi.MessagePhoto -> "[图片]"
+                is TdApi.MessageVideo -> "[视频]"
+                is TdApi.MessageVoiceNote -> "[语音]"
+                is TdApi.MessageAudio -> "[音频]"
+                is TdApi.MessageDocument -> "[文件]"
+                is TdApi.MessageSticker -> "[贴纸]"
+                else -> "[新消息]"
+            }
+            NotificationHelper.postNewMessage(
+                appContext,
+                settings,
+                msg.chatId,
+                chat?.title ?: "TelePilot",
+                preview,
+                scopeKey,
+            )
+        }
+    }
+
     LaunchedEffect(authState) {
         if (authState !is AuthState.Ready) {
             backStack.clear()
@@ -221,19 +296,62 @@ private fun MainContent(app: TelePilotApp) {
     }
 
     val top = backStack.lastOrNull()
-    when {
-        top is Screen.Chat -> {
-            ChatScreen(
-                chatId = top.chatId,
-                title = top.title,
+    // 登录屏不进返回栈，不应出现；兜底回到根路由。
+    if (top != null && top !is Screen.Chat && top !is Screen.Settings &&
+        top !is Screen.Accounts
+    ) {
+        backStack.clear()
+    }
+    // 0.2.5：页面切换走 AnimatedContent——动画开关开着时淡入+右滑进场，
+    // 关掉（或省电模式开着）时瞬时切换，一眼能看出区别。
+    val animationsOn by settings.animationsEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val animEnabled = animationsOn && !powerSaver
+    val screenTarget = when {
+        top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title)
+        top is Screen.Settings -> ScreenTarget("settings")
+        top is Screen.Accounts -> ScreenTarget("accounts")
+        authState is AuthState.Ready -> ScreenTarget("tab", tab = selectedTab)
+        else -> {
+            val loginScreen = loginOverride ?: when (authState) {
+                is AuthState.WaitCode -> Screen.LoginCode
+                is AuthState.WaitPassword -> Screen.LoginPassword
+                else -> Screen.LoginPhone
+            }
+            ScreenTarget(
+                "login",
+                loginKind = when (loginScreen) {
+                    is Screen.LoginPhone -> "phone"
+                    is Screen.LoginCode -> "code"
+                    else -> "password"
+                },
+            )
+        }
+    }
+    AnimatedContent(
+        targetState = screenTarget,
+        transitionSpec = {
+            if (animEnabled) {
+                (fadeIn(animationSpec = tween(220)) +
+                    slideInHorizontally(animationSpec = tween(220)) { it / 5 }) togetherWith
+                    (fadeOut(animationSpec = tween(220)) +
+                        slideOutHorizontally(animationSpec = tween(220)) { -it / 5 })
+            } else {
+                EnterTransition.None togetherWith ExitTransition.None
+            }
+        },
+        label = "screen",
+    ) { target ->
+        when (target.kind) {
+            "chat" -> ChatScreen(
+                chatId = target.chatId,
+                title = target.title,
                 client = client,
                 settings = settings,
                 translator = translator,
                 onBack = { backStack.removeLast() },
             )
-        }
-        top is Screen.Settings -> {
-            SettingsScreen(
+            "settings" -> SettingsScreen(
                 manager = manager,
                 settings = settings,
                 translator = translator,
@@ -241,19 +359,12 @@ private fun MainContent(app: TelePilotApp) {
                 onOpenAccounts = { backStack.add(Screen.Accounts) },
                 onAddAccount = onAddAccount,
             )
-        }
-        top is Screen.Accounts -> {
-            AccountsScreen(
+            "accounts" -> AccountsScreen(
                 manager = manager,
                 onBack = { backStack.removeLast() },
                 onAddAccount = onAddAccount,
             )
-        }
-        top != null -> {
-            // 登录屏不进返回栈，不应出现；兜底回到根路由。
-            backStack.clear()
-        }
-        authState is AuthState.Ready -> {
+            "tab" -> {
             // 根路由：底部导航四 tab；Chat / Accounts 压进 backStack、盖在 tab 之上。
             // Scaffold 的 bottomBar 留出浮动胶囊条的空间，内容不会被胶囊盖住。
             Scaffold(
@@ -261,15 +372,16 @@ private fun MainContent(app: TelePilotApp) {
                 containerColor = Color.Transparent,
                 bottomBar = {
                     FloatingNavBar(
-                        selectedTab = selectedTab,
+                        selectedTab = target.tab,
                         unreadCount = totalUnread,
                         showBadge = showUnreadBadge,
+                        text = text,
                         onSelect = { selectedTab = it },
                     )
                 },
             ) { padding ->
                 Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                    when (selectedTab) {
+                    when (target.tab) {
                         MainTab.Chats -> ChatListScreen(
                             client = client,
                             settings = settings,
@@ -301,32 +413,26 @@ private fun MainContent(app: TelePilotApp) {
                 }
             }
         }
-        else -> {
-            val loginScreen = loginOverride ?: when (authState) {
-                is AuthState.WaitCode -> Screen.LoginCode
-                is AuthState.WaitPassword -> Screen.LoginPassword
-                else -> Screen.LoginPhone
-            }
-            when (loginScreen) {
-                is Screen.LoginPhone -> LoginPhoneScreen(
-                    client = client,
-                    onPhoneSent = { loginOverride = null },
-                )
-                is Screen.LoginCode -> LoginCodeScreen(
+            "login" -> when (target.loginKind) {
+                "code" -> LoginCodeScreen(
                     client = client,
                     onBack = { loginOverride = Screen.LoginPhone },
                 )
-                is Screen.LoginPassword -> LoginPasswordScreen(
+                "password" -> LoginPasswordScreen(
                     client = client,
                     onBack = { loginOverride = Screen.LoginCode },
                 )
-                else -> {
-                    Text(
-                        text = "正在启动…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                else -> LoginPhoneScreen(
+                    client = client,
+                    onPhoneSent = { loginOverride = null },
+                )
+            }
+            else -> {
+                Text(
+                    text = "正在启动…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
             }
         }
     }
@@ -344,6 +450,7 @@ private fun FloatingNavBar(
     selectedTab: MainTab,
     unreadCount: Int,
     showBadge: Boolean,
+    text: com.chan.telepilot.ui.AppText,
     onSelect: (MainTab) -> Unit,
 ) {
     Surface(
@@ -362,6 +469,7 @@ private fun FloatingNavBar(
                     selected = selectedTab == tab,
                     unreadCount = if (tab == MainTab.Chats) unreadCount else 0,
                     showBadge = showBadge,
+                    text = text,
                     onClick = { onSelect(tab) },
                     modifier = Modifier.weight(1f),
                 )
@@ -376,6 +484,7 @@ private fun FloatingNavTab(
     selected: Boolean,
     unreadCount: Int,
     showBadge: Boolean,
+    text: com.chan.telepilot.ui.AppText,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -384,19 +493,19 @@ private fun FloatingNavTab(
     when (tab) {
         MainTab.Chats -> {
             icon = Icons.Default.Chat
-            label = "聊天"
+            label = text.chats
         }
         MainTab.Contacts -> {
             icon = Icons.Default.People
-            label = "联系人"
+            label = text.contacts
         }
         MainTab.Settings -> {
             icon = Icons.Default.Settings
-            label = "设置"
+            label = text.settings
         }
         MainTab.Profile -> {
             icon = Icons.Default.Person
-            label = "个人资料"
+            label = text.profile
         }
     }
     val contentColor = if (selected) {

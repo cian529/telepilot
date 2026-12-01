@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,10 +30,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.chan.telepilot.data.ChatMessage
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.ui.theme.ChatBodyStyle
@@ -42,23 +46,50 @@ import kotlinx.coroutines.withContext
  * 图片消息内容：ChatMessage.photoFileId 已是 B 模块映射好的最大尺寸 file id，
  * 这里直接用它取图，不再解析 content。
  *
- * 加载中显示占位灰块，失败显示“图片加载失败”；点图打开全屏看图。
+ * 加载中显示占位灰块（0.2.5：并行下载时显示实时进度“下载中 42% · 1.8 MB/s”，
+ * 速度来自 MediaRepository.downloadProgress）；
+ * 自动下载开关拦住了（省电模式 / 该网络下照片自动下载关了）显示“点按下载”，
+ * 点了手动下载（绕过开关）；失败显示“图片加载失败”，点它重试。
+ * 点图打开全屏看图。
  */
 @Composable
-fun PhotoMessageContent(message: ChatMessage, client: TdLibClient, modifier: Modifier = Modifier) {
-    val repository = remember { MediaRepository(client) }
+fun PhotoMessageContent(
+    message: ChatMessage,
+    client: TdLibClient,
+    settings: SettingsStore? = null,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val repository = remember(client, settings) {
+        MediaRepository(client, settings, context.applicationContext)
+    }
     var bitmap by remember(message.photoFileId) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var failed by remember(message.photoFileId) { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
+    // 手动点按下载（绕过自动下载开关）时置 true，重新触发一次下载。
+    var manualDownload by remember(message.photoFileId) { mutableStateOf(false) }
+    // 重试点按的计数（手动下载失败后再次点重试要能重新触发下载）。
+    var retryTick by remember(message.photoFileId) { mutableStateOf(0) }
+    val progress by repository.downloadProgress.collectAsState()
+    val myProgress = progress?.takeIf { it.fileId == message.photoFileId }
 
-    LaunchedEffect(message.photoFileId) {
+    // 自动下载允不允许（settings 没传时默认允许，不破坏老行为）。
+    val autoAllowed = repository.isAutoDownloadAllowed(MediaRepository.MediaKind.PHOTO)
+    val blocked = !autoAllowed && !manualDownload
+
+    LaunchedEffect(message.photoFileId, manualDownload, retryTick) {
         bitmap = null
         failed = false
         if (message.photoFileId == 0) {
             failed = true
             return@LaunchedEffect
         }
-        val file = repository.localPhotoFile(message.photoFileId)
+        if (blocked) return@LaunchedEffect
+        val file = repository.localPhotoFile(
+            message.photoFileId,
+            MediaRepository.MediaKind.PHOTO,
+            forceDownload = manualDownload,
+        )
         val decoded = withContext(Dispatchers.IO) {
             file?.let { BitmapFactory.decodeFile(it.absolutePath) }
         }
@@ -98,6 +129,21 @@ fun PhotoMessageContent(message: ChatMessage, client: TdLibClient, modifier: Mod
                 )
             }
         }
+        blocked -> {
+            // 自动下载开关拦住了：显示“点按下载”，点了手动下（绕过开关）。
+            Box(
+                modifier = modifier
+                    .width(240.dp)
+                    .height(120.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Button(onClick = { manualDownload = true }) {
+                    Text("点按下载")
+                }
+            }
+        }
         failed -> {
             Box(
                 modifier = modifier
@@ -107,22 +153,43 @@ fun PhotoMessageContent(message: ChatMessage, client: TdLibClient, modifier: Mod
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "图片加载失败",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Button(onClick = {
+                    failed = false
+                    manualDownload = true
+                    retryTick++
+                }) {
+                    Text("图片加载失败，点按重试")
+                }
             }
         }
         else -> {
-            // 加载中：占位灰块。
+            // 加载中：占位灰块 + 并行下载实时进度（百分比与 MB/s）。
+            val currentProgress = myProgress
             Box(
                 modifier = modifier
                     .width(240.dp)
                     .height(180.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                if (currentProgress != null && currentProgress.totalBytes > 0) {
+                    val percent = (currentProgress.downloadedBytes * 100 /
+                        currentProgress.totalBytes).toInt()
+                    Text(
+                        text = "下载中 $percent% · " +
+                            "%.1f MB/s".format(currentProgress.speedBytesPerSec / 1048576.0),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = "加载中…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

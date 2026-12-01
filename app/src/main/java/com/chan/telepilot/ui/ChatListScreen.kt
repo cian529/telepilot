@@ -63,6 +63,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
+import org.drinkless.tdlib.TdApi
 
 /**
  * 聊天列表（0.2.2，Turrit 干净感：行与行之间没有分隔线，只用留白区分）。
@@ -72,13 +73,23 @@ import kotlinx.coroutines.launch
  * 设置和账号入口改走底部导航（设置 tab / 个人资料页），本屏不再放。
  * settings 目前只按签名保留（主题由 MainActivity 按 settings.themeMode 统一套）。
  */
-private enum class ChatFilter(val label: String) {
-    All("所有"),
-    Contacts("联系人"),
-    Groups("群组"),
-    Bots("机器人"),
-    Channels("频道"),
-    Strangers("陌生人"),
+private enum class ChatFilter {
+    All,
+    Contacts,
+    Groups,
+    Bots,
+    Channels,
+    Strangers,
+}
+
+/** 分类标签文案走语言对照表（AppText）。 */
+private fun ChatFilter.label(text: AppText): String = when (this) {
+    ChatFilter.All -> text.all
+    ChatFilter.Contacts -> text.contacts
+    ChatFilter.Groups -> text.groups
+    ChatFilter.Bots -> text.bots
+    ChatFilter.Channels -> text.channels
+    ChatFilter.Strangers -> text.strangers
 }
 
 private fun ChatFilter.matches(chat: ChatItem): Boolean = when (this) {
@@ -101,12 +112,29 @@ fun ChatListScreen(
     DisposableEffect(repository) { onDispose { repository.close() } }
     val chats by repository.chats.collectAsState()
     val showUnreadBadge by settings.showUnreadBadge.collectAsState()
+    val text = rememberAppText(settings)
 
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(ChatFilter.All) }
     var showNewMessage by remember { mutableStateOf(false) }
 
-    LaunchedEffect(repository) { repository.loadChats() }
+    // 0.2.5：聊天文件夹 chips（UpdateChatFolders 推来的列表）。
+    // 选了文件夹就按 ChatListFolder(id) 拉该文件夹的对话，没选拉主列表。
+    val folders by repository.folders.collectAsState()
+    var selectedFolderId by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(folders) {
+        val selected = selectedFolderId
+        if (selected != null && folders.none { it.id == selected }) {
+            selectedFolderId = null
+        }
+    }
+    LaunchedEffect(repository, selectedFolderId) {
+        val folderId = selectedFolderId
+        repository.loadChats(
+            if (folderId == null) TdApi.ChatListMain()
+            else TdApi.ChatListFolder().apply { chatFolderId = folderId },
+        )
+    }
 
     val filtered = remember(chats, query, filter) {
         val q = query.trim()
@@ -147,7 +175,7 @@ fun ChatListScreen(
                 onValueChange = { query = it },
                 placeholder = {
                     Text(
-                        "搜索聊天",
+                        text.searchChats,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -206,7 +234,7 @@ fun ChatListScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = f.label,
+                                text = f.label(text),
                                 style = if (selected) {
                                     MaterialTheme.typography.titleSmall
                                 } else {
@@ -247,13 +275,36 @@ fun ChatListScreen(
                     }
                 }
             }
+            // 0.2.5：文件夹 chips（分类胶囊条下面一行）：全部 + 各文件夹名，
+            // 点了切该文件夹的对话列表（ChatListFolder），再点“全部”回主列表。
+            if (folders.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FolderChip(
+                        label = text.all,
+                        selected = selectedFolderId == null,
+                        onClick = { selectedFolderId = null },
+                    )
+                    for (folder in folders) {
+                        FolderChip(
+                            label = folder.name?.text?.text ?: "未命名",
+                            selected = selectedFolderId == folder.id,
+                            onClick = { selectedFolderId = folder.id },
+                        )
+                    }
+                }
+            }
             if (filtered.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (chats.isEmpty()) "暂无对话" else "没有匹配的对话",
+                        text = if (chats.isEmpty()) text.noChats else text.noMatchingChats,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -265,6 +316,7 @@ fun ChatListScreen(
                             chat = chat,
                             repository = repository,
                             showUnreadBadge = showUnreadBadge,
+                            text = text,
                             onClick = { onOpenChat(chat) },
                         )
                     }
@@ -276,6 +328,7 @@ fun ChatListScreen(
     if (showNewMessage) {
         NewMessageDialog(
             repository = repository,
+            text = text,
             onDismiss = { showNewMessage = false },
             onOpenChat = { chat ->
                 showNewMessage = false
@@ -285,10 +338,44 @@ fun ChatListScreen(
     }
 }
 
+/** 文件夹切换 chip（0.2.5）：选中是蓝色胶囊底 + 白字，未选中是灰色。 */
+@Composable
+private fun FolderChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier.clip(RoundedCornerShape(20.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = if (selected) {
+                MaterialTheme.typography.titleSmall
+            } else {
+                MaterialTheme.typography.bodyMedium
+            },
+            color = if (selected) {
+                Color.White
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
 /** 新建消息：联系人选择对话框。点一人 → openPrivateChat，成功进对话，失败 Toast。 */
 @Composable
 private fun NewMessageDialog(
     repository: ChatRepository,
+    text: AppText,
     onDismiss: () -> Unit,
     onOpenChat: (ChatItem) -> Unit,
 ) {
@@ -302,7 +389,7 @@ private fun NewMessageDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("新建消息") },
+        title = { Text(text.newMessage) },
         text = {
             val list = contacts
             when {
@@ -379,6 +466,7 @@ private fun ChatRow(
     chat: ChatItem,
     repository: ChatRepository,
     showUnreadBadge: Boolean,
+    text: AppText,
     onClick: () -> Unit,
 ) {
     // 0.2.2：行与行之间没有分隔线（官方/Turrit 样式），只用 12dp 纵向留白区分。
@@ -406,7 +494,7 @@ private fun ChatRow(
                 )
                 if (chat.lastMessageTime > 0) {
                     Text(
-                        text = formatChatTime(chat.lastMessageTime),
+                        text = formatChatTime(chat.lastMessageTime, text.yesterday),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -439,7 +527,7 @@ private fun ChatRow(
 }
 
 /** ChatItem.lastMessageTime 是 Unix 秒：今天显示 HH:mm，昨天显示“昨天”，同年 MM-dd，否则 yyyy-MM-dd。 */
-private fun formatChatTime(epochSeconds: Long): String {
+private fun formatChatTime(epochSeconds: Long, yesterdayLabel: String = "昨天"): String {
     if (epochSeconds <= 0) return ""
     val date = Date(epochSeconds * 1000)
     val now = Calendar.getInstance()
@@ -450,7 +538,7 @@ private fun formatChatTime(epochSeconds: Long): String {
     val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
     val isYesterday = yesterday.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
         yesterday.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
-    if (isYesterday) return "昨天"
+    if (isYesterday) return yesterdayLabel
     return if (now.get(Calendar.YEAR) == cal.get(Calendar.YEAR)) {
         SimpleDateFormat("MM-dd", Locale.getDefault()).format(date)
     } else {

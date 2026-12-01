@@ -1,21 +1,20 @@
 package com.chan.telepilot.ui
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,25 +22,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
 
 /**
- * 数据与存储页（0.2.2，设置 → 数据与存储，真功能 + 占位入口）。
+ * 数据与存储页（0.2.5，设置 → 数据与存储，真功能）。
  * 真功能：GetStorageStatistics 显示缓存总大小/文件数/占用最多的对话
  * （分聊名从 loadChats 的缓存里查）；“清理缓存”调 OptimizeStorage
  * （size=0 删到 0 字节为止，缩略图/头像/贴纸/壁纸不删），成功 Toast
- * 告诉他清了多少、并重拉统计。媒体自动下载尚未接入，
- * 点进去是“即将推出”占位页，不做点了没反应的假开关。
+ * 告诉他清了多少、并重拉统计。
+ * 媒体自动下载（0.2.5）：照片/视频/文件 × WiFi/流量 6 个开关，存 SettingsStore，
+ * 真正卡在 MediaRepository.localPhotoFile 下载入口（不允许就返回 null，
+ * UI 给“点按下载”手动触发）；省电模式开着时全部视为关。
  */
 @Composable
 fun StoragePage(
     client: TdLibClient?,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val repository = remember(client) { client?.let { ChatRepository(it) } }
@@ -52,17 +54,13 @@ fun StoragePage(
     var stats by remember { mutableStateOf<TdApi.StorageStatistics?>(null) }
     var clearing by remember { mutableStateOf(false) }
     var lastCleared by remember { mutableStateOf<Pair<Long, Int>?>(null) }
-    var comingSoon by remember { mutableStateOf(false) }
-    BackHandler(enabled = comingSoon) { comingSoon = false }
-
-    if (comingSoon) {
-        ComingSoonPage(
-            title = "媒体自动下载",
-            description = "照片、视频与文件的自动下载设置即将推出。",
-            onBack = { comingSoon = false },
-        )
-        return
-    }
+    val powerSaver by settings.powerSaver.collectAsState()
+    val photoWifi by settings.autoDownloadPhotoWifi.collectAsState()
+    val photoCellular by settings.autoDownloadPhotoCellular.collectAsState()
+    val videoWifi by settings.autoDownloadVideoWifi.collectAsState()
+    val videoCellular by settings.autoDownloadVideoCellular.collectAsState()
+    val fileWifi by settings.autoDownloadFileWifi.collectAsState()
+    val fileCellular by settings.autoDownloadFileCellular.collectAsState()
 
     fun reload() {
         scope.launch {
@@ -176,16 +174,79 @@ fun StoragePage(
         }
         Spacer(modifier = Modifier.height(24.dp))
         SettingsGroup(title = "媒体自动下载") {
-            SettingsMenuRow(
-                title = "媒体自动下载",
-                subtitle = "照片、视频与文件的自动下载设置",
-                icon = Icons.Default.Download,
-                iconBackground = Color(0xFF5288C1),
-                onClick = { comingSoon = true },
+            if (powerSaver) {
+                SettingsRow(
+                    title = "省电模式已开启",
+                    subtitle = "自动下载已暂停，关掉省电模式恢复",
+                )
+                SettingsDivider()
+            }
+            AutoDownloadRow(
+                title = "照片 · WiFi",
+                checked = photoWifi,
+                enabled = !powerSaver,
+                onCheckedChange = { settings.setAutoDownloadPhotoWifi(it) },
+            )
+            SettingsDivider()
+            AutoDownloadRow(
+                title = "照片 · 移动数据",
+                checked = photoCellular,
+                enabled = !powerSaver,
+                onCheckedChange = { settings.setAutoDownloadPhotoCellular(it) },
+            )
+            SettingsDivider()
+            AutoDownloadRow(
+                title = "视频 · WiFi",
+                checked = videoWifi,
+                enabled = !powerSaver,
+                onCheckedChange = { settings.setAutoDownloadVideoWifi(it) },
+            )
+            SettingsDivider()
+            AutoDownloadRow(
+                title = "视频 · 移动数据",
+                checked = videoCellular,
+                enabled = !powerSaver,
+                onCheckedChange = { settings.setAutoDownloadVideoCellular(it) },
+            )
+            SettingsDivider()
+            AutoDownloadRow(
+                title = "文件 · WiFi",
+                checked = fileWifi,
+                enabled = !powerSaver,
+                onCheckedChange = { settings.setAutoDownloadFileWifi(it) },
+            )
+            SettingsDivider()
+            AutoDownloadRow(
+                title = "文件 · 移动数据",
+                checked = fileCellular,
+                enabled = !powerSaver,
+                onCheckedChange = { settings.setAutoDownloadFileCellular(it) },
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
     }
+}
+
+/** 自动下载的一行开关。 */
+@Composable
+private fun AutoDownloadRow(
+    title: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    SettingsRow(
+        title = title,
+        enabled = enabled,
+        onClick = { onCheckedChange(!checked) },
+        trailing = {
+            Switch(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = onCheckedChange,
+            )
+        },
+    )
 }
 
 /** 字节数格式化：B / KB / MB / GB，保留一位小数（GB 两位）。 */

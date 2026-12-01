@@ -1,24 +1,56 @@
 package com.chan.telepilot
 
+import android.app.Activity
 import android.app.Application
+import android.content.Context
+import android.os.Bundle
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.FreeTranslator
 import com.chan.telepilot.tdlib.TdLibManager
 import com.chan.telepilot.tdlib.Translator
+import com.chan.telepilot.ui.LocaleHelper
+import com.chan.telepilot.ui.NotificationHelper
 
 /**
  * 应用级单例：设置、TDLib 多账号管理、翻译器。
  * 注意：attachBaseContext 里 applicationContext 还是 null，
- * 所以初始化放 onCreate，用 this 做 Context。
- * 翻译器读 key 用 lambda，设置里改了 key 立即生效，不用重启。
+ * 所以初始化放 onCreate，用 this 做 Context；
+ * 语言切换只在这里用传进来的 base Context 读偏好并包一层 Locale
+ * （0.11.0 的教训：attachBaseContext 里别碰 applicationContext）。
+ * onCreate 里建好三个通知渠道（私聊/群组/频道），并开始统计前台 Activity
+ * 数量（后台新消息通知只在应用不在前台时弹）。
  */
 class TelePilotApp : Application() {
     val settings: SettingsStore by lazy { SettingsStore(this) }
     val tdLib: TdLibManager by lazy { TdLibManager(this) }
     val translator: Translator by lazy { FreeTranslator { settings.translateApiKey.value } }
 
+    @Volatile
+    private var startedActivities = 0
+
+    /** 应用是不是在前台（有 Activity 在 started 状态）。 */
+    fun isInForeground(): Boolean = startedActivities > 0
+
+    override fun attachBaseContext(base: Context) {
+        val langMode = base.getSharedPreferences("telepilot_settings", Context.MODE_PRIVATE)
+            .getString("language", "system") ?: "system"
+        super.attachBaseContext(LocaleHelper.wrap(base, langMode))
+    }
+
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) { startedActivities++ }
+            override fun onActivityStopped(activity: Activity) {
+                if (startedActivities > 0) startedActivities--
+            }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
+        NotificationHelper.createChannels(this, settings)
         tdLib.start()
     }
 }

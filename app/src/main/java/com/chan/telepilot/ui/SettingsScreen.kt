@@ -18,18 +18,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AccessTime
-import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.BatterySaver
-import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,28 +57,31 @@ import com.chan.telepilot.ui.theme.SectionLabelStyle
 import com.chan.telepilot.ui.theme.appBackground
 
 /**
- * 设置页（0.2.2，官方 Telegram 样式菜单）。
- * 顶部是账号头（头像 + 名字 + 电话 + @用户名 + 简介，点进账号管理），
- * 下面是分组菜单，每行一个彩色圆角方块图标 + 标题 + 灰色副标题：
- * 聊天设置（壁纸、夜间模式、动画效果、自动翻译）、隐私与安全
- * （最后上线时间、登录设备、通行密钥）、通知、数据与存储、聊天文件夹、
- * 设备、省电、语言、关于。
- * 已有的功能接现成页面（账号/语言/主题/翻译开关/壁纸）；设备列表与
- * 缓存大小/清理是真功能（GetActiveSessions / GetStorageStatistics /
- * OptimizeStorage）；一时接不上的项（动画效果、最后上线时间、通行密钥、
- * 声音、通话、聊天文件夹、省电、英文）是“即将推出”占位页，
- * 不做点了没反应的假开关。
+ * 设置页（0.2.5，官方 Telegram 样式 + 9 项全真功能）。
+ * 扁平单列：顶部账号卡（头像 + 名字 + 电话 + @用户名 + 简介，点进账号页），
+ * 下面 9 项各一行（彩色圆角方块图标 + 标题 + 灰色副标题），关于放底部：
+ * 账号（蓝）、聊天设置（橙）、隐私与安全（绿）、通知（#E91E63 粉）、
+ * 数据与存储（#5288C1 蓝）、聊天文件夹（#7048E8 紫）、设备（#5288C1 蓝）、
+ * 省电（#4CAF50 绿）、语言（#F44336 红）、关于（灰蓝）。
+ * 每项点进去都是真的功能页（账号可改名/用户名/简介、聊天设置含主题/壁纸/
+ * 夜间模式/动画开关/自动翻译、隐私含最后上线时间/设备/通行密钥说明、
+ * 通知含三范围真设置、数据与存储含缓存清理/自动下载、文件夹可建可删可加聊、
+ * 设备可终止会话、省电真关三件事、语言真切换、关于真版本号）。
+ * 只有确实无接口的子项才诚实标“即将推出”：通行密钥（TDLib 1.8.71 无接口）、
+ * 通话提醒（通话功能本身未接入）。
  * 子页面用本地 subPage 状态路由（返回键先关子页面，再走 onBack）。
  */
 private sealed interface SettingsSubPage {
-    data object Theme : SettingsSubPage
-    data object Background : SettingsSubPage
-    data object Translate : SettingsSubPage
+    data object Account : SettingsSubPage
+    data object ChatSettings : SettingsSubPage
+    data object Privacy : SettingsSubPage
     data object Devices : SettingsSubPage
     data object Notifications : SettingsSubPage
     data object Storage : SettingsSubPage
+    data object Folders : SettingsSubPage
+    data object PowerSaver : SettingsSubPage
     data object Language : SettingsSubPage
-    data class ComingSoon(val title: String, val description: String) : SettingsSubPage
+    data object About : SettingsSubPage
 }
 
 @Composable
@@ -96,10 +97,10 @@ fun SettingsScreen(
     BackHandler(enabled = subPage != null) { subPage = null }
 
     val client = manager.activeClient()
-    val themeMode by settings.themeMode.collectAsState()
     val accounts by manager.accounts.collectAsState()
     val activeId by manager.activeAccountId.collectAsState()
     val account = accounts.firstOrNull { it.id == activeId } ?: accounts.firstOrNull()
+    val text = rememberAppText(settings)
 
     // 账号头数据：loadMe 取名字/电话/@用户名/头像，GetUserFullInfo 取简介。
     val profileRepository = remember(client) { client?.let { ChatRepository(it) } }
@@ -118,36 +119,47 @@ fun SettingsScreen(
     val page = subPage
     if (page != null) {
         when (page) {
-            SettingsSubPage.Theme -> SettingsSubPageScaffold(
-                title = "夜间模式",
+            SettingsSubPage.Account -> AccountPage(
+                client = client,
                 onBack = { subPage = null },
-            ) { ThemeModeSettings(settings) }
-            SettingsSubPage.Background -> SettingsSubPageScaffold(
-                title = "壁纸",
+                onOpenAccounts = onOpenAccounts,
+            )
+            SettingsSubPage.ChatSettings -> ChatSettingsPage(
+                settings = settings,
                 onBack = { subPage = null },
-            ) { ChatBackgroundSettings(settings) }
-            SettingsSubPage.Translate -> SettingsSubPageScaffold(
-                title = "自动翻译",
+            )
+            SettingsSubPage.Privacy -> PrivacyPage(
+                client = client,
                 onBack = { subPage = null },
-            ) { TranslateSettingsSection(settings) }
+                onOpenDevices = { subPage = SettingsSubPage.Devices },
+            )
             SettingsSubPage.Devices -> DevicesPage(
                 client = client,
                 onBack = { subPage = null },
             )
             SettingsSubPage.Notifications -> NotificationsPage(
+                client = client,
                 settings = settings,
                 onBack = { subPage = null },
             )
             SettingsSubPage.Storage -> StoragePage(
                 client = client,
+                settings = settings,
+                onBack = { subPage = null },
+            )
+            SettingsSubPage.Folders -> FoldersPage(
+                client = client,
+                onBack = { subPage = null },
+            )
+            SettingsSubPage.PowerSaver -> PowerSaverPage(
+                settings = settings,
                 onBack = { subPage = null },
             )
             SettingsSubPage.Language -> LanguagePage(
+                settings = settings,
                 onBack = { subPage = null },
             )
-            is SettingsSubPage.ComingSoon -> ComingSoonPage(
-                title = page.title,
-                description = page.description,
+            SettingsSubPage.About -> AboutPage(
                 onBack = { subPage = null },
             )
         }
@@ -174,9 +186,10 @@ fun SettingsScreen(
             isContact = true,
         )
     }
-    val themeModeLabel = when (themeMode) {
-        "light" -> "浅色"
-        "dark" -> "深色"
+    val languageMode by settings.language.collectAsState()
+    val languageLabel = when (languageMode) {
+        "zh" -> "简体中文"
+        "en" -> "English"
         else -> "跟随系统"
     }
 
@@ -195,12 +208,12 @@ fun SettingsScreen(
             IconButton(onClick = onBack) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
+                    contentDescription = text.back,
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(
-                text = "设置",
+                text = text.settings,
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -211,9 +224,9 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
-            // 账号头：头像 + 名字 + 电话 + @用户名 + 简介，点进账号管理。
+            // 账号卡：头像 + 名字 + 电话 + @用户名 + 简介，点进账号页（可改资料）。
             Text(
-                text = "账号",
+                text = text.account,
                 style = SectionLabelStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -226,7 +239,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onOpenAccounts)
+                        .clickable { subPage = SettingsSubPage.Account }
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -275,178 +288,97 @@ fun SettingsScreen(
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "账号管理",
+                        contentDescription = text.account,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
-            SettingsGroup(title = "聊天设置") {
+            // 扁平单列 9 项（各一行，彩色圆角方块图标 + 标题 + 灰副标题）。
+            SettingsGroup(title = text.settings) {
                 SettingsMenuRow(
-                    title = "壁纸",
-                    subtitle = "聊天背景",
-                    icon = Icons.Default.Wallpaper,
-                    iconBackground = Color(0xFF009688),
-                    onClick = { subPage = SettingsSubPage.Background },
-                )
-                SettingsDivider()
-                SettingsMenuRow(
-                    title = "夜间模式",
-                    subtitle = "深色 / 浅色 / 跟随系统",
-                    icon = Icons.Default.DarkMode,
-                    iconBackground = Color(0xFF5C6BC0),
-                    onClick = { subPage = SettingsSubPage.Theme },
-                    trailingText = themeModeLabel,
-                )
-                SettingsDivider()
-                SettingsMenuRow(
-                    title = "动画效果",
-                    subtitle = "界面动画效果",
-                    icon = Icons.Default.Animation,
-                    iconBackground = Color(0xFFFF9800),
-                    onClick = {
-                        subPage = SettingsSubPage.ComingSoon(
-                            "动画效果",
-                            "界面动画效果设置即将推出。",
-                        )
-                    },
-                )
-                SettingsDivider()
-                SettingsMenuRow(
-                    title = "自动翻译",
-                    subtitle = "外语消息自动翻译",
-                    icon = Icons.Default.Translate,
-                    iconBackground = Color(0xFF4CAF50),
-                    onClick = { subPage = SettingsSubPage.Translate },
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            SettingsGroup(title = "隐私与安全") {
-                SettingsMenuRow(
-                    title = "最后上线时间",
-                    subtitle = "谁能看到你的上线时间",
-                    icon = Icons.Default.AccessTime,
-                    iconBackground = Color(0xFF4CAF50),
-                    onClick = {
-                        subPage = SettingsSubPage.ComingSoon(
-                            "最后上线时间",
-                            "上线时间隐私设置即将推出。",
-                        )
-                    },
-                )
-                SettingsDivider()
-                SettingsMenuRow(
-                    title = "登录设备",
-                    subtitle = "查看已登录的设备",
-                    icon = Icons.Default.Devices,
+                    title = text.account,
+                    subtitle = text.accountSubtitle,
+                    icon = Icons.Default.Person,
                     iconBackground = Color(0xFF5288C1),
-                    onClick = { subPage = SettingsSubPage.Devices },
+                    onClick = { subPage = SettingsSubPage.Account },
                 )
                 SettingsDivider()
                 SettingsMenuRow(
-                    title = "通行密钥",
-                    subtitle = "免密登录",
-                    icon = Icons.Default.Key,
-                    iconBackground = Color(0xFF7048E8),
-                    onClick = {
-                        subPage = SettingsSubPage.ComingSoon(
-                            "通行密钥",
-                            "通行密钥（Passkey）即将推出，暂不支持免密登录。",
-                        )
-                    },
+                    title = text.chatSettings,
+                    subtitle = text.chatSettingsSubtitle,
+                    icon = Icons.Default.Chat,
+                    iconBackground = Color(0xFFFF9800),
+                    onClick = { subPage = SettingsSubPage.ChatSettings },
                 )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            SettingsGroup(title = "通知") {
+                SettingsDivider()
                 SettingsMenuRow(
-                    title = "通知",
-                    subtitle = "声音、通话、标记",
+                    title = text.privacy,
+                    subtitle = text.privacySubtitle,
+                    icon = Icons.Default.Lock,
+                    iconBackground = Color(0xFF4CAF50),
+                    onClick = { subPage = SettingsSubPage.Privacy },
+                )
+                SettingsDivider()
+                SettingsMenuRow(
+                    title = text.notifications,
+                    subtitle = text.notificationsSubtitle,
                     icon = Icons.Default.Notifications,
                     iconBackground = Color(0xFFE91E63),
                     onClick = { subPage = SettingsSubPage.Notifications },
                 )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            SettingsGroup(title = "数据与存储") {
+                SettingsDivider()
                 SettingsMenuRow(
-                    title = "数据与存储",
-                    subtitle = "缓存、媒体自动下载",
+                    title = text.storage,
+                    subtitle = text.storageSubtitle,
                     icon = Icons.Default.Storage,
                     iconBackground = Color(0xFF5288C1),
                     onClick = { subPage = SettingsSubPage.Storage },
                 )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            SettingsGroup(title = "聊天文件夹") {
+                SettingsDivider()
                 SettingsMenuRow(
-                    title = "聊天文件夹",
-                    subtitle = "将聊天分类到文件夹中",
+                    title = text.folders,
+                    subtitle = text.foldersSubtitle,
                     icon = Icons.Default.Folder,
                     iconBackground = Color(0xFF7048E8),
-                    onClick = {
-                        subPage = SettingsSubPage.ComingSoon(
-                            "聊天文件夹",
-                            "将聊天分类到文件夹中，即将推出。",
-                        )
-                    },
+                    onClick = { subPage = SettingsSubPage.Folders },
                 )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            SettingsGroup(title = "设备") {
+                SettingsDivider()
                 SettingsMenuRow(
-                    title = "设备",
-                    subtitle = "管理已连接的设备",
+                    title = text.devices,
+                    subtitle = text.devicesSubtitle,
                     icon = Icons.Default.Devices,
                     iconBackground = Color(0xFF5288C1),
                     onClick = { subPage = SettingsSubPage.Devices },
                 )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            SettingsGroup(title = "省电") {
+                SettingsDivider()
                 SettingsMenuRow(
-                    title = "省电",
-                    subtitle = "低电量时降低功耗",
+                    title = text.powerSaver,
+                    subtitle = text.powerSaverSubtitle,
                     icon = Icons.Default.BatterySaver,
                     iconBackground = Color(0xFF4CAF50),
-                    onClick = {
-                        subPage = SettingsSubPage.ComingSoon(
-                            "省电",
-                            "低电量时降低功耗，即将推出。",
-                        )
-                    },
+                    onClick = { subPage = SettingsSubPage.PowerSaver },
                 )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-            SettingsGroup(title = "语言") {
+                SettingsDivider()
                 SettingsMenuRow(
-                    title = "语言",
-                    subtitle = "界面语言",
+                    title = text.language,
+                    subtitle = text.languageSubtitle,
                     icon = Icons.Default.Language,
                     iconBackground = Color(0xFFF44336),
                     onClick = { subPage = SettingsSubPage.Language },
-                    trailingText = "简体中文",
+                    trailingText = languageLabel,
                 )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
-            SettingsGroup(title = "关于") {
-                SettingsRow(
-                    title = "版本",
-                    trailing = {
-                        Text(
-                            text = "TelePilot 0.2.5",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
+            SettingsGroup(title = text.about) {
+                SettingsMenuRow(
+                    title = text.about,
+                    subtitle = text.aboutSubtitle,
+                    icon = Icons.Default.Info,
+                    iconBackground = Color(0xFF607D8B),
+                    onClick = { subPage = SettingsSubPage.About },
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
