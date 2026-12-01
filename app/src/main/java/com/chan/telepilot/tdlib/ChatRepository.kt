@@ -1708,7 +1708,8 @@ class ChatRepository(
             return if (isClassicPrivacySetting(targetSetting)) "nobody" else "all"
         }
         // 首条是 RestrictAll = 先匹配到“拒绝所有人”，后面的规则够不着，
-        // 就是关闭（写侧发 [RestrictAll, AllowAll] 时读回即此组合）。
+        // 就是关闭（防御分支：TDLib 读转换只剥末尾的 RestrictAll，非末尾
+        // 的 RestrictAll 会原样回来；写侧 0.2.18 起不再产生这种组合）。
         if (effective[0] is TdApi.UserPrivacySettingRuleRestrictAll) return "nobody"
         if (effective.size == 1) {
             return when (effective[0]) {
@@ -1740,10 +1741,18 @@ class ChatRepository(
     /**
      * 通用隐私可见性写（0.2.7；0.2.8 改返回服务端原话）：
      * contacts 发单条 AllowContacts，all 发单条 AllowAll；
-     * nobody 发 [RestrictAll, AllowAll]（0.2.17 根因：TDLib 在“td_api →
-     * 服务端”转换时也把末尾的 DisallowAll 删掉，单条 [RestrictAll] 发
-     * 出去就变成 []，服务端收到空规则直接忽略，Ok 是假的；DisallowAll
-     * 不在末尾就不会被剥掉，服务端按顺序匹配、首条先命中所有人，即关闭）。
+     * nobody 发空规则 []（0.2.18，TDLib 的 canonical 形式）：
+     * td_api.tl 写明“没有规则匹配时动作不被允许”，空规则 = 关闭；服务端
+     * 把“所有人”存成显式 [AllowAll]、从不存裸 []，所以 [] 只能是关闭。
+     * TDLib 源码实证（UserPrivacySettingRule.cpp）：
+     * 写转换 get_input_privacy_rules 只剥末尾的 DisallowAll，空数组原样
+     * 发出；入参校验只判 rules 对象非空、不判数组非空，空数组不会被拒。
+     * 0.2.17 的 [RestrictAll, AllowAll] 是错的：写转换见末尾是 AllowAll
+     * 就不剥，[DisallowAll, AllowAll] 原样到服务端，服务端把它归一成
+     * [AllowAll]（17:46-17:47 诊断日志实证：三次 set Ok 后 push/load 全
+     * 是 [AllowAll]），点“关闭”反而把该项打开成“所有人”。单发
+     * [RestrictAll] 也行不通：写转换把它剥成 []，和直接发 [] 是一回事，
+     * 直接发空最干净。
      * 成功返回 null；失败返回 TDLib 的错误文案（页面直接显示在 Toast 里），
      * 并记 Log（code + message），不再只回 Boolean。
      * 注意：不是所有 setting 都接受三档——UserPrivacySettingAllowFindingByPhoneNumber
@@ -1758,10 +1767,7 @@ class ChatRepository(
         val targetSetting = setting
         val ruleArray: Array<TdApi.UserPrivacySettingRule> = when (mode) {
             "contacts" -> arrayOf(TdApi.UserPrivacySettingRuleAllowContacts())
-            "nobody" -> arrayOf(
-                TdApi.UserPrivacySettingRuleRestrictAll(),
-                TdApi.UserPrivacySettingRuleAllowAll(),
-            )
+            "nobody" -> emptyArray()
             else -> arrayOf(TdApi.UserPrivacySettingRuleAllowAll())
         }
         val rulesText = ruleArray.joinToString(", ") { it::class.simpleName ?: "?" }
