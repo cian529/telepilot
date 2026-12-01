@@ -442,7 +442,7 @@ fun SettingsScreen(
                     title = "版本",
                     trailing = {
                         Text(
-                            text = "TelePilot 0.2.4",
+                            text = "TelePilot 0.2.5",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

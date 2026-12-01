@@ -34,6 +34,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.ChatBodyStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -84,7 +85,7 @@ fun PhotoMessageContent(message: ChatMessage, client: TdLibClient, modifier: Mod
                 if (message.text.isNotEmpty()) {
                     Text(
                         text = message.text,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = ChatBodyStyle,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(top = 4.dp),
                     )

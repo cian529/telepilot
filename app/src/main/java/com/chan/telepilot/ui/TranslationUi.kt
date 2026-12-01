@@ -22,6 +22,9 @@ import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.tdlib.needsTranslation
+import com.chan.telepilot.ui.theme.ChatBodyStyle
+import com.chan.telepilot.ui.theme.ChatTimeStyle
+import com.chan.telepilot.ui.theme.ChatTranslateButtonStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -187,7 +190,7 @@ fun MessageTextWithTranslation(
     Column(modifier = modifier) {
         Text(
             text = message.text,
-            style = MaterialTheme.typography.bodyMedium,
+            style = ChatBodyStyle,
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (state.showTranslation && state.translated != null) {
@@ -195,7 +198,7 @@ fun MessageTextWithTranslation(
             // 点译文切回只看原文（再点气泡下的“翻译”按钮可重新展开缓存的译文）。
             Text(
                 text = state.translated!!,
-                style = MaterialTheme.typography.bodyMedium,
+                style = ChatBodyStyle,
                 color = translatedTextColor,
                 modifier = Modifier.clickable { state.collapse() },
             )
@@ -204,7 +207,7 @@ fun MessageTextWithTranslation(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = "翻译失败",
-                style = MaterialTheme.typography.labelSmall,
+                style = ChatTimeStyle,
                 color = MaterialTheme.colorScheme.error,
             )
         }
@@ -227,7 +230,7 @@ fun TranslateButton(
             state.showTranslation -> "收起译文"
             else -> "翻译"
         },
-        style = MaterialTheme.typography.labelMedium,
+        style = ChatTranslateButtonStyle,
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier
             .clickable(enabled = !state.translating) { state.onTranslateClick(targetLang) }

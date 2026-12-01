@@ -29,7 +29,7 @@ object TdLibConfig {
     const val API_ID = 38067533
     const val API_HASH = "a85686e9682a3b10405c4650f1de21f9"
     const val USE_TEST_DC = false
-    const val APP_VERSION = "0.2.4"
+    const val APP_VERSION = "0.2.5"
 }
 
 class TdLibManager(context: Context) {

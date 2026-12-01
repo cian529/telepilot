@@ -81,6 +81,13 @@ import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.ui.chatBackground
 import com.chan.telepilot.ui.theme.BubbleColors
+import com.chan.telepilot.ui.theme.ChatBodyStyle
+import com.chan.telepilot.ui.theme.ChatDateCapsuleStyle
+import com.chan.telepilot.ui.theme.ChatPinnedPreviewStyle
+import com.chan.telepilot.ui.theme.ChatQuoteNameStyle
+import com.chan.telepilot.ui.theme.ChatQuotePreviewStyle
+import com.chan.telepilot.ui.theme.ChatSenderNameStyle
+import com.chan.telepilot.ui.theme.ChatTimeStyle
 import com.chan.telepilot.ui.theme.SenderNameColors
 import java.io.File
 import java.text.SimpleDateFormat
@@ -301,7 +308,7 @@ fun ChatScreen(
                         placeholder = {
                             Text(
                                 "发消息…",
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = ChatBodyStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         },
@@ -318,7 +325,7 @@ fun ChatScreen(
                             focusedTextColor = MaterialTheme.colorScheme.onSurface,
                             unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                         ),
-                        textStyle = MaterialTheme.typography.bodyLarge,
+                        textStyle = ChatBodyStyle,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     IconButton(
@@ -473,7 +480,7 @@ private fun DateSeparator(label: String) {
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = ChatDateCapsuleStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
@@ -504,7 +511,7 @@ private fun PinnedMessageBar(message: ChatMessage, onClick: () -> Unit) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "置顶消息",
-                style = MaterialTheme.typography.labelMedium,
+                style = ChatDateCapsuleStyle,
                 color = MaterialTheme.colorScheme.primary,
             )
             val preview = message.text.ifEmpty {
@@ -513,7 +520,7 @@ private fun PinnedMessageBar(message: ChatMessage, onClick: () -> Unit) {
             if (preview.isNotEmpty()) {
                 Text(
                     text = preview,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = ChatPinnedPreviewStyle,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -591,7 +598,7 @@ private fun QuoteBlock(
         Column {
             Text(
                 text = quoted.senderName.ifEmpty { "消息" },
-                style = MaterialTheme.typography.labelMedium,
+                style = ChatQuoteNameStyle,
                 color = SenderNameColors.colorFor(quoted.senderName, isDark),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -602,7 +609,7 @@ private fun QuoteBlock(
             if (preview.isNotEmpty()) {
                 Text(
                     text = preview,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = ChatQuotePreviewStyle,
                     color = secondaryColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -666,7 +673,8 @@ private fun MessageBubble(
                     modifier = Modifier
                         .background(color = bubbleColor, shape = bubbleShape(own))
                         // 0.2.3：内边距收小（横 10dp、纵 7/5dp）。
-                        .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 5.dp),
+                        // 0.2.5：字放大了，内边距跟着走（横 12dp、纵 8/6dp），别让字贴着气泡边。
+                        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
                 ) {
                     // 0.2.4：引用块放正文上方（有引用才显示）。
                     if (quotedMessage != null) {
@@ -680,10 +688,10 @@ private fun MessageBubble(
                     if (!own && message.senderName.isNotEmpty()) {
                         Text(
                             text = message.senderName,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = ChatSenderNameStyle,
                             color = SenderNameColors.colorFor(message.senderName, isDark),
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                     }
                     if (message.photoFileId != 0) {
                         // 图片消息（含说明文字）由 C 的 PhotoMessageContent 全权渲染。
@@ -701,7 +709,7 @@ private fun MessageBubble(
                             }
                             Text(
                                 text = formatMessageTime(message.time),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = ChatTimeStyle,
                                 color = bubbleSecondary,
                             )
                             if (own) {
@@ -736,7 +744,7 @@ private fun MessageBubble(
                                 }
                                 Text(
                                     text = formatMessageTime(message.time),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = ChatTimeStyle,
                                     color = bubbleSecondary,
                                 )
                                 if (own) {
@@ -764,7 +772,7 @@ private fun MessageBubble(
                 if (failed) {
                     Text(
                         text = "发送失败",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = ChatTimeStyle,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
                     )
@@ -782,12 +790,12 @@ private fun ViewCount(viewCount: Int, color: Color) {
             imageVector = Icons.Default.Visibility,
             contentDescription = "浏览数",
             tint = color,
-            modifier = Modifier.size(14.dp),
+            modifier = Modifier.size(16.dp),
         )
         Spacer(modifier = Modifier.width(2.dp))
         Text(
             text = viewCount.toString(),
-            style = MaterialTheme.typography.labelSmall,
+            style = ChatTimeStyle,
             color = color,
         )
     }
