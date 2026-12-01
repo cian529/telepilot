@@ -1501,7 +1501,7 @@ class ChatRepository(private val client: TdLibClient) {
      * 最后上线时间可见性：GetUserPrivacySettingRules(UserPrivacySettingShowStatus)。
      * 返回 "all"（所有人）/ "contacts"（联系人）/ "nobody"（没人）/ "custom"
      * （规则混杂，页面上按“自定义”显示但不提供编辑入口）/ ""（取不到）。
-     * 规则只看第一条 AllowAll / AllowContacts / RestrictAll。
+     * 映射见 loadPrivacyVisibility（0.2.12 按整表判断，不再只看第一条）。
      */
     suspend fun loadStatusVisibility(): String =
         loadPrivacyVisibility(TdApi.UserPrivacySettingShowStatus())
@@ -1511,8 +1511,17 @@ class ChatRepository(private val client: TdLibClient) {
         setPrivacyVisibility(TdApi.UserPrivacySettingShowStatus(), mode)
 
     /**
-     * 通用隐私可见性读（0.2.7）：setting 换成电话号码/转发/群组邀请/头像/简介
-     * 就能复用同一套三档映射。返回 all / contacts / nobody / custom / ""。
+     * 通用隐私可见性读（0.2.7；0.2.12 按官方整表判断重写）：
+     * setting 换成电话号码/转发/群组邀请/头像/简介就能复用同一套三档映射。
+     * 返回 all / contacts / nobody / custom / ""。
+     *
+     * 0.2.12 之前只看 rules[0] 是错的：服务端对单条 RestrictAll（关闭）
+     * 经常会补一条空名单规则（如空 AllowUsers），第一条就不是 RestrictAll，
+     * 于是重进页面全部掉进 custom。修法是按整条规则列表判断：
+     * 空名单的 AllowUsers / RestrictUsers / AllowChatMembers /
+     * RestrictChatMembers 不产生任何效果，先过滤掉；剩下恰好一条
+     * AllowAll / AllowContacts / RestrictAll 才对应 all / contacts / nobody；
+     * 两条以上有效规则（基线 + 例外名单）一律 custom；规则为空按默认 all。
      */
     suspend fun loadPrivacyVisibility(setting: TdApi.UserPrivacySetting): String {
         val targetSetting = setting
@@ -1532,13 +1541,54 @@ class ChatRepository(private val client: TdLibClient) {
             )
             return ""
         }
-        val first = rules.rules?.firstOrNull()
-        return when (first) {
-            is TdApi.UserPrivacySettingRuleAllowAll -> "all"
-            is TdApi.UserPrivacySettingRuleAllowContacts -> "contacts"
-            is TdApi.UserPrivacySettingRuleRestrictAll -> "nobody"
-            else -> "custom"
+        val list = rules.rules?.toList().orEmpty()
+        // 只打规则类型名 + 每个带名单规则的人数/群数，不打具体 userId/chatId。
+        Log.d(
+            "ChatRepository",
+            "loadPrivacyVisibility ${targetSetting::class.simpleName}: [" +
+                list.joinToString(", ") { rule ->
+                    when (rule) {
+                        is TdApi.UserPrivacySettingRuleAllowUsers ->
+                            "AllowUsers(${rule.userIds?.size ?: 0})"
+                        is TdApi.UserPrivacySettingRuleRestrictUsers ->
+                            "RestrictUsers(${rule.userIds?.size ?: 0})"
+                        is TdApi.UserPrivacySettingRuleAllowChatMembers ->
+                            "AllowChatMembers(${rule.chatIds?.size ?: 0})"
+                        is TdApi.UserPrivacySettingRuleRestrictChatMembers ->
+                            "RestrictChatMembers(${rule.chatIds?.size ?: 0})"
+                        else -> rule::class.simpleName ?: "?"
+                    }
+                } + "]",
+        )
+        // 空名单的规则不产生任何效果，先过滤掉。
+        // 注意：LongArray? 没有 isNullOrEmpty（0.2.0 CI 实证），用 == null || isEmpty()。
+        val effective = list.filterNot { rule ->
+            when (rule) {
+                is TdApi.UserPrivacySettingRuleAllowUsers ->
+                    rule.userIds == null || rule.userIds.isEmpty()
+                is TdApi.UserPrivacySettingRuleRestrictUsers ->
+                    rule.userIds == null || rule.userIds.isEmpty()
+                is TdApi.UserPrivacySettingRuleAllowChatMembers ->
+                    rule.chatIds == null || rule.chatIds.isEmpty()
+                is TdApi.UserPrivacySettingRuleRestrictChatMembers ->
+                    rule.chatIds == null || rule.chatIds.isEmpty()
+                else -> false
+            }
         }
+        // 没定过规则按默认处理：多数项默认是所有人，返回 all，别返回 custom。
+        if (effective.isEmpty()) return "all"
+        if (effective.size == 1) {
+            return when (effective[0]) {
+                is TdApi.UserPrivacySettingRuleAllowAll -> "all"
+                is TdApi.UserPrivacySettingRuleAllowContacts -> "contacts"
+                is TdApi.UserPrivacySettingRuleRestrictAll -> "nobody"
+                else -> "custom"
+            }
+        }
+        // 两条以上有效规则 = 混杂（RestrictAll + 非空 AllowUsers、
+        // AllowContacts + 非空 RestrictUsers、AllowAll + 非空 RestrictUsers
+        // 或其他组合），一律 custom。
+        return "custom"
     }
 
     /**
