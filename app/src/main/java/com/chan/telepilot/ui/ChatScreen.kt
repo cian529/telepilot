@@ -250,6 +250,8 @@ fun ChatScreen(
     // 0.2.7：回车发送开关、气泡圆角（改了立刻生效）。
     val sendOnEnter by settings.sendOnEnter.collectAsState()
     val bubbleRadius by settings.bubbleRadius.collectAsState()
+    // 0.2.21：气泡不透明度（默认 75%，改了立刻生效）。
+    val bubbleOpacity by settings.bubbleOpacity.collectAsState()
     // 0.2.7：看图翻页用的全部图片消息（按 id 升序，即时间顺序）。
     val photoMessages = messages.filter { it.photoFileId != 0 }
 
@@ -425,6 +427,7 @@ fun ChatScreen(
                 repository = repository,
                 photoMessages = photoMessages,
                 bubbleRadius = bubbleRadius,
+                bubbleOpacity = bubbleOpacity,
                 onBack = { threadMessage = null },
             )
         }
@@ -860,6 +863,7 @@ fun ChatScreen(
                                         onShare = { forwardMessage = it },
                                         photoMessages = photoMessages,
                                         bubbleRadius = bubbleRadius,
+                                        bubbleOpacity = bubbleOpacity,
                                         pureBlack = pureBlack,
                                     )
                                 }
@@ -884,6 +888,7 @@ fun ChatScreen(
                                 onShare = { forwardMessage = it },
                                 photoMessages = photoMessages,
                                 bubbleRadius = bubbleRadius,
+                                bubbleOpacity = bubbleOpacity,
                                 pureBlack = pureBlack,
                             )
                         }
@@ -1469,6 +1474,8 @@ private fun MessageBubble(
     onShare: ((ChatMessage) -> Unit)? = null,
     photoMessages: List<ChatMessage> = emptyList(),
     bubbleRadius: Int = 16,
+    // 0.2.21：气泡不透明度（0~100，默认 75；只作用于气泡背景色）。
+    bubbleOpacity: Int = 75,
     // 0.2.8：纯黑主题——对方气泡用提亮的 #25364A（#182533 在纯黑底上太暗），
     // 自己气泡蓝紫不变；时间戳色不变。
     pureBlack: Boolean = false,
@@ -1476,12 +1483,14 @@ private fun MessageBubble(
     val own = message.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val text = rememberAppText(settings)
-    val bubbleColor = if (own) {
+    // 0.2.21：气泡透明度——只改气泡背景的 alpha，文字/时间/翻译/已读色一律不动；
+    // 深浅主题、纯黑、渐变/照片壁纸都走这一个 bubbleColor，全部覆盖。
+    val bubbleColor = (if (own) {
         if (isDark) BubbleColors.OwnDark else BubbleColors.OwnLight
     } else {
         if (pureBlack) BubbleColors.OtherPureBlack
         else if (isDark) BubbleColors.OtherDark else BubbleColors.OtherLight
-    }
+    }).copy(alpha = (bubbleOpacity / 100f).coerceIn(0f, 1f))
     // 气泡内次级文字色（时间戳、已读勾、译文）：在气泡底色上要看得清，
     // 不能直接用主题的 onSurfaceVariant（深色己方气泡是蓝紫底，蓝灰字会糊）。
     val bubbleSecondary = if (own) {
@@ -2595,6 +2604,7 @@ private fun ThreadScreen(
     repository: ChatRepository,
     photoMessages: List<ChatMessage>,
     bubbleRadius: Int,
+    bubbleOpacity: Int,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -2715,6 +2725,7 @@ private fun ThreadScreen(
                     repository = repository,
                     photoMessages = photoMessages,
                     bubbleRadius = bubbleRadius,
+                    bubbleOpacity = bubbleOpacity,
                     pureBlack = pureBlack,
                 )
             }
@@ -2754,6 +2765,7 @@ private fun ThreadScreen(
                                 repository = repository,
                                 photoMessages = photoMessages,
                                 bubbleRadius = bubbleRadius,
+                                bubbleOpacity = bubbleOpacity,
                                 pureBlack = pureBlack,
                             )
                         }

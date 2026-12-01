@@ -151,6 +151,12 @@ class SettingsStore(context: Context) {
     fun setBubbleRadius(radiusDp: Int) =
         putInt("bubble_radius", radiusDp.coerceIn(4, 24), _bubbleRadius)
 
+    /** 0.2.21：消息气泡不透明度（0~100，默认 75；0 全透明、100 现在的不透明）。 */
+    private val _bubbleOpacity = intFlow("bubble_opacity", 75)
+    val bubbleOpacity: StateFlow<Int> = _bubbleOpacity.asStateFlow()
+    fun setBubbleOpacity(opacity: Int) =
+        putInt("bubble_opacity", opacity.coerceIn(0, 100), _bubbleOpacity)
+
     /** 聊天列表预览行数：2 或 3（默认 2，官方“预览聊天列表”同款切换）。 */
     private val _chatListPreviewLines = intFlow("chat_list_preview_lines", 2)
     val chatListPreviewLines: StateFlow<Int> = _chatListPreviewLines.asStateFlow()

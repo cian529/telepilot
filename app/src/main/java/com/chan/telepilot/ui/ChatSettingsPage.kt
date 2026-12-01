@@ -174,6 +174,8 @@ fun ChatSettingsPage(
         Spacer(modifier = Modifier.height(24.dp))
         // ---- 0.2.7：消息（圆角滑条 + 列表预览行数）----
         val bubbleRadius by settings.bubbleRadius.collectAsState()
+        // 0.2.21：气泡透明度（默认 75%，0 全透明、100 不透明）。
+        val bubbleOpacity by settings.bubbleOpacity.collectAsState()
         val previewLines by settings.chatListPreviewLines.collectAsState()
         SettingsGroup(title = "消息") {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -191,6 +193,24 @@ fun ChatSettingsPage(
                 )
                 Text(
                     text = "滑条实时生效，对话页气泡圆角跟着变。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // 0.2.21：气泡透明度滑条（圆角滑条同款，0% 全透明、100% 不透明）。
+                Text(
+                    text = "气泡透明度：${bubbleOpacity}%",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Slider(
+                    value = bubbleOpacity.toFloat(),
+                    onValueChange = { settings.setBubbleOpacity(it.toInt().coerceIn(0, 100)) },
+                    valueRange = 0f..100f,
+                    steps = 99,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "滑条实时生效，对话页气泡跟着变透；0% 全透明、100% 不透明。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
