@@ -754,7 +754,20 @@ class ChatRepository(
     fun loadHistory(chatId: Long) {
         val targetId = chatId
         scope.launch {
-            stateMutex.withLock { _loadingHistoryIds.value = _loadingHistoryIds.value + targetId }
+            // 0.2.31：防重入——新消息到达时也可能再调本函数（见 onNewMessage），
+            // 同一对话只跑一个首载循环。
+            val alreadyLoading = stateMutex.withLock {
+                if (targetId in _loadingHistoryIds.value) {
+                    true
+                } else {
+                    _loadingHistoryIds.value = _loadingHistoryIds.value + targetId
+                    false
+                }
+            }
+            if (alreadyLoading) return@launch
+            val loadStartMs = System.currentTimeMillis()
+            var firstPageLogged = false
+            var emptyRounds = 0
             try {
                 var fromId = 0L
                 var consecutiveEmptyPages = 0
@@ -786,6 +799,9 @@ class ChatRepository(
                                 "ChatRepository",
                                 "loadHistory chatId=$targetId: giving up after 3 errors",
                             )
+                            CrashLogger.log(
+                                "ChatRead load chat=$targetId: giving up after 3 errors",
+                            )
                             return@launch
                         }
                         delay(1_000L * consecutiveErrors)
@@ -806,12 +822,38 @@ class ChatRepository(
                         "loadHistory chatId=$targetId fromId=$fromId got=${mapped.size} " +
                             "totalCount=${history.totalCount} new=$newCount flow=$after",
                     )
+                    // 0.2.31：首载关键节点进诊断日志（首个 page 到达耗时、每页
+                    // got/new、放弃原因），只写 Log.d 时诊断页看不到。
+                    if (!firstPageLogged) {
+                        firstPageLogged = true
+                        CrashLogger.log(
+                            "ChatRead load chat=$targetId first page got=${mapped.size} " +
+                                "new=$newCount flow=$after " +
+                                "ms=${System.currentTimeMillis() - loadStartMs}",
+                        )
+                    } else {
+                        CrashLogger.log(
+                            "ChatRead load chat=$targetId fromId=$fromId got=${mapped.size} " +
+                                "new=$newCount flow=$after",
+                        )
+                    }
                     if (newCount == 0) {
-                        // 这一页没带来新消息：真到头，或同步未完成。等 1.5s 再拉一次
-                        // 同一锚点确认；两次都 0 新才停——不在这里写死到头标记。
+                        // 这一页没带来新消息：真到头，或同步未完成。0.2.31：
+                        // 旧逻辑两次 0 新就永久放弃，flow 永远是空的、初始滚动
+                        // 永不执行（07:14:09 进去 7 秒无 bottom 即此）。改成退避
+                        // 后继续等：前两次 1.5s、之后 5s 一次，最多再等 12 轮
+                        // （约一分钟，TDLib 同步滞后一般几秒就好）；轮数到了
+                        // 才停，并记诊断日志（真到头时服务器一直回 0 新）。
                         consecutiveEmptyPages++
-                        if (consecutiveEmptyPages >= 2) return@launch
-                        delay(1_500L)
+                        emptyRounds++
+                        if (emptyRounds >= 12) {
+                            CrashLogger.log(
+                                "ChatRead load chat=$targetId: giving up after " +
+                                    "$emptyRounds empty pages flow=$after",
+                            )
+                            return@launch
+                        }
+                        delay(if (consecutiveEmptyPages <= 2) 1_500L else 5_000L)
                         continue
                     }
                     consecutiveEmptyPages = 0
@@ -1452,6 +1494,7 @@ class ChatRepository(
             refreshChat(msg.chatId)
             return
         }
+        val wasEmpty = flow.value.isEmpty()
         val mapped = toChatMessage(msg)
         stateMutex.withLock {
             val current = flow.value.toMutableList()
@@ -1460,6 +1503,9 @@ class ChatRepository(
             current.sortBy { it.id }
             flow.value = current
         }
+        // 0.2.31：首载曾因连续 0 新放弃时 flow 还是空的，新消息到达说明
+        // 同步已推进，趁机再拉一次历史（loadHistory 自带防重入）。
+        if (wasEmpty) loadHistory(msg.chatId)
         refreshChat(msg.chatId)
     }
 

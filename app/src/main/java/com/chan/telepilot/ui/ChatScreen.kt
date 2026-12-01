@@ -398,22 +398,42 @@ fun ChatScreen(
     val oldestLoadedId = messages.firstOrNull()?.id
     LaunchedEffect(lastMessageId, oldestLoadedId, dividerLoaded, loadingHistoryIds, loadingMoreIds) {
         if (messages.isEmpty() || !dividerLoaded) return@LaunchedEffect
+        // 0.2.31：到底锚点按消息 id，不按下标——前插刚到那一刻 layoutInfo
+        // 还是旧布局，按下标算 nearBottom 恒为 false；动画目标下标也会过期，
+        // 动画还会被批量到达反复取消、落半路。id 稳定，前插不误判。
+        fun indexOfMessage(id: Long) = displayItems.indexOfFirst {
+            it is DisplayItem.Message && it.message.id == id
+        }
         if (initialScrollDone) {
-            val lastIndex = displayItems.size - 1
-            if (lastIndex < 0) return@LaunchedEffect
+            val newestId = lastMessageId ?: return@LaunchedEffect
+            // 最后可见项的 key 就是消息 id（items 按 message.id 设 key，
+            // 分割线是 -1L）：布局值再旧，key 对应的 id 也是准的。
+            val lastVisibleId =
+                (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key as? Long)
+                    ?.takeIf { it != -1L }
+            val newerCount = if (lastVisibleId == null) Int.MAX_VALUE
+            else displayItems.count { it is DisplayItem.Message && it.message.id > lastVisibleId }
             val newestOutgoing = messages.lastOrNull()?.isOutgoing == true
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val nearBottom = newestOutgoing || lastVisible >= lastIndex - 3
+            val nearBottom = newestOutgoing || newerCount <= 3
             if (nearBottom) {
-                listState.animateScrollToItem(lastIndex)
+                val targetIndex = indexOfMessage(newestId)
+                if (targetIndex >= 0) {
+                    if (chatId in loadingHistoryIds) {
+                        // 首载还在跑：瞬时重 assert——动画会被批量到达反复取消。
+                        listState.scrollToItem(targetIndex)
+                    } else {
+                        listState.animateScrollToItem(targetIndex)
+                    }
+                }
             }
             return@LaunchedEffect
         }
         if (unreadDividerId == 0L) {
-            // 没未读：滚到底，完事。
-            val lastIndex = displayItems.size - 1
-            if (lastIndex >= 0) {
-                listState.scrollToItem(lastIndex)
+            // 没未读：滚到底，完事（按 id 找最新一条，不按末尾下标）。
+            val newestId = lastMessageId
+            val targetIndex = if (newestId != null) indexOfMessage(newestId) else -1
+            if (targetIndex >= 0) {
+                listState.scrollToItem(targetIndex)
             }
             initialScrollDone = true
             return@LaunchedEffect
