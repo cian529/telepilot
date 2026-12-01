@@ -87,7 +87,16 @@ fun rememberProfilePhotoPicker(
                 }
                 val file = withContext(Dispatchers.IO) {
                     try {
-                        val target = File(context.filesDir, "profile_photo.jpg")
+                        // 0.2.23：每次选图写唯一文件名，并清掉旧文件（含 0.2.22
+                        // 的固定名 profile_photo.jpg），断掉“同一路径复用”的疑问。
+                        context.filesDir.listFiles { f ->
+                            f.name.startsWith("profile_photo_") && f.name.endsWith(".jpg")
+                        }?.forEach { it.delete() }
+                        File(context.filesDir, "profile_photo.jpg").delete()
+                        val target = File(
+                            context.filesDir,
+                            "profile_photo_${System.currentTimeMillis()}.jpg",
+                        )
                         context.contentResolver.openInputStream(uri)?.use { input ->
                             target.outputStream().use { output -> input.copyTo(output) }
                         }
