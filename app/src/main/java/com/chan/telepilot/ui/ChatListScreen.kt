@@ -195,7 +195,15 @@ fun ChatListScreen(
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text("CianGram", style = HomeTopTitleStyle)
+                    // 0.2.9：标题必须写死颜色。0.2.8 换成自定义顶栏后不再经过 TopAppBar，
+                    // TopAppBar 原来会把标题的 LocalContentColor 置成 onSurface；现在没有它，
+                    // TextStyle 里又没写 color，LocalContentColor 默认是黑色，黑字落在深色底
+                    // 上直接看不见（用户 0.2.8 真机反馈：只剩黑底、名字没了）。显式用 onSurface。
+                    Text(
+                        "CianGram",
+                        style = HomeTopTitleStyle,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
         },
