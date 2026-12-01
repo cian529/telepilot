@@ -2,12 +2,16 @@ package com.chan.telepilot.tdlib
 
 import android.util.Log
 import com.chan.telepilot.data.ActiveSessionInfo
+import com.chan.telepilot.data.BlockedSender
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.data.ContactItem
 import com.chan.telepilot.data.LinkPreviewData
 import com.chan.telepilot.data.MessageReactionData
+import com.chan.telepilot.data.MyAccentInfo
+import com.chan.telepilot.data.PasswordStateInfo
+import com.chan.telepilot.data.StickerSetItem
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -781,7 +785,7 @@ class ChatRepository(private val client: TdLibClient) {
 
     /**
      * 发文字消息。replyToMessageId 非 0 时作为对那条消息的回复发
-     * （0.2.7 讨论串用；SendMessage.replyTo = MessageReplyToMessage）。
+     * （0.2.7 讨论串用；SendMessage.replyTo = InputMessageReplyToMessage）。
      */
     fun sendText(chatId: Long, text: String, replyToMessageId: Long = 0L) {
         val body = text.trim()
@@ -794,13 +798,12 @@ class ChatRepository(private val client: TdLibClient) {
             }
             val request = TdApi.SendMessage().apply {
                 this.chatId = targetChatId
-                // 0.2.7：有回复目标时带上 replyTo（只设 chatId + messageId，
-                // 其余字段留 null）；没有回复目标时留 null。
-                // topicId / options / replyMarkup 全留 null：
-                // td_api.tl 原文就是 "pass null if none" / "pass null to use default options"。
+                // 0.2.7：有回复目标时带上 replyTo——SendMessage.replyTo 是
+                // InputMessageReplyTo，回复消息用 InputMessageReplyToMessage
+                //（只有 messageId，没有 chatId 字段；目标聊天就是 SendMessage.chatId）。
+                // 没有回复目标时留 null。
                 if (targetReplyId != 0L) {
-                    replyTo = TdApi.MessageReplyToMessage().apply {
-                        this.chatId = targetChatId
+                    replyTo = TdApi.InputMessageReplyToMessage().apply {
                         this.messageId = targetReplyId
                     }
                 }

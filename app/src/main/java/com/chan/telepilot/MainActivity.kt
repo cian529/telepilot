@@ -298,7 +298,7 @@ private fun MainContent(app: TelePilotApp) {
         if (share != null) {
             if (share.imageUri != null && client != null) {
                 MediaRepository(client, settings, appContext)
-                    .sendPhoto(chatId, share.imageUri, share.text, appContext)
+                    .sendPhoto(chatId, share.imageUri, share.text ?: "", appContext)
             } else if (share.text != null) {
                 navRepository?.sendText(chatId, share.text)
             }

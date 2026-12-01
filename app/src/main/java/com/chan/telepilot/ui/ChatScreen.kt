@@ -258,7 +258,9 @@ fun ChatScreen(
         }
     }
     // 0.2.7：静音开关（⋮ 菜单与频道底栏共用）：先改界面态，再写服务端，失败回滚。
-    val toggleMute = {
+    // 显式标 () -> Unit：lambda 末尾是 scope.launch（返回 Job），不标类型会变成 () -> Job，
+    // 传给 onClick: () -> Unit / TextButton 时类型对不上。
+    val toggleMute: () -> Unit = {
         val next = !muted
         muted = next
         scope.launch {

@@ -74,11 +74,14 @@ fun NameColorPage(
     }
 
     fun profileColorOf(color: TdApi.ProfileAccentColor): Color {
-        val argb = if (darkTheme) {
-            color.darkThemeColors?.firstOrNull()
+        // ProfileAccentColor 的 light/darkThemeColors 是 ProfileAccentColors 对象，
+        // 不是 int[]：取 paletteColors（调色板第一色）才是名字颜色。
+        val palette = if (darkTheme) {
+            color.darkThemeColors?.paletteColors
         } else {
-            color.lightThemeColors?.firstOrNull()
-        } ?: color.lightThemeColors?.firstOrNull() ?: 0xFF5288C1.toInt()
+            color.lightThemeColors?.paletteColors
+        } ?: color.lightThemeColors?.paletteColors
+        val argb = palette?.firstOrNull() ?: 0xFF5288C1.toInt()
         return Color(argb)
     }
 

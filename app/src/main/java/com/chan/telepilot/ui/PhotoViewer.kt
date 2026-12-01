@@ -45,8 +45,6 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.ui.theme.ChatBodyStyle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * 图片消息内容：ChatMessage.photoFileId 已是 B 模块映射好的最大尺寸 file id，
