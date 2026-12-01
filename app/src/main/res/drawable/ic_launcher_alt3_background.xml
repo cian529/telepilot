@@ -1,21 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 0.2.15：星星图标去黑底——背景层本身就是一颗占满 108dp 视口的大球
-     （蓝紫斜向渐变 + 顶部高光，颜色取自旧版球面采样），启动器无论套圆形
-     还是圆角遮罩，裁出来的都是一颗完整的球，没有黑底。 -->
+<!-- 0.2.19：星星球放大——背景层改成内切大球（直径 84dp，占 108dp 视口 78%），
+     其余透明。启动器（MIUI 圆角方框遮罩）只裁透明角，球仍是完整圆形；
+     0.2.15 满版球（直径 108dp）会被遮罩裁成圆角方框，用户不要方的。
+     渐变颜色与 0.2.15 相同（蓝紫斜向渐变 + 顶部高光），只按新球面重映射坐标。
+     自适应图标是默认图标（mipmap-anydpi-v26/ic_launcher_alt3.xml）；
+     各密度圆形 PNG 仍在，删掉 anydpi 下的两个 XML 即回落到 PNG。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:pathData="M54,0 a54,54 0 1,0 0.1,0 Z">
+    <path android:pathData="M54,12 a42,42 0 1,0 0.1,0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="108"
-                android:startY="0"
-                android:endX="0"
-                android:endY="108">
+                android:startX="96"
+                android:startY="12"
+                android:endX="12"
+                android:endY="96">
                 <item android:offset="0" android:color="#4B2188" />
                 <item android:offset="0.35" android:color="#43359D" />
                 <item android:offset="0.7" android:color="#2647AC" />
@@ -23,14 +26,14 @@
             </gradient>
         </aapt:attr>
     </path>
-    <!-- 顶部高光：让球面有弧度感 -->
-    <path android:pathData="M54,0 a54,54 0 1,0 0.1,0 Z">
+    <!-- 顶部高光：让球面有弧度感（按新球面等比缩放：中心 (44,38)、半径 45） -->
+    <path android:pathData="M54,12 a42,42 0 1,0 0.1,0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
-                android:centerX="41"
-                android:centerY="34"
-                android:gradientRadius="58">
+                android:centerX="44"
+                android:centerY="38"
+                android:gradientRadius="45">
                 <item android:offset="0" android:color="#29FFFFFF" />
                 <item android:offset="1" android:color="#00FFFFFF" />
             </gradient>
