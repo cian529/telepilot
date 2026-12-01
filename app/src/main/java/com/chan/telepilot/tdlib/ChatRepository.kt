@@ -971,28 +971,91 @@ class ChatRepository(
         }
     }
 
+    /**
+     * 标已读（入口 / 新消息到达 / 列表操作三处调）。
+     *
+     * 0.2.29 回弹根因（23:50 用户报“第二次进去又回弹到第一次的位置”）：
+     * 旧实现快照 messageFlows[chatId] 当时已加载的消息 id——入口瞬间首载
+     * loadHistory 还没回来（flow 空），或 flow 是上次打开该群留下的旧数据
+     * （messageFlows 是 repository 级、跨 ChatScreen 销毁常驻）；回落的
+     * chatCache 也可能过期。TDLib 的 view_messages 只把水位推到所传 ids
+     * 的最大值（MessagesManager::view_messages → force_read 时
+     * read_dialog_inbox(d, max_message_id)），所以旧/空 ids 等于水位钉在
+     * 原地；第二次进 fresh GetChat 仍报同一 lastReadInboxMessageId，于是
+     * 又落在同一分割线。且旧实现 fire-and-forget、无结果检查、无重试，
+     * 静默失败谁也不知道。
+     *
+     * 新实现（[markChatReadAwait]）：以 fresh GetChat 的 lastMessage.id
+     * 为准标（单 id 即够，max 语义，水位直接推到最新）；标完重取一次 GetChat
+     * 核对 unreadCount==0，不为 0 重试一次；全程 Log.d("ChatRead")。
+     * 本函数仍是 fire-and-forget 包装（调用点不动），核对与重试在挂起版里做。
+     */
     fun markChatRead(chatId: Long) {
         val targetChatId = chatId
         scope.launch {
-            val ids = stateMutex.withLock {
-                val cached = messageFlows[targetChatId]?.value
-                    ?.map { it.id }?.toLongArray()
-                // LongArray 没有 isNullOrEmpty（只有 isEmpty/isNotEmpty），直接判空。
-                if (cached != null && cached.isNotEmpty()) {
-                    cached
-                } else {
-                    val lastId = chatCache[targetChatId]?.lastMessage?.id ?: 0L
-                    if (lastId != 0L) longArrayOf(lastId) else longArrayOf()
-                }
-            }
-            val request = TdApi.ViewMessages().apply {
-                this.chatId = targetChatId
-                messageIds = ids
-                source = TdApi.MessageSourceChatHistory()
-                forceRead = true
-            }
-            sendAwait(request)
+            markChatReadAwait(targetChatId)
         }
+    }
+
+    /**
+     * 0.2.29：可核对的标已读——返回 true 表示已亲眼确认服务端 unreadCount==0。
+     * 调用方（入口 effect）不等它，滚动不被它拖慢；失败时兜底靠持久化的
+     * lastViewed 水位（SettingsStore.getLastViewedMessageId），不靠它重试到天荒地老。
+     */
+    suspend fun markChatReadAwait(chatId: Long): Boolean {
+        repeat(2) { attempt ->
+            val before = fetchChat(chatId)
+            if (before == null) {
+                Log.d("ChatRead", "mark chat=$chatId attempt=$attempt fetchChat=null, retry")
+                return@repeat
+            }
+            val beforeUnread = before.unreadCount
+            val beforeWatermark = before.lastReadInboxMessageId
+            val latestId = before.lastMessage?.id ?: 0L
+            Log.d(
+                "ChatRead",
+                "mark chat=$chatId attempt=$attempt before unread=$beforeUnread " +
+                    "watermark=$beforeWatermark latest=$latestId",
+            )
+            if (latestId == 0L) {
+                // 空对话：没东西可标，算已读。
+                Log.d("ChatRead", "mark chat=$chatId attempt=$attempt latest=0, nothing to mark")
+                return true
+            }
+            val ok = viewMessagesUpTo(chatId, latestId)
+            val after = fetchChat(chatId)
+            val afterUnread = after?.unreadCount ?: -1
+            val afterWatermark = after?.lastReadInboxMessageId ?: -1L
+            Log.d(
+                "ChatRead",
+                "mark chat=$chatId attempt=$attempt viewOk=$ok " +
+                    "after unread=$afterUnread watermark=$afterWatermark",
+            )
+            if (ok && afterUnread == 0) return true
+        }
+        Log.d("ChatRead", "mark chat=$chatId FAILED after 2 attempts")
+        return false
+    }
+
+    /** 单次 ViewMessages：只传最新一条 id（max 语义即推到最新），返回是否拿到 Ok。 */
+    private suspend fun viewMessagesUpTo(chatId: Long, maxId: Long): Boolean {
+        val request = TdApi.ViewMessages().apply {
+            this.chatId = chatId
+            messageIds = longArrayOf(maxId)
+            source = TdApi.MessageSourceChatHistory()
+            forceRead = true
+        }
+        val result = sendAwait(request)
+        return result is TdApi.Ok
+    }
+
+    /** 0.2.29：当前账号自己的头像小图文件（账号管理页用）。 */
+    suspend fun ownAvatarFile(): File? {
+        val result = sendAwait(TdApi.GetMe())
+        val me = result as? TdApi.User ?: return null
+        val fileId = me.profilePhoto?.small?.id ?: 0
+        if (fileId == 0) return null
+        return downloadFileById(fileId)
     }
 
     /** 对话头像小图 fileId -> 本地文件（没有就 DownloadFile 下下来等完成）。 */

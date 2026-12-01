@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -113,6 +114,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -131,6 +133,8 @@ import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.ui.theme.BubbleColors
 import com.chan.telepilot.ui.theme.ChatBodyStyle
+import com.chan.telepilot.ui.theme.chatBodyStyle
+import com.chan.telepilot.ui.theme.chatQuotePreviewStyle
 import com.chan.telepilot.ui.theme.ChatDateCapsuleStyle
 import com.chan.telepilot.ui.theme.ChatPinnedPreviewStyle
 import com.chan.telepilot.ui.theme.ChatQuoteNameStyle
@@ -264,6 +268,8 @@ fun ChatScreen(
     val bubbleRadius by settings.bubbleRadius.collectAsState()
     // 0.2.21：气泡不透明度（默认 75%，改了立刻生效）。
     val bubbleOpacity by settings.bubbleOpacity.collectAsState()
+    // 0.2.29：消息字体大小（默认 19sp，聊天设置滑条改，改了立刻生效）。
+    val messageFontSize by settings.messageFontSize.collectAsState()
     // 0.2.7：看图翻页用的全部图片消息（按 id 升序，即时间顺序）。
     // 0.2.27：包进 remember——原来是组合里直接 filter，ChatScreen 每次重组
     // 都跑一遍（0.2.26 之前每滚一像素就重组一次，白白烧主线程）。
@@ -282,11 +288,41 @@ fun ChatScreen(
         }
     }
 
+    // 0.2.29：离开对话时把已读水位（实际看到的最大 id）落盘，供下次进对话
+    // 判断分割线是否过期（回弹兜底）。readUpToId 是 remember 的态，onDispose
+    // 里读到的是离开那一刻的最新值。
+    DisposableEffect(chatId) {
+        onDispose {
+            val seen = readUpToId
+            if (seen > 0L) {
+                settings.setLastViewedMessageId(chatId, seen)
+                Log.d("ChatRead", "leave chat=$chatId persist lastViewed=$seen")
+            }
+        }
+    }
+
     LaunchedEffect(chatId) {
         repository.openChat(chatId)
         // 0.2.14：先取未读水位（GetChat 的 lastReadInboxMessageId），再 markChatRead——
         // 反过来水位变最新，分割线没处放。取完立刻记 dividerLoaded，首次滚动等它。
         unreadDividerId = repository.loadUnreadDividerId(chatId)
+        // 0.2.29：回弹兜底——若分割线严格小于上次实际看到的最大 id，说明这条
+        // 分割线早已看过、是旧的（第一次的 mark 没把服务端水位推过去），直接当
+        // 无未读处理，初始滚动到底，绝不跳回旧分割线。必须是严格小于：等于时
+        // 用户只看到水位那条，水位之后的消息确实没看过，分割线是新鲜的，留着
+        // 落到第一条未读（0.2.25 的“打开跳未读”不能坏）。
+        val lastViewed = settings.getLastViewedMessageId(chatId)
+        Log.d(
+            "ChatRead",
+            "enter chat=$chatId divider=$unreadDividerId lastViewed=$lastViewed",
+        )
+        if (unreadDividerId != 0L && unreadDividerId < lastViewed) {
+            Log.d(
+                "ChatRead",
+                "enter chat=$chatId stale divider $unreadDividerId < $lastViewed, clear to 0",
+            )
+            unreadDividerId = 0L
+        }
         // 0.2.27：已读水位从进对话时的水位开始（没未读就是 0，角标恒 0）。
         readUpToId = unreadDividerId
         dividerLoaded = true
@@ -430,6 +466,11 @@ fun ChatScreen(
         val item = displayItems.getOrNull(aboveIndex) ?: return@LaunchedEffect
         if (item is DisplayItem.Message && item.message.id > readUpToId) {
             readUpToId = item.message.id
+            // 0.2.29：滚过去就是看到了，lastViewed 跟着走（进程被杀也不丢，
+            // 下次进对话分割线过期判断才准）。只在变大时写盘。
+            if (item.message.id > settings.getLastViewedMessageId(chatId)) {
+                settings.setLastViewedMessageId(chatId, item.message.id)
+            }
         }
     }
     // 滑到顶部加载更多旧消息。只盯 firstVisibleItemIndex：翻页后它仍是 0，
@@ -959,6 +1000,7 @@ fun ChatScreen(
                                         bubbleRadius = bubbleRadius,
                                         bubbleOpacity = bubbleOpacity,
                                         pureBlack = pureBlack,
+                                        messageFontSize = messageFontSize,
                                     )
                                 }
                             }
@@ -984,6 +1026,7 @@ fun ChatScreen(
                                 bubbleRadius = bubbleRadius,
                                 bubbleOpacity = bubbleOpacity,
                                 pureBlack = pureBlack,
+                                messageFontSize = messageFontSize,
                             )
                         }
                         } // Column（0.2.8 长按包装）
@@ -1036,6 +1079,13 @@ fun ChatScreen(
         LaunchedEffect(isAtBottom) {
             if (isAtBottom && entryLatestId != 0L && entryLatestId > readUpToId) {
                 readUpToId = entryLatestId
+            }
+            // 0.2.29：拉到底 = 实际看到了最新一条，立刻落盘 lastViewed（不等
+            // onDispose，进程被杀也不丢）；同时再调一次 markChatRead——这时
+            // flow 里已有最新消息，服务端水位也推到最新，第二次进来直接无未读。
+            if (isAtBottom && entryLatestId != 0L) {
+                settings.setLastViewedMessageId(chatId, entryLatestId)
+                repository.markChatRead(chatId)
             }
         }
         AnimatedVisibility(
@@ -1587,6 +1637,8 @@ private fun QuoteBlock(
     isDark: Boolean,
     secondaryColor: Color,
     onClick: (() -> Unit)?,
+    // 0.2.29：被引内容字号跟消息字号走（默认 ChatQuotePreviewStyle）。
+    previewStyle: TextStyle = ChatQuotePreviewStyle,
 ) {
     Row(
         modifier = Modifier.padding(bottom = 4.dp)
@@ -1612,7 +1664,7 @@ private fun QuoteBlock(
             if (preview.isNotEmpty()) {
                 Text(
                     text = preview,
-                    style = ChatQuotePreviewStyle,
+                    style = previewStyle,
                     color = secondaryColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1640,6 +1692,9 @@ private fun MessageBubble(
     bubbleRadius: Int = 16,
     // 0.2.21：气泡不透明度（0~100，默认 75；只作用于气泡背景色）。
     bubbleOpacity: Int = 75,
+    // 0.2.29：消息字体大小（sp，默认 19 = ChatBodyStyle；14~22，只作用于
+    // 气泡正文、译文、配文、引用、链接预览正文；发送者名/时间戳/按钮不动）。
+    messageFontSize: Int = 19,
     // 0.2.8：纯黑主题——对方气泡用提亮的 #25364A（#182533 在纯黑底上太暗），
     // 自己气泡蓝紫不变；时间戳色不变。
     pureBlack: Boolean = false,
@@ -1662,6 +1717,10 @@ private fun MessageBubble(
     } else {
         if (isDark) BubbleColors.OtherDarkTime else BubbleColors.OtherLightTime
     }
+    // 0.2.29：可调字号——正文样式与引用/预览样式按 messageFontSize 现算，
+    // 只影响本气泡内的正文类文字（发送者名、时间戳、翻译按钮不动）。
+    val bodyStyle = remember(messageFontSize) { chatBodyStyle(messageFontSize) }
+    val quotePreviewStyle = remember(messageFontSize) { chatQuotePreviewStyle(messageFontSize) }
     // 0.2.3：翻译状态只创建一次，气泡内译文与气泡外小按钮共用同一份态。
     // 图片消息不走翻译（说明文字不翻译），也不跑自动翻译。
     val translationState = rememberTranslationState(
@@ -1711,6 +1770,7 @@ private fun MessageBubble(
                             isDark = isDark,
                             secondaryColor = bubbleSecondary,
                             onClick = onQuoteClick,
+                            previewStyle = quotePreviewStyle,
                         )
                     }
                     if (!own && message.senderName.isNotEmpty()) {
@@ -1728,6 +1788,7 @@ private fun MessageBubble(
                             client = client,
                             settings = settings,
                             photoMessages = photoMessages,
+                            messageFontSize = messageFontSize,
                         )
                         // 图片消息：时间戳仍在气泡内右下角单独一行——图片宽度固定，
                         // 这行不撑宽气泡；只有纯文本才用 inline 时间戳。
@@ -1751,7 +1812,7 @@ private fun MessageBubble(
                             settings = settings,
                             repository = repository,
                         )
-                        MediaCaption(message = message, own = own, isDark = isDark)
+                        MediaCaption(message = message, own = own, isDark = isDark, bodyStyle = bodyStyle)
                         BubbleTimestampRow(
                             message = message,
                             own = own,
@@ -1771,7 +1832,7 @@ private fun MessageBubble(
                             settings = settings,
                             repository = repository,
                         )
-                        MediaCaption(message = message, own = own, isDark = isDark)
+                        MediaCaption(message = message, own = own, isDark = isDark, bodyStyle = bodyStyle)
                         BubbleTimestampRow(
                             message = message,
                             own = own,
@@ -1812,6 +1873,7 @@ private fun MessageBubble(
                         Box {
                             MessageTextWithTranslation(
                                 state = translationState,
+                                textStyle = bodyStyle,
                                 secondaryColor = bubbleSecondary,
                                 // 0.2.7：链接颜色——己方蓝紫底用白字链接，别方用主题强调色。
                                 linkColor = if (own) {
@@ -1862,6 +1924,7 @@ private fun MessageBubble(
                             client = client,
                             settings = settings,
                             isDark = isDark,
+                            previewStyle = quotePreviewStyle,
                         )
                     }
                     // 0.2.7：表情回应行（点表情切换自己的回应，+ 号打开选择器）。
@@ -2079,12 +2142,18 @@ private fun PhotoCaptionDialog(
 
 /** 媒体消息的说明文字（caption，不翻译，和图片消息一致）。 */
 @Composable
-private fun MediaCaption(message: ChatMessage, own: Boolean, isDark: Boolean) {
+private fun MediaCaption(
+    message: ChatMessage,
+    own: Boolean,
+    isDark: Boolean,
+    // 0.2.29：配文字号跟消息字号走（默认 ChatBodyStyle）。
+    bodyStyle: TextStyle = ChatBodyStyle,
+) {
     if (message.text.isBlank()) return
     Spacer(modifier = Modifier.height(4.dp))
     Text(
         text = message.text,
-        style = ChatBodyStyle,
+        style = bodyStyle,
         color = if (own && isDark) Color.White else MaterialTheme.colorScheme.onSurface,
     )
 }
@@ -2440,6 +2509,8 @@ private fun LinkPreviewCard(
     client: TdLibClient,
     settings: SettingsStore,
     isDark: Boolean,
+    // 0.2.29：描述字号跟消息字号走（默认 ChatQuotePreviewStyle；站名/标题不动）。
+    previewStyle: TextStyle = ChatQuotePreviewStyle,
 ) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
@@ -2484,7 +2555,7 @@ private fun LinkPreviewCard(
         if (preview.description.isNotEmpty()) {
             Text(
                 text = preview.description,
-                style = ChatQuotePreviewStyle,
+                style = previewStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -2495,7 +2566,7 @@ private fun LinkPreviewCard(
         ) {
             Text(
                 text = preview.url,
-                style = ChatQuotePreviewStyle,
+                style = previewStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2862,6 +2933,8 @@ private fun ThreadScreen(
     // 0.2.8：纯黑主题透传给气泡（和主对话页一致）。
     val themeMode by settings.themeMode.collectAsState()
     val pureBlack = themeMode == "pureblack"
+    // 0.2.29：消息字体大小（和主对话页一致，讨论串里的气泡也跟设置走）。
+    val messageFontSize by settings.messageFontSize.collectAsState()
     val messages by repository.messagesFor(chatId).collectAsState()
     var loaded by remember { mutableStateOf<List<ChatMessage>?>(null) }
     var input by remember { mutableStateOf("") }
@@ -2972,6 +3045,7 @@ private fun ThreadScreen(
                     bubbleRadius = bubbleRadius,
                     bubbleOpacity = bubbleOpacity,
                     pureBlack = pureBlack,
+                    messageFontSize = messageFontSize,
                 )
             }
             LinkUriHandlerProvider(settings) {
@@ -3012,6 +3086,7 @@ private fun ThreadScreen(
                                 bubbleRadius = bubbleRadius,
                                 bubbleOpacity = bubbleOpacity,
                                 pureBlack = pureBlack,
+                                messageFontSize = messageFontSize,
                             )
                         }
                     }

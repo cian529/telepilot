@@ -18,6 +18,9 @@ import android.content.pm.PackageManager
  * 是雷达，所以 TelePilotApp 启动时把存量 "alt3" 偏好迁移回 "default"，
  * 再用 ensureEnabled 按偏好断言各组件状态，保证恰好一个 launcher
  * 组件启用（manifest 只改图标不够、或之前状态乱了都能兜底）。
+ * 0.2.29：默认图标换成官方 Telegram 版（紫渐变底 + 蓝白渐变纸飞机，飞机
+ * 占图标约六成）；星星球已彻底去掉，default 的文案从“默认（星星）”改成
+ * “默认（纸飞机）”。alt1/alt2/alt3 三个可选项不动。
  */
 object AppIconHelper {
     const val KEY_DEFAULT = "default"
@@ -31,7 +34,7 @@ object AppIconHelper {
         KEY_ALT1 -> "纸飞机 1"
         KEY_ALT2 -> "纸飞机 2"
         KEY_ALT3 -> "雷达"
-        else -> "默认（星星）"
+        else -> "默认（纸飞机）"
     }
 
     private fun componentName(context: Context, key: String): ComponentName = when (key) {

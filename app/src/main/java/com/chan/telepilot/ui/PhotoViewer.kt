@@ -45,6 +45,7 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.ui.theme.ChatBodyStyle
+import com.chan.telepilot.ui.theme.chatBodyStyle
 
 /**
  * 图片消息内容：ChatMessage.photoFileId 已是 B 模块映射好的最大尺寸 file id，
@@ -62,6 +63,8 @@ fun PhotoMessageContent(
     client: TdLibClient,
     settings: SettingsStore? = null,
     modifier: Modifier = Modifier,
+    /** 0.2.29：配文字号（默认 19sp = ChatBodyStyle），由 MessageBubble 按设置传进来。 */
+    messageFontSize: Int = 19,
     /** 同一对话里的全部图片消息（0.2.7，全屏看图翻页用；空时只看当前这一张）。 */
     photoMessages: List<ChatMessage> = emptyList(),
 ) {
@@ -122,7 +125,7 @@ fun PhotoMessageContent(
                 if (message.text.isNotEmpty()) {
                     Text(
                         text = message.text,
-                        style = ChatBodyStyle,
+                        style = chatBodyStyle(messageFontSize),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(top = 4.dp),
                     )

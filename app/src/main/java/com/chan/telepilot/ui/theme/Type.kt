@@ -5,6 +5,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 /**
  * TelePilot 字阶（与 ShellPilot / GitPilot / WatchPilot 同款）。
@@ -77,6 +78,17 @@ val ChatBodyStyle = TextStyle(
     fontWeight = FontWeight.Normal, letterSpacing = 0.25.sp,
 )
 
+/**
+ * 0.2.29：可调字号版正文样式——fontSizeSp 由设置里的 messageFontSize 给
+ * （默认 19sp = ChatBodyStyle，范围 14~22）。行高按默认比例 25/19 等比放缩，
+ * 22sp 下长消息、引用块、翻译行仍正常换行不断行。
+ */
+fun chatBodyStyle(fontSizeSp: Int): TextStyle = TextStyle(
+    fontSize = fontSizeSp.sp,
+    lineHeight = (fontSizeSp * 25f / 19f).sp,
+    fontWeight = FontWeight.Normal, letterSpacing = 0.25.sp,
+)
+
 /** 对话页发送者名：15sp，字重保持 Medium（本来就粗，不改）。 */
 val ChatSenderNameStyle = TextStyle(
     fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
@@ -109,6 +121,20 @@ val ChatQuoteNameStyle = TextStyle(
 val ChatQuotePreviewStyle = TextStyle(
     fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal,
 )
+
+/**
+ * 0.2.29：可调字号版引用/链接预览正文样式——引用块被引内容与链接预览描述
+ * 跟着消息字号走，按默认比例 13/19 等比放缩，下限 11sp（字号调到最小 14sp
+ * 时引用行仍可读）。引用人名（ChatQuoteNameStyle 14sp）与预览标题不动。
+ */
+fun chatQuotePreviewStyle(fontSizeSp: Int): TextStyle {
+    val size = maxOf(11, (fontSizeSp * 13f / 19f).roundToInt())
+    return TextStyle(
+        fontSize = size.sp,
+        lineHeight = (size * 18f / 13f).sp,
+        fontWeight = FontWeight.Normal,
+    )
+}
 
 /**
  * 主页字阶（0.2.6，照官方 Telegram 主页比例放大）：只主页用，

@@ -157,13 +157,40 @@ class SettingsStore(context: Context) {
     fun setBubbleOpacity(opacity: Int) =
         putInt("bubble_opacity", opacity.coerceIn(0, 100), _bubbleOpacity)
 
+    /**
+     * 0.2.29：消息字体大小（sp，默认 19 = 现在气泡正文 ChatBodyStyle 的字号，
+     * 可调 14~22，只作用于聊天消息气泡正文——正文、译文、发图配文、引用块、
+     * 链接预览正文；主页列表（名字 19/预览 17/时间 15）与设置页等其他页面不动。
+     * 聊天设置滑条改，改了立刻生效（MessageBubble 经参数读这个流重组）。
+     */
+    private val _messageFontSize = intFlow("message_font_size", 19)
+    val messageFontSize: StateFlow<Int> = _messageFontSize.asStateFlow()
+    fun setMessageFontSize(sizeSp: Int) =
+        putInt("message_font_size", sizeSp.coerceIn(14, 22), _messageFontSize)
+
+    /**
+     * 0.2.29：某对话上次看到的消息 id（回弹修法的兜底水位）。
+     * 键是动态的（last_viewed_<chatId>），仍走同一个偏好文件，不另开文件。
+     * 读到的是用户实际滚过去看到的最大 id（不是服务端已读水位）；进对话时
+     * 若未读分割线严格小于它，说明那条分割线早已看过、是旧的，直接当无未读处理。
+     * 注意必须是严格小于：等于时用户只看到水位那条，水位之后的消息确实没看过，
+     * 分割线是新鲜的，不能清（否则第一次进有未读的群会直接到底，坏了 0.2.25 的
+     * “打开跳未读”）。
+     */
+    fun getLastViewedMessageId(chatId: Long): Long =
+        prefs.getLong("last_viewed_$chatId", 0L)
+
+    fun setLastViewedMessageId(chatId: Long, messageId: Long) {
+        prefs.edit().putLong("last_viewed_$chatId", messageId).apply()
+    }
+
     /** 聊天列表预览行数：2 或 3（默认 2，官方“预览聊天列表”同款切换）。 */
     private val _chatListPreviewLines = intFlow("chat_list_preview_lines", 2)
     val chatListPreviewLines: StateFlow<Int> = _chatListPreviewLines.asStateFlow()
     fun setChatListPreviewLines(lines: Int) =
         putInt("chat_list_preview_lines", if (lines == 3) 3 else 2, _chatListPreviewLines)
 
-    /** 应用图标：default（星星，0.2.13 起默认）| alt1 | alt2 | alt3（雷达）（activity-alias 切换）。 */
+    /** 应用图标：default（纸飞机，0.2.29 起默认，官方版）| alt1 | alt2 | alt3（雷达）（activity-alias 切换）。 */
     private val _appIcon = stringFlow("app_icon", "default")
     val appIcon: StateFlow<String> = _appIcon.asStateFlow()
     fun setAppIcon(icon: String) = putString("app_icon", icon, _appIcon)

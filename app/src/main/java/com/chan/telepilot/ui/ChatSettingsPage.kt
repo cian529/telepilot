@@ -214,6 +214,27 @@ fun ChatSettingsPage(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // 0.2.29：消息字体大小滑条（气泡透明度滑条同款，默认 19sp = 现在的字号，
+                // 可调 14~22sp；只改聊天消息气泡正文——正文、译文、配文、引用、链接预览
+                // 正文；主页列表与设置页等其他页面字号不动）。
+                val messageFontSize by settings.messageFontSize.collectAsState()
+                Text(
+                    text = "消息字体大小：${messageFontSize}sp",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Slider(
+                    value = messageFontSize.toFloat(),
+                    onValueChange = { settings.setMessageFontSize(it.toInt().coerceIn(14, 22)) },
+                    valueRange = 14f..22f,
+                    steps = 7,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "滑条实时生效，对话页气泡正文跟着变大变小；默认 19sp。14sp 最小、22sp 最大。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             SettingsDivider()
             SettingsRow(

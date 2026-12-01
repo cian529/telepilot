@@ -1,8 +1,6 @@
 package com.chan.telepilot.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,11 +8,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -39,12 +35,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.TdLibAccount
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibManager
+import java.io.File
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 账号管理页（MainActivity 的 Screen.Accounts）。
@@ -91,6 +88,26 @@ fun AccountsScreen(
             }
         }
         unreadByAccount = map
+    }
+    // 0.2.29：每账号真实头像——进页时用各账号自己的 Client 取自己的头像小图
+    // （ownAvatarFile：GetMe → profilePhoto.small → DownloadFile；没头像或
+    // 下不到返回 null，不阻塞页面）。没启动过的账号没有 Client，头像不显示、
+    // 留首字母占位；加载中先显示占位，下载完换真实头像。
+    var avatarByAccount by remember { mutableStateOf<Map<String, File?>>(emptyMap()) }
+    LaunchedEffect(accounts) {
+        val map = mutableMapOf<String, File?>()
+        for (account in accounts) {
+            val client = manager.clientFor(account.id) ?: continue
+            val repo = ChatRepository(client)
+            try {
+                map[account.id] = withTimeoutOrNull(20_000) { repo.ownAvatarFile() }
+            } catch (_: Exception) {
+                // 下不到就不显示头像，不阻塞页面。
+            } finally {
+                repo.close()
+            }
+        }
+        avatarByAccount = map
     }
 
     Scaffold(
@@ -140,22 +157,13 @@ fun AccountsScreen(
                         .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // 头像占位：显示名首字，名字空时用手机号末 2 位。
-                    val initial = account.displayName.firstOrNull()?.toString()
-                        ?: account.phone.takeLast(2)
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = initial,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
+                    // 0.2.29：真实头像（有图显示图；没图/加载中/下载失败时
+                    // AvatarImage 画首字母占位）。名字空时用手机号当名字。
+                    AvatarImage(
+                        file = avatarByAccount[account.id],
+                        name = account.displayName.ifBlank { account.phone },
+                        size = 40.dp,
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

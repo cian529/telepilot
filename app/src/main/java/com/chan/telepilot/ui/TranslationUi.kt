@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
@@ -326,6 +327,8 @@ fun MessageTextWithTranslation(
     state: TranslationState,
     secondaryColor: Color? = null,
     modifier: Modifier = Modifier,
+    /** 0.2.29：正文字号（默认 ChatBodyStyle 19sp），由 MessageBubble 按设置传进来；译文同字号。 */
+    textStyle: TextStyle = ChatBodyStyle,
     /** 链接颜色（0.2.7）：气泡里不用主题 primary（己方蓝紫底上看不清），由气泡方给。 */
     linkColor: Color = MaterialTheme.colorScheme.primary,
 ) {
@@ -338,7 +341,7 @@ fun MessageTextWithTranslation(
             // LocalUriHandler（对话页按“应用内浏览器”开关提供实现）；
             // 只有链接 span 响应点击，气泡本身没有点按，不冲突。
             text = linkifyText(message.text, linkColor),
-            style = ChatBodyStyle,
+            style = textStyle,
             color = MaterialTheme.colorScheme.onSurface,
         )
         // 0.2.15：translated 取本地 val 再判空，不用 !!（state 是 var，编译器
@@ -351,7 +354,7 @@ fun MessageTextWithTranslation(
             // 有链接的译文用气泡下的“收起译文”按钮收回。
             Text(
                 text = linkifyText(translated, linkColor),
-                style = ChatBodyStyle,
+                style = textStyle,
                 color = translatedTextColor,
                 modifier = if (UrlRegex.containsMatchIn(translated)) {
                     Modifier
