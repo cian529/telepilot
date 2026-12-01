@@ -1619,7 +1619,15 @@ class ChatRepository(private val client: TdLibClient) {
                 }
             },
         )
-        if (result is TdApi.Ok) return null
+        if (result is TdApi.Ok) {
+            // 0.2.13：写成功也记一行。重读比对时靠它区分“写成功但服务端没变”
+            // （写/读路径之一在撒谎）和“写失败”（下面那行 failed 日志）。
+            Log.d(
+                "ChatRepository",
+                "setPrivacyVisibility ${targetSetting::class.simpleName}: Ok, mode=$mode",
+            )
+            return null
+        }
         val error = result as? TdApi.Error
         val detail = error?.let { "code=${it.code} message=${it.message}" }
             ?: "timeout/no response"

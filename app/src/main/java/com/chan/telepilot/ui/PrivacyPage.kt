@@ -1,5 +1,6 @@
 package com.chan.telepilot.ui
 
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
@@ -84,10 +85,14 @@ fun PrivacyPage(
     var devicesCount by remember { mutableStateOf(-1) }
     var visibility by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
+    // 0.2.13：子页保存后（onSaved）也重读一遍再显示——LaunchedEffect 只在首次
+    // 组合跑一次，子页返回后列表还留着乐观值；refreshTick 变化就全量重读。
+    var refreshTick by remember { mutableStateOf(0) }
+
     // 锁定码状态（设/改/关弹窗回来后刷新）。
     var passcodeState by remember { mutableStateOf(settings.hasPasscode()) }
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, refreshTick) {
         if (repository == null) return@LaunchedEffect
         // loadPasswordState() 可能返回 null（读不到时），只调一次、安全调用。
         val state = repository.loadPasswordState()
@@ -125,6 +130,9 @@ fun PrivacyPage(
             onBack = { editing = null },
             onSaved = { mode ->
                 visibility = visibility + (editingDef.key to mode)
+                // 0.2.13：子页保存的是重读比对过的服务端真实值；再全量重读一次，
+                // 列表显示的永远是服务端刚回来的值，不是乐观值。
+                refreshTick++
             },
         )
         return
@@ -338,7 +346,9 @@ private fun autoDeleteLabel(seconds: Int): String = when (seconds) {
  * 隐私子页：三档单选（所有人 / 我的联系人 / 关闭）。
  * 服务端规则混杂时显示“自定义”选中态（不提供编辑入口，点三档替换规则）。
  * allowNobody=false 的项不渲染“关闭”行（服务端只允许两档）。
- * 失败回滚并 Toast 显示服务端原话。
+ * 0.2.13：失败/未生效绝不能只靠 Toast（一闪而过用户看不见）——文案常驻
+ * 显示在页内；写成功后立刻重读比对，重读结果说了算（Ok 不等于生效，
+ * 0.2.12 上点了“关闭”没报失败、重进却变“所有人”就是教训）。
  */
 @Composable
 private fun PrivacySettingPage(
@@ -351,6 +361,9 @@ private fun PrivacySettingPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var mode by remember { mutableStateOf(initial) }
+    // 0.2.13：失败/未生效的文案常驻页内（只靠 Toast 一闪而过，用户点完
+    // 马上按返回就看不见；设置失败必须让用户在页内看到才算数）。
+    var errorText by remember { mutableStateOf("") }
 
     LaunchedEffect(repository, def.key) {
         if (mode.isEmpty()) mode = repository.loadPrivacyVisibility(def.setting())
@@ -361,13 +374,51 @@ private fun PrivacySettingPage(
     fun setMode(newMode: String) {
         val previous = mode
         mode = newMode
+        errorText = ""
         scope.launch {
-            val error = repository.setPrivacyVisibility(def.setting(), newMode)
-            if (error != null) {
+            try {
+                val error = repository.setPrivacyVisibility(def.setting(), newMode)
+                if (error != null) {
+                    // 写失败：服务端原话必须 Toast 出来，同时常驻页内 + 打 Log。
+                    mode = previous
+                    val msg = "设置失败：$error"
+                    errorText = msg
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    Log.d("PrivacySettingPage", "${def.key} set $newMode failed: $error")
+                    return@launch
+                }
+                // 0.2.13：写完立刻重读比对——让服务端自己说话。Ok 不等于生效：
+                // 0.2.12 上用户点了“关闭”没报失败，重进却变“所有人”，
+                // 说明写/读至少有一方在撒谎；重读结果说了算。
+                val verified = repository.loadPrivacyVisibility(def.setting())
+                if (verified == newMode) {
+                    onSaved(newMode)
+                } else if (verified.isEmpty()) {
+                    // 重读失败（超时/断网）：没法确认，不乱回滚；退出重进可确认。
+                    val msg = "设置已提交，但没能读到服务端状态，退出重进可确认"
+                    errorText = msg
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    Log.d("PrivacySettingPage", "${def.key} set $newMode ok, reread failed")
+                    onSaved(newMode)
+                } else {
+                    val msg = "设置未生效，服务端当前是：${privacyValueLabel(verified)}"
+                    errorText = msg
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    Log.d(
+                        "PrivacySettingPage",
+                        "${def.key} set $newMode ok but server says $verified",
+                    )
+                    mode = verified
+                    onSaved(verified)
+                }
+            } catch (e: Exception) {
+                // 兜底：写/读抛异常也不能静默吞掉（协程悄悄死掉、UI 留着乐观值，
+                // 正是 0.2.12 “点了关闭、重进变所有人”的可能形态之一）。
                 mode = previous
-                Toast.makeText(context, "设置失败：$error", Toast.LENGTH_LONG).show()
-            } else {
-                onSaved(newMode)
+                val msg = "设置失败：${e.message ?: e::class.simpleName}"
+                errorText = msg
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                Log.d("PrivacySettingPage", "${def.key} set $newMode threw: $e")
             }
         }
     }
@@ -410,6 +461,14 @@ private fun PrivacySettingPage(
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
+        if (errorText.isNotEmpty()) {
+            Text(
+                text = errorText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
         Text(
             text = when (def.key) {
                 "calls" -> "注意：本 App 暂无通话功能，这里只设置规则，通话本身即将推出。"

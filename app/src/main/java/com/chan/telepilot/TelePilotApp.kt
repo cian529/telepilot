@@ -8,6 +8,7 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.FreeTranslator
 import com.chan.telepilot.tdlib.TdLibManager
 import com.chan.telepilot.tdlib.Translator
+import com.chan.telepilot.ui.AppIconHelper
 import com.chan.telepilot.ui.LocaleHelper
 import com.chan.telepilot.ui.NotificationHelper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +60,14 @@ class TelePilotApp : Application() {
             override fun onActivityDestroyed(activity: Activity) {}
         })
         NotificationHelper.createChannels(this, settings)
+        // 0.2.13：默认图标改成星星。升级迁移：以前选过 alt3 的用户意图是星星，
+        // 但 0.2.13 起 alt3 是雷达，偏好必须迁回 default（星星已是默认组件）；
+        // 再按偏好断言各 launcher 组件状态，保证恰好一个启用（覆盖安装后
+        // 图标真换过来，之前状态乱了也能兜底）。
+        if (settings.appIcon.value == AppIconHelper.KEY_ALT3) {
+            settings.setAppIcon(AppIconHelper.KEY_DEFAULT)
+        }
+        AppIconHelper.ensureEnabled(this, settings.appIcon.value)
         tdLib.start()
     }
 }

@@ -18,13 +18,17 @@
     <application
         android:name=".TelePilotApp"
         android:allowBackup="true"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_launcher_alt3"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.TelePilot">
+        <!-- 0.2.13：默认图标改成星星（流星 + 蓝紫渐变圆，原 Alt3 图）。
+             MainActivity 仍是主 launcher 入口，图标直接换成星星图；覆盖安装后
+             启动器按 manifest 刷新图标，另有 TelePilotApp 启动时断言组件状态兜底。 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher_alt3"
             android:theme="@style/Theme.TelePilot"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
@@ -69,12 +73,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <!-- 0.2.11：高级版图标（流星 + 蓝紫渐变圆），做法同 alt1/alt2（192px PNG）。 -->
+        <!-- 0.2.13：雷达改成图标切换里的可选项（名字“雷达”），图换成原默认雷达。
+             0.2.11–0.2.12 里 Alt3 是星星；0.2.13 起星星是默认组件，Alt3 是雷达，
+             以前选过 Alt3（星星）的用户由 TelePilotApp 启动时把偏好迁移回 default。 -->
         <activity-alias
             android:name=".MainActivityAliasAlt3"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_alt3"
+            android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>

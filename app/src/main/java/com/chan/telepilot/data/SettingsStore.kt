@@ -142,7 +142,7 @@ class SettingsStore(context: Context) {
     fun setChatListPreviewLines(lines: Int) =
         putInt("chat_list_preview_lines", if (lines == 3) 3 else 2, _chatListPreviewLines)
 
-    /** 应用图标：default（雷达）| alt1 | alt2 | alt3（高级版星星，0.2.11）（activity-alias 切换）。 */
+    /** 应用图标：default（星星，0.2.13 起默认）| alt1 | alt2 | alt3（雷达）（activity-alias 切换）。 */
     private val _appIcon = stringFlow("app_icon", "default")
     val appIcon: StateFlow<String> = _appIcon.asStateFlow()
     fun setAppIcon(icon: String) = putString("app_icon", icon, _appIcon)
