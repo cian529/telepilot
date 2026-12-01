@@ -34,6 +34,11 @@ import kotlinx.coroutines.withContext
 /** 头像位图内存缓存：key 是本地文件绝对路径（头像换了 fileId 也会变，不会串）。 */
 private val avatarBitmapCache = ConcurrentHashMap<String, Bitmap>()
 
+/** 清掉全部头像位图缓存（换头像成功后强制刷新用，旧图再也不会被误画出来）。 */
+fun clearAvatarBitmapCache() {
+    avatarBitmapCache.clear()
+}
+
 private val avatarColors = listOf(
     Color(0xFF00897B),
     Color(0xFF7B1FA2),

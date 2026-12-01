@@ -3,10 +3,7 @@ package com.chan.telepilot.ui
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,7 +71,7 @@ import kotlinx.coroutines.withContext
 /**
  * 个人资料页（0.2.8 重写，官方结构）。
  * 顶栏：左上角二维码、右上角 ⋮ 菜单（分享名片、复制用户名）；
- * 大圆形头像（点开看大图）；名字 + 在线状态；
+ * 大圆形头像（点开菜单：设置照片 / 查看大图）；名字 + 在线状态；
  * 三按钮：设置照片（SetProfilePhoto 真换头像）、编辑信息（进账号页）、
  * 设置（进设置页）；电话卡片（真实手机号）；
  * “动态 / 已归档的动态”页签（GetChatActiveStories / GetChatArchivedStories
@@ -107,7 +104,7 @@ fun ProfileScreen(
     var showQr by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showBigAvatar by remember { mutableStateOf(false) }
-    var uploadingPhoto by remember { mutableStateOf(false) }
+    var showAvatarMenu by remember { mutableStateOf(false) }
 
     fun reloadMe() {
         scope.launch {
@@ -134,39 +131,9 @@ fun ProfileScreen(
         reloadStories()
     }
 
-    // 选图 → 拷到 filesDir → SetProfilePhoto 真换头像。
-    val pickPhoto = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent(),
-    ) { uri: Uri? ->
-        if (uri == null || repository == null) return@rememberLauncherForActivityResult
-        uploadingPhoto = true
-        scope.launch {
-            val file = withContext(Dispatchers.IO) {
-                try {
-                    val target = File(context.filesDir, "profile_photo.jpg")
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        target.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    target
-                } catch (_: Exception) {
-                    null
-                }
-            }
-            if (file == null || !file.exists()) {
-                uploadingPhoto = false
-                Toast.makeText(context, "读取图片失败", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            val error = repository.setMyProfilePhoto(file.absolutePath)
-            uploadingPhoto = false
-            if (error == null) {
-                Toast.makeText(context, "头像已更新", Toast.LENGTH_SHORT).show()
-                reloadMe()
-            } else {
-                Toast.makeText(context, "设置头像失败：$error", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
+    // 选图换头像（0.2.22 共用流程，见 ProfilePhotoPicker：每步都 Toast +
+    // 记诊断日志，失败必吭声；成功后核对头像 fileId 真变了才报已更新）。
+    val photoPicker = rememberProfilePhotoPicker(repository) { reloadMe() }
 
     val displayName = me?.name?.takeIf { it.isNotBlank() }
         ?: account?.displayName?.takeIf { it.isNotBlank() }
@@ -246,12 +213,33 @@ fun ProfileScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(modifier = Modifier.height(8.dp))
-            // —— 大头像（点开看大图） ——
-            Box(
-                modifier = Modifier.clickable { showBigAvatar = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                AvatarImage(file = avatarFile, name = displayName, size = 120.dp)
+            // —— 大头像（点开菜单：设置照片 / 查看大图，0.2.22 照官方） ——
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier.clickable { showAvatarMenu = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AvatarImage(file = avatarFile, name = displayName, size = 120.dp)
+                }
+                DropdownMenu(
+                    expanded = showAvatarMenu,
+                    onDismissRequest = { showAvatarMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("设置照片") },
+                        onClick = {
+                            showAvatarMenu = false
+                            photoPicker.launch()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("查看大图") },
+                        onClick = {
+                            showAvatarMenu = false
+                            showBigAvatar = true
+                        },
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(12.dp))
             Text(
@@ -274,11 +262,11 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
-                    onClick = { pickPhoto.launch("image/*") },
-                    enabled = !uploadingPhoto,
+                    onClick = { photoPicker.launch() },
+                    enabled = !photoPicker.uploading,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(if (uploadingPhoto) "上传中…" else "设置照片")
+                    Text(if (photoPicker.uploading) "上传中…" else "设置照片")
                 }
                 Button(
                     onClick = onOpenAccountEdit,
@@ -506,9 +494,9 @@ private fun StoryThumb(
     }
 }
 
-/** 大头像弹窗（方形原图，不是圆形裁剪）。 */
+/** 大头像弹窗（方形原图，不是圆形裁剪）。0.2.22 起账号页共用，不再 private。 */
 @Composable
-private fun AvatarDialog(
+fun AvatarDialog(
     file: File?,
     name: String,
     onDismiss: () -> Unit,

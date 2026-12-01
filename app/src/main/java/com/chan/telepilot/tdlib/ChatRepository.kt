@@ -2552,17 +2552,23 @@ class ChatRepository(
 
     // ------------------------------------------------------------ 头像与动态（0.2.8）
 
-    /** 换头像（SetProfilePhoto，isPublic=true）。成功返回 null，失败返回服务端原话。 */
+    /** 换头像（SetProfilePhoto，isPublic=true）。成功返回 null，失败返回服务端原话。
+     * 0.2.22：sendAwait 30 秒没回包回 null，原来会被当成成功（误报“头像已更新”）；
+     * 现在 null 明确按失败算。 */
     suspend fun setMyProfilePhoto(filePath: String): String? {
-        val path = filePath
         val result = sendAwait(
             TdApi.SetProfilePhoto().apply {
                 photo = TdApi.InputChatPhotoStatic().apply {
-                    this.photo = TdApi.InputFileLocal().apply { this.path = path }
+                    this.photo = TdApi.InputFileLocal().apply { this.path = filePath }
                 }
                 isPublic = true
             },
         )
+        CrashLogger.log(
+            "avatar set result=" +
+                (result?.javaClass?.simpleName ?: "null(timeout)"),
+        )
+        if (result == null) return "服务器没回包，请重试"
         return (result as? TdApi.Error)?.message
     }
 

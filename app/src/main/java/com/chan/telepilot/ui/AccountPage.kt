@@ -2,6 +2,8 @@ package com.chan.telepilot.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -45,7 +49,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 账号页（0.2.8 重写，官方结构）。
- * 顶部头像 + 名字/电话/@用户名；名字/姓分开改；个人简介 70 字带计数；
+ * 顶部头像（点开菜单：设置照片 / 查看大图，0.2.22）+ 名字/电话/@用户名；名字/姓分开改；个人简介 70 字带计数；
  * 个人信息组：电话（点进去换号）、用户名、生日；
  * 个人频道（SetPersonalChat）；聊天自动化（商业功能：问候/离开消息开关、
  * 已连接机器人、可用功能列表）；添加账号（多账号列表带未读角标）；
@@ -117,6 +121,12 @@ fun AccountPage(
 
     LaunchedEffect(repository) { reload() }
 
+    var showAvatarMenu by remember { mutableStateOf(false) }
+    var showBigAvatar by remember { mutableStateOf(false) }
+
+    // 换头像（0.2.22，与资料页同一套共用流程）。
+    val photoPicker = rememberProfilePhotoPicker(repository) { reload() }
+
     BackHandler(enabled = personalChatPage) { personalChatPage = false }
     BackHandler(enabled = automationPage) { automationPage = false }
 
@@ -166,13 +176,46 @@ fun AccountPage(
             return@SettingsSubPageScaffold
         }
 
-        // —— 头部：头像 + 名字/电话/@用户名 ——
+        // —— 头部：头像（点开菜单：设置照片 / 查看大图，0.2.22）+ 名字/电话/@用户名 ——
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AvatarImage(
-                file = avatarFile,
-                name = current.name,
-                size = 72.dp,
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier.clickable { showAvatarMenu = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AvatarImage(
+                        file = avatarFile,
+                        name = current.name,
+                        size = 72.dp,
+                    )
+                }
+                DropdownMenu(
+                    expanded = showAvatarMenu,
+                    onDismissRequest = { showAvatarMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("设置照片") },
+                        onClick = {
+                            showAvatarMenu = false
+                            photoPicker.launch()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("查看大图") },
+                        onClick = {
+                            showAvatarMenu = false
+                            showBigAvatar = true
+                        },
+                    )
+                }
+            }
+            if (showBigAvatar) {
+                AvatarDialog(
+                    file = avatarFile,
+                    name = current.name,
+                    onDismiss = { showBigAvatar = false },
+                )
+            }
             Spacer(modifier = Modifier.width(16.dp))
             Column {
                 Text(
