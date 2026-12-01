@@ -1390,8 +1390,8 @@ class ChatRepository(private val client: TdLibClient) {
     suspend fun loadStatusVisibility(): String =
         loadPrivacyVisibility(TdApi.UserPrivacySettingShowStatus())
 
-    /** 设最后上线时间可见性：单条规则（AllowAll / AllowContacts / RestrictAll）。 */
-    suspend fun setStatusVisibility(mode: String): Boolean =
+    /** 设最后上线时间可见性：单条规则（AllowAll / AllowContacts / RestrictAll）。成功返回 null，失败返回服务端原话。 */
+    suspend fun setStatusVisibility(mode: String): String? =
         setPrivacyVisibility(TdApi.UserPrivacySettingShowStatus(), mode)
 
     /**
@@ -1425,11 +1425,20 @@ class ChatRepository(private val client: TdLibClient) {
         }
     }
 
-    /** 通用隐私可见性写（0.2.7）：单条规则（AllowAll / AllowContacts / RestrictAll）。 */
+    /**
+     * 通用隐私可见性写（0.2.7；0.2.8 改返回服务端原话）：
+     * 单条规则（AllowAll / AllowContacts / RestrictAll）。
+     * 成功返回 null；失败返回 TDLib 的错误文案（页面直接显示在 Toast 里），
+     * 并记 Log（code + message），不再只回 Boolean。
+     * 注意：不是所有 setting 都接受三档——UserPrivacySettingAllowFindingByPhoneNumber
+     * （通过电话号码找到我）官方文档只允许 AllowAll / AllowContacts，
+     * 发 RestrictAll（没人）服务端直接拒掉（0.2.7 的 bug：这项点“没人”必弹失败）。
+     * 页面侧对这项不提供“没人”选项；这里不拦，只透传错误。
+     */
     suspend fun setPrivacyVisibility(
         setting: TdApi.UserPrivacySetting,
         mode: String,
-    ): Boolean {
+    ): String? {
         val targetSetting = setting
         val rule: TdApi.UserPrivacySettingRule = when (mode) {
             "contacts" -> TdApi.UserPrivacySettingRuleAllowContacts()
@@ -1444,7 +1453,12 @@ class ChatRepository(private val client: TdLibClient) {
                 }
             },
         )
-        return result is TdApi.Ok
+        if (result is TdApi.Ok) return null
+        val error = result as? TdApi.Error
+        val detail = error?.let { "code=${it.code} message=${it.message}" }
+            ?: "timeout/no response"
+        Log.d("ChatRepository", "setPrivacyVisibility failed: $detail")
+        return error?.message ?: "未知错误"
     }
 
     // ------------------------------------------------------------ 两步验证（0.2.7）

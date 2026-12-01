@@ -35,6 +35,10 @@ import org.drinkless.tdlib.TdApi
  * - 0.2.7 新增：两步验证（GetPasswordState / SetPassword，真的设/改/取消密码
  *   + 恢复邮箱）、电话号码、转发消息、群组邀请、通过电话号码找到我、头像、
  *   简介——同一套三档映射复用（loadPrivacyVisibility / setPrivacyVisibility）。
+ * - 0.2.8：通过电话号码找到我只给两档——官方文档写明它只允许所有人/联系人，
+ *   发 RestrictAll（没人）服务端直接拒掉，这就是 0.2.7 点“没人”必弹“设置失败”
+ *   的根因（最后上线时间等其他项都接受三档，所以没事）；失败 Toast 改显示
+ *   服务端原话；“自定义”行加选中态单选钮，不再三行全空。
  * - 已阻止用户（GetBlockedMessageSenders / SetMessageSenderBlockList，真列表，
  *   可取消阻止；1.8.71 没有 GetBlockedUsers/BlockUser/UnblockUser）。
  * - 登录设备：已有的真功能 DevicesPage（GetActiveSessions/TerminateSession），
@@ -104,6 +108,7 @@ fun PrivacyPage(
             title = "通过电话号码找到我",
             setting = TdApi.UserPrivacySettingAllowFindingByPhoneNumber(),
             repository = repository,
+            allowNobody = false,
         )
         Spacer(modifier = Modifier.height(24.dp))
         PrivacyVisibilityGroup(
@@ -152,15 +157,21 @@ fun PrivacyPage(
 }
 
 /**
- * 一组隐私可见性三档（0.2.7，复用件）：
+ * 一组隐私可见性三档（0.2.7，复用件；0.2.8 补两点）：
  * setting 换一个 UserPrivacySetting 就是另一组（电话/转发/群组/头像/简介…），
- * 读/写都走仓库的通用函数；服务端规则混杂时显示“自定义”不提供编辑入口。
+ * 读/写都走仓库的通用函数；服务端规则混杂时显示“自定义”并以选中态单选钮标出，
+ * 不提供编辑入口。
+ * allowNobody=false：该 setting 不支持“没人”档（目前只有
+ * UserPrivacySettingAllowFindingByPhoneNumber，即“通过电话号码找到我”，
+ * 官方文档只允许所有人/联系人两档，发 RestrictAll 服务端直接拒掉），
+ * 不渲染“没人”行，底下注明原因；失败 Toast 显示服务端原话。
  */
 @Composable
 private fun PrivacyVisibilityGroup(
     title: String,
     setting: TdApi.UserPrivacySetting,
     repository: ChatRepository,
+    allowNobody: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -170,14 +181,18 @@ private fun PrivacyVisibilityGroup(
         visibility = repository.loadPrivacyVisibility(setting)
     }
 
+    // 不支持“没人”的项，服务端不可能返回 RestrictAll；万一读到也按“自定义”显示，
+    // 不让三行全空。
+    val shown = if (!allowNobody && visibility == "nobody") "custom" else visibility
+
     fun setVisibility(mode: String) {
         val previous = visibility
         visibility = mode
         scope.launch {
-            val ok = repository.setPrivacyVisibility(setting, mode)
-            if (!ok) {
+            val error = repository.setPrivacyVisibility(setting, mode)
+            if (error != null) {
                 visibility = previous
-                Toast.makeText(context, "设置失败", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "设置失败：${error}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -185,26 +200,38 @@ private fun PrivacyVisibilityGroup(
     SettingsGroup(title = title) {
         VisibilityRow(
             label = "所有人",
-            selected = visibility == "all",
+            selected = shown == "all",
             onClick = { setVisibility("all") },
         )
         SettingsDivider()
         VisibilityRow(
             label = "我的联系人",
-            selected = visibility == "contacts",
+            selected = shown == "contacts",
             onClick = { setVisibility("contacts") },
         )
-        SettingsDivider()
-        VisibilityRow(
-            label = "没人",
-            selected = visibility == "nobody",
-            onClick = { setVisibility("nobody") },
-        )
-        if (visibility == "custom") {
+        if (allowNobody) {
+            SettingsDivider()
+            VisibilityRow(
+                label = "没人",
+                selected = shown == "nobody",
+                onClick = { setVisibility("nobody") },
+            )
+        }
+        if (shown == "custom") {
             SettingsDivider()
             SettingsRow(
                 title = "自定义",
                 subtitle = "服务端规则较复杂，暂不支持在本页编辑",
+                trailing = {
+                    RadioButton(selected = true, onClick = {})
+                },
+            )
+        }
+        if (!allowNobody) {
+            SettingsDivider()
+            SettingsRow(
+                title = "仅支持两档",
+                subtitle = "Telegram 只允许这项设为“所有人”或“我的联系人”，不支持“没人”",
             )
         }
         if (visibility.isEmpty()) {
