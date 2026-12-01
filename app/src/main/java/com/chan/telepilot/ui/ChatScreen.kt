@@ -215,9 +215,10 @@ fun ChatScreen(
     // remember(chatId)：换对话时清掉，别把上一个对话的水位带过来。
     var unreadDividerId by remember(chatId) { mutableStateOf(0L) }
     var dividerLoaded by remember(chatId) { mutableStateOf(false) }
-    // 0.2.19：一键到底按钮的未读角标——进对话时的未读数（chat.unreadCount）。
-    // remember(chatId)：换对话时清掉，别把上一个对话的未读数带过来。
-    var entryUnreadCount by remember(chatId) { mutableStateOf(0) }
+    // 0.2.26：一键到底按钮角标的右边界——进对话时最后一条消息的 id。
+    // remember(chatId)：换对话时清掉。首次 messages 非空时记一次，之后不再变——
+    // 进对话后新到的消息由 markChatRead 清掉，不算未读。
+    var entryLatestId by remember(chatId) { mutableStateOf(0L) }
     var initialScrollDone by remember(chatId) { mutableStateOf(false) }
     // 0.2.25：初次滚动往上翻页时的防空转计数——连续 3 次翻页没带来新消息
     // （报错/超时）就先滚到分割线，不再刷服务器。
@@ -280,8 +281,6 @@ fun ChatScreen(
         // 0.2.14：先取未读水位（GetChat 的 lastReadInboxMessageId），再 markChatRead——
         // 反过来水位变最新，分割线没处放。取完立刻记 dividerLoaded，首次滚动等它。
         unreadDividerId = repository.loadUnreadDividerId(chatId)
-        // 0.2.19：角标未读数必须在 markChatRead 之前取——mark 完服务端未读就变 0。
-        entryUnreadCount = repository.loadUnreadCount(chatId)
         dividerLoaded = true
         repository.loadHistory(chatId)
         repository.loadReadState(chatId)
@@ -404,6 +403,14 @@ fun ChatScreen(
             return@LaunchedEffect
         }
         repository.loadMoreHistory(chatId)
+    }
+    // 0.2.26：角标右边界——进对话时最后一条消息的 id，messages 首次非空时记一次，
+    // 之后不再变（往上翻页只 prepend 更旧的消息，lastOrNull 不变；进对话后新到
+    // 的消息不算未读，由 markChatRead 清）。
+    LaunchedEffect(lastMessageId) {
+        if (entryLatestId == 0L && lastMessageId != null) {
+            entryLatestId = lastMessageId
+        }
     }
     // 滑到顶部加载更多旧消息。只盯 firstVisibleItemIndex：翻页后它仍是 0，
     // effect 不重跑，不会一页接一页连锁拉；loadingMoreIds 守卫防重复触发，
@@ -964,13 +971,34 @@ fun ChatScreen(
             }
             } // LinkUriHandlerProvider（0.2.7）
         } // Column（消息列）
-        // 0.2.19：一键到底按钮（照官方）：没滚到底时出现（canScrollForward），
-        // 点一下滚到最后一条；未读数 >0 时顶上挂蓝色角标（进对话时的未读数）。
+        // 0.2.19：一键到底按钮（照官方）：没滚到底时出现，点一下滚到最后一条；
+        // 未读数 >0 时顶上挂蓝色角标。
+        // 0.2.26：角标改成实时算——未读消息 = id 在 (unreadDividerId, entryLatestId] 内，
+        // 只数还在视口顶边或其下的（displayItems 下标 >= firstVisibleItemIndex）。
+        // 停在分割线时全在下面 → 角标 = 进对话未读数；往下滚经过一条少一条；
+        // 滚到底时全在视口顶边之上 → 角标 0。0.2.19 的 entryUnreadCount 是进对话时
+        // 取的一次性快照，从不清零，滚到底了角标还挂着，就是这次要修的 bug。
+        // 到底判断也改用可见项：最后可见项下标 >= size - 2 算到底（与 0.2.25 的
+        // nearBottom 口径一致，留 1 项容差）。canScrollForward 在到底时仍可能为
+        // true（contentPadding 8dp，最后一项差一像素就判不准），只靠它不行；
+        // 保留它是为首帧 layoutInfo 还没出来时不闪一下按钮。
         // 下标守卫同 0.2.16：列表为空（size - 1 = -1）时不滚。
         // 注意：它必须是外层 Box 的直接子项（ColumnScope 之外），否则
         // AnimatedVisibility 会被解析成 ColumnScope 扩展、编不过（首版 CI 失败）。
+        val firstVisibleIndex = listState.firstVisibleItemIndex
+        val liveUnreadCount = remember(displayItems, unreadDividerId, entryLatestId, firstVisibleIndex) {
+            if (unreadDividerId == 0L || entryLatestId == 0L) 0
+            else displayItems.withIndex().count { (index, item) ->
+                index >= firstVisibleIndex &&
+                    item is DisplayItem.Message &&
+                    item.message.id > unreadDividerId &&
+                    item.message.id <= entryLatestId
+            }
+        }
+        val lastVisibleIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val isAtBottom = displayItems.isNotEmpty() && lastVisibleIndex >= displayItems.size - 2
         AnimatedVisibility(
-            visible = listState.canScrollForward,
+            visible = listState.canScrollForward && !isAtBottom,
             modifier = Modifier.align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 16.dp),
             enter = fadeIn(animationSpec = tween(200)),
@@ -1004,7 +1032,7 @@ fun ChatScreen(
                         modifier = Modifier.size(28.dp),
                     )
                 }
-                if (entryUnreadCount > 0) {
+                if (liveUnreadCount > 0) {
                     Box(
                         modifier = Modifier.align(Alignment.TopCenter)
                             .offset(y = (-10).dp)
@@ -1016,7 +1044,7 @@ fun ChatScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (entryUnreadCount > 999) "999+" else entryUnreadCount.toString(),
+                            text = if (liveUnreadCount > 999) "999+" else liveUnreadCount.toString(),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
