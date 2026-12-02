@@ -8,6 +8,7 @@ import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.data.ContactItem
+import com.chan.telepilot.data.InlineKeyboardButtonData
 import com.chan.telepilot.data.LinkPreviewData
 import com.chan.telepilot.data.MessageReactionData
 import com.chan.telepilot.data.MyAccentInfo
