@@ -229,6 +229,11 @@ fun ChatScreen(
     // id 在 (readUpToId, entryLatestId] 内的消息；水位只往前推，不回退。
     var readUpToId by remember(chatId) { mutableStateOf(0L) }
     var initialScrollDone by remember(chatId) { mutableStateOf(false) }
+    // 0.2.32：初始落地确认——视口确认落在“首载已完的窗口”底部。只在
+    // divider==0 的对话里用：首载还在跑时窗口还在往上摞，1 条消息的“到底”
+    // 是假的（下一页一到就被顶回顶部），不能算落地；没确认前跟随分支不看
+    // nearBottom，每进来一页就按 id 重 assert 到底。
+    var initialLanded by remember(chatId) { mutableStateOf(false) }
     // 0.2.25：初次滚动往上翻页时的防空转计数——连续 3 次翻页没带来新消息
     // （报错/超时）就先滚到分割线，不再刷服务器。
     var initialPagingStall by remember(chatId) { mutableStateOf(0) }
@@ -397,6 +402,11 @@ fun ChatScreen(
     val lastMessageId = messages.lastOrNull()?.id
     val oldestLoadedId = messages.firstOrNull()?.id
     LaunchedEffect(lastMessageId, oldestLoadedId, dividerLoaded, loadingHistoryIds, loadingMoreIds) {
+        // 0.2.32：每次 effect 入口记一行，下次再跳回直接看它跑没跑、停在哪。
+        CrashLogger.log(
+            "ChatRead scroll run done=$initialScrollDone divider=$unreadDividerId " +
+                "dividerLoaded=$dividerLoaded msgs=${messages.size} loadingHist=$loadingHistoryIds",
+        )
         if (messages.isEmpty() || !dividerLoaded) return@LaunchedEffect
         // 0.2.31：到底锚点按消息 id，不按下标——前插刚到那一刻 layoutInfo
         // 还是旧布局，按下标算 nearBottom 恒为 false；动画目标下标也会过期，
@@ -415,7 +425,16 @@ fun ChatScreen(
             else displayItems.count { it is DisplayItem.Message && it.message.id > lastVisibleId }
             val newestOutgoing = messages.lastOrNull()?.isOutgoing == true
             val nearBottom = newestOutgoing || newerCount <= 3
-            if (nearBottom) {
+            // 0.2.32：初始落地还没确认时不看 nearBottom——首载还在跑、旧消息
+            // 还在往上摞，视口会被前插顶回顶部；每进来一页就按 id 重 assert
+            // 到底。只针对没未读（divider==0）的对话：有分割线时落点是分割线，
+            // 不归这条管（分割线分支一字不动）。
+            val initialLandingPending = unreadDividerId == 0L && !initialLanded
+            CrashLogger.log(
+                "ChatRead follow nearBottom=$nearBottom newerCount=$newerCount " +
+                    "lastVisibleId=$lastVisibleId newestId=$newestId",
+            )
+            if (initialLandingPending || nearBottom) {
                 val targetIndex = indexOfMessage(newestId)
                 if (targetIndex >= 0) {
                     if (chatId in loadingHistoryIds) {
@@ -423,6 +442,16 @@ fun ChatScreen(
                         listState.scrollToItem(targetIndex)
                     } else {
                         listState.animateScrollToItem(targetIndex)
+                    }
+                    // 首载已完、落点确认后才算真正落地，之后新消息到达再按
+                    // nearBottom 决定跟不跟（别把正在看历史的用户拽到底）。
+                    if (chatId !in loadingHistoryIds) {
+                        delay(50)
+                        val lastVisible =
+                            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        if (displayItems.isNotEmpty() && lastVisible >= displayItems.size - 2) {
+                            initialLanded = true
+                        }
                     }
                 }
             }
@@ -432,10 +461,29 @@ fun ChatScreen(
             // 没未读：滚到底，完事（按 id 找最新一条，不按末尾下标）。
             val newestId = lastMessageId
             val targetIndex = if (newestId != null) indexOfMessage(newestId) else -1
+            CrashLogger.log("ChatRead scroll bottom target newestId=$newestId targetIndex=$targetIndex")
             if (targetIndex >= 0) {
                 listState.scrollToItem(targetIndex)
+                // 0.2.32：确认落点——scrollToItem 可能在首个 layout 前发出、
+                // 或被 effect 重启取消，单次滚完不代表落到底。等一帧让 layout
+                // 落定再读可见范围，确认最新一条已可见才算落地；没落地不置
+                // initialScrollDone，effect 下次重跑时再滚一次。
+                // targetIndex < 0 同样不置真。
+                delay(50)
+                val lastVisible =
+                    listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val atBottom = displayItems.isNotEmpty() && lastVisible >= displayItems.size - 2
+                CrashLogger.log(
+                    "ChatRead scroll after scroll firstVisible=${listState.firstVisibleItemIndex} " +
+                        "lastVisible=$lastVisible isAtBottom=$atBottom",
+                )
+                if (atBottom) {
+                    initialScrollDone = true
+                    if (chatId !in loadingHistoryIds) {
+                        initialLanded = true
+                    }
+                }
             }
-            initialScrollDone = true
             return@LaunchedEffect
         }
         val oldestId = messages.firstOrNull()?.id ?: return@LaunchedEffect
@@ -1127,6 +1175,11 @@ fun ChatScreen(
         // 不会提前清零。
         LaunchedEffect(isAtBottom) {
             if (!isAtBottom) return@LaunchedEffect
+            // 0.2.32：到底被观测到、且首载已完时，初始落地确认（只针对
+            // divider==0 的对话；手动拉到底同样算落地）。
+            if (unreadDividerId == 0L && chatId !in loadingHistoryIds) {
+                initialLanded = true
+            }
             // 0.2.30：拉到底 = 实际看到了最新一条，立刻落盘 lastViewed（不等
             // onDispose，进程被杀也不丢）；同时再调一次 markChatRead——这时
             // flow 里已有最新消息，服务端水位也推到最新，第二次进来直接无未读。
