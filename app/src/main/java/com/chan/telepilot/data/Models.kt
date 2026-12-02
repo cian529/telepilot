@@ -119,6 +119,11 @@ data class ChatMessage(
     /** 0.2.8：贴纸消息（MessageSticker）：贴纸文件 id；isAnimatedSticker 为 true 表示 .tgs 动态贴纸（本版不渲染）。 */
     val stickerFileId: Int = 0,
     val isAnimatedSticker: Boolean = false,
+    /** 0.2.36：视频贴纸（MessageSticker，format 是 StickerFormatWebm）：.webm 文件，
+     * BitmapFactory 解不出来，本版显示缩略图/首帧、点按用系统播放器打开。 */
+    val isVideoSticker: Boolean = false,
+    /** 0.2.36：贴纸缩略图 file id（sticker.thumbnail.file.id），0 表示没有缩略图。 */
+    val stickerThumbFileId: Int = 0,
     /** 内联键盘（msg.replyMarkup，0.2.33）：行列表，空表示没有键盘；只含 Url / LoginUrl 两种可点开的按钮，其他类型不映射。 */
     val inlineKeyboard: List<List<InlineKeyboardButtonData>> = emptyList(),
 )

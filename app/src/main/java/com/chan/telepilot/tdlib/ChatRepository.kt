@@ -1253,6 +1253,8 @@ class ChatRepository(
             animationThumbFileId = animation?.thumbnail?.file?.id ?: 0,
             stickerFileId = sticker?.sticker?.id ?: 0,
             isAnimatedSticker = sticker?.format is TdApi.StickerFormatTgs,
+            isVideoSticker = sticker?.format is TdApi.StickerFormatWebm,
+            stickerThumbFileId = sticker?.thumbnail?.file?.id ?: 0,
             inlineKeyboard = toInlineKeyboard(msg.replyMarkup),
         )
     }

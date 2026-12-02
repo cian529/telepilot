@@ -1960,9 +1960,11 @@ private fun MessageBubble(
                     } else if (message.stickerFileId != 0) {
                         // 0.2.8：贴纸消息——静态 webp 下载后显示；.tgs 动态贴纸
                         // 本版不渲染，诚实显示“动态贴纸即将推出”。
+                        // 0.2.36：视频贴纸（.webm）显示缩略图/首帧，点按用系统播放器打开。
                         StickerMessageContent(
                             message = message,
                             repository = repository,
+                            settings = settings,
                         )
                         BubbleTimestampRow(
                             message = message,
@@ -2594,15 +2596,21 @@ private fun VideoLikeMessageContent(
 }
 
 /**
- * 贴纸消息（0.2.8）：静态 webp 下载后按原比例显示（最宽 160dp）；
- * .tgs 动态贴纸本版不渲染，诚实显示占位文案。
+ * 贴纸消息（0.2.8/0.2.36）：静态 webp 下载后按原比例显示（最宽 160dp）；
+ * .tgs 动态贴纸本版不渲染，诚实显示占位文案；
+ * 0.2.36：视频贴纸（.webm）显示缩略图/首帧 + 播放角标，点按用系统播放器打开
+ * （无 media3 依赖，不做内联播放；和视频消息同一套“在线播放”开关）。
  */
 @Composable
 private fun StickerMessageContent(
     message: ChatMessage,
     repository: ChatRepository?,
+    settings: SettingsStore,
 ) {
     if (message.isAnimatedSticker) {
+        LaunchedEffect(message.id) {
+            CrashLogger.log("Sticker msg=${message.id} format=tgs render=placeholder")
+        }
         Row(
             modifier = Modifier.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2615,15 +2623,29 @@ private fun StickerMessageContent(
         }
         return
     }
+    if (message.isVideoSticker) {
+        VideoStickerContent(
+            message = message,
+            repository = repository,
+            settings = settings,
+        )
+        return
+    }
     var bitmap by remember(message.stickerFileId) {
         mutableStateOf<android.graphics.Bitmap?>(null)
     }
     LaunchedEffect(message.stickerFileId) {
         if (repository != null) {
             val file = repository.downloadFile(message.stickerFileId)
-            bitmap = withContext(Dispatchers.IO) {
+            val bmp = withContext(Dispatchers.IO) {
                 file?.let { BitmapFactory.decodeFile(it.absolutePath) }
             }
+            bitmap = bmp
+            CrashLogger.log(
+                "Sticker msg=${message.id} format=webp download=${if (file != null) "ok" else "fail"} decode=${if (bmp != null) "ok" else "fail"}",
+            )
+        } else {
+            CrashLogger.log("Sticker msg=${message.id} format=webp download=skip repo=null")
         }
     }
     val bmp = bitmap
@@ -2641,6 +2663,134 @@ private fun StickerMessageContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
         )
+    }
+}
+
+/**
+ * 视频贴纸（0.2.36，StickerFormatWebm/.webm）：先下缩略图显示，
+ * 没有缩略图就用 MediaMetadataRetriever 取 .webm 首帧；点按下载原文件，
+ * “在线播放”开着 → 系统播放器打开，关着 → 只下载到本地（和视频消息同一套）。
+ */
+@Composable
+private fun VideoStickerContent(
+    message: ChatMessage,
+    repository: ChatRepository?,
+    settings: SettingsStore,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val streamEnabled by settings.streamEnabled.collectAsState()
+    var bitmap by remember(message.stickerFileId) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+    var downloading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(message.stickerFileId) {
+        if (repository == null) {
+            CrashLogger.log("Sticker msg=${message.id} format=webm thumb=skip repo=null")
+            return@LaunchedEffect
+        }
+        // 1. 缩略图优先（TDLib 给的 jpeg 小图，下得快）。
+        var bmp: android.graphics.Bitmap? = null
+        if (message.stickerThumbFileId != 0) {
+            val thumbFile = repository.downloadFile(message.stickerThumbFileId)
+            bmp = withContext(Dispatchers.IO) {
+                thumbFile?.let { BitmapFactory.decodeFile(it.absolutePath) }
+            }
+        }
+        if (bmp != null) {
+            CrashLogger.log("Sticker msg=${message.id} format=webm thumb=ok")
+        } else {
+            // 2. 没有缩略图：下 .webm 取首帧。
+            val videoFile = repository.downloadFile(message.stickerFileId)
+            bmp = withContext(Dispatchers.IO) {
+                videoFile?.let { firstFrame(it) }
+            }
+            CrashLogger.log(
+                "Sticker msg=${message.id} format=webm thumb=fail firstFrame=${if (bmp != null) "ok" else "fail"}",
+            )
+        }
+        bitmap = bmp
+    }
+
+    val bmp = bitmap
+    Box(
+        modifier = Modifier.size(160.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .clickable {
+                if (repository == null || downloading) return@clickable
+                downloading = true
+                scope.launch {
+                    val file = withContext(Dispatchers.IO) {
+                        repository.downloadFile(message.stickerFileId)
+                    }
+                    downloading = false
+                    if (file == null) {
+                        Toast.makeText(context, "下载失败", Toast.LENGTH_SHORT).show()
+                        CrashLogger.log("Sticker msg=${message.id} format=webm tap download=fail")
+                        return@launch
+                    }
+                    if (streamEnabled) {
+                        if (!openMediaFile(context, file, "video/webm")) {
+                            Toast.makeText(context, "没有能打开这个文件的应用", Toast.LENGTH_SHORT).show()
+                        }
+                        CrashLogger.log("Sticker msg=${message.id} format=webm tap open=system-player")
+                    } else {
+                        Toast.makeText(context, "视频贴纸已下载到本地", Toast.LENGTH_SHORT).show()
+                        CrashLogger.log("Sticker msg=${message.id} format=webm tap download=ok stream=off")
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "视频贴纸",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+        } else {
+            Text(
+                text = "[贴纸]",
+                style = ChatBodyStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // 播放角标（下载中显示进度条）。
+        if (downloading) {
+            LinearProgressIndicator(modifier = Modifier.width(96.dp))
+        } else {
+            Box(
+                modifier = Modifier.size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.5f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+/** .webm 首帧（MediaMetadataRetriever，失败返回 null）。 */
+private fun firstFrame(file: File): android.graphics.Bitmap? {
+    return try {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.getFrameAtTime(0)
+        } finally {
+            retriever.release()
+        }
+    } catch (_: Exception) {
+        null
     }
 }
 
