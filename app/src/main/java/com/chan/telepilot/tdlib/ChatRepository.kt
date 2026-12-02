@@ -1252,7 +1252,36 @@ class ChatRepository(
             animationThumbFileId = animation?.thumbnail?.file?.id ?: 0,
             stickerFileId = sticker?.sticker?.id ?: 0,
             isAnimatedSticker = sticker?.format is TdApi.StickerFormatTgs,
+            inlineKeyboard = toInlineKeyboard(msg.replyMarkup),
         )
+    }
+
+    /** msg.replyMarkup → 内联键盘（0.2.33）：只映射 Url / LoginUrl 两种可点开的
+     * 按钮（777000 登录确认就是 LoginUrl），Callback 等其他类型不渲染、避免点了没反应；
+     * 空行（整行都被滤掉）直接丢掉，没有键盘返回空列表。 */
+    private fun toInlineKeyboard(markup: TdApi.ReplyMarkup?): List<List<InlineKeyboardButtonData>> {
+        val keyboard = markup as? TdApi.ReplyMarkupInlineKeyboard ?: return emptyList()
+        val rows = keyboard.rows ?: return emptyList()
+        return rows.mapNotNull { row ->
+            val buttons = row.mapNotNull { button ->
+                when (val type = button.type) {
+                    is TdApi.InlineKeyboardButtonTypeUrl ->
+                        InlineKeyboardButtonData(
+                            text = button.text ?: "",
+                            kind = "url",
+                            url = type.url ?: "",
+                        )
+                    is TdApi.InlineKeyboardButtonTypeLoginUrl ->
+                        InlineKeyboardButtonData(
+                            text = button.text ?: "",
+                            kind = "login_url",
+                            buttonId = type.id,
+                        )
+                    else -> null
+                }
+            }
+            if (buttons.isEmpty()) null else buttons
+        }
     }
 
     /** MessageText.linkPreview → 预览卡片数据（0.2.7）：没有预览返回 null。 */
@@ -2625,6 +2654,21 @@ class ChatRepository(
         )
         return if (result is TdApi.Message) null
         else (result as? TdApi.Error)?.message ?: "编辑失败"
+    }
+
+    /** 内联键盘 LoginUrl 按钮（0.2.33）：GetLoginUrl 拿回可打开的确认链接
+     * （777000 登录确认就是这么确认的）；失败/超时返回 null。allowWriteAccess
+     * 传 false——确认登录不需要让对方给用户发消息。 */
+    suspend fun getLoginUrl(chatId: Long, messageId: Long, buttonId: Long): String? {
+        val result = sendAwait(
+            TdApi.GetLoginUrl().apply {
+                this.chatId = chatId
+                this.messageId = messageId
+                this.buttonId = buttonId
+                allowWriteAccess = false
+            },
+        )
+        return (result as? TdApi.HttpUrl)?.url
     }
 
     /** 置顶消息（PinChatMessage）。 */

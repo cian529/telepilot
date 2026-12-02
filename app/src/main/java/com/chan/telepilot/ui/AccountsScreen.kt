@@ -91,12 +91,14 @@ fun AccountsScreen(
     }
     // 0.2.29：每账号真实头像——进页时用各账号自己的 Client 取自己的头像小图
     // （ownAvatarFile：GetMe → profilePhoto.small → DownloadFile；没头像或
-    // 下不到返回 null，不阻塞页面）。没启动过的账号没有 Client，头像不显示、
-    // 留首字母占位；加载中先显示占位，下载完换真实头像。
+    // 下不到返回 null，不阻塞页面）。0.2.33：进页先给每个账号起 Client
+    // （startAccountClient，幂等、常驻）——0.2.29 没启动过的账号没有 Client，
+    // 直接跳过画占位，3 个号的头像才一直出不来。加载中先显示占位，下载完换真实头像。
     var avatarByAccount by remember { mutableStateOf<Map<String, File?>>(emptyMap()) }
     LaunchedEffect(accounts) {
         val map = mutableMapOf<String, File?>()
         for (account in accounts) {
+            manager.startAccountClient(account.id)
             val client = manager.clientFor(account.id) ?: continue
             val repo = ChatRepository(client)
             try {

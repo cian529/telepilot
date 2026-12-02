@@ -119,6 +119,18 @@ data class ChatMessage(
     /** 0.2.8：贴纸消息（MessageSticker）：贴纸文件 id；isAnimatedSticker 为 true 表示 .tgs 动态贴纸（本版不渲染）。 */
     val stickerFileId: Int = 0,
     val isAnimatedSticker: Boolean = false,
+    /** 内联键盘（msg.replyMarkup，0.2.33）：行列表，空表示没有键盘；只含 Url / LoginUrl 两种可点开的按钮，其他类型不映射。 */
+    val inlineKeyboard: List<List<InlineKeyboardButtonData>> = emptyList(),
+)
+
+/** 内联键盘上的一个按钮（0.2.33）：kind 为 "url" 或 "login_url"。 */
+data class InlineKeyboardButtonData(
+    val text: String,
+    val kind: String,
+    /** Url 类型：直接打开的链接。 */
+    val url: String = "",
+    /** LoginUrl 类型：GetLoginUrl 要用的 buttonId。 */
+    val buttonId: Long = 0L,
 )
 
 /** 链接预览卡片的数据（0.2.7，TDLib MessageText.linkPreview 的精简映射）。 */

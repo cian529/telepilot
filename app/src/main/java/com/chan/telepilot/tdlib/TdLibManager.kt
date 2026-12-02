@@ -75,6 +75,16 @@ class TdLibManager(context: Context) {
         }
     }
 
+    /**
+     * 启动指定账号的 Client（0.2.33：账号页头像用）。
+     * 幂等：已有 Client 直接调 start()（TdLibClientImpl.start 有 started 守卫），
+     * 没有就新建（ensureClient）再启动；启动后常驻 clients map，与“切换账号
+     * 不关闭旧实例”一致。调用方在后台线程调，别在主线程等它回来。
+     */
+    fun startAccountClient(accountId: String) {
+        ensureClient(accountId).start()
+    }
+
     /** 新建账号（生成 id、持久化、创建并启动它的 Client），返回新账号。 */
     fun addAccount(): TdLibAccount {
         val account = TdLibAccount(

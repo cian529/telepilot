@@ -115,6 +115,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -2069,6 +2070,15 @@ private fun MessageBubble(
                             onShare = onShare?.let { share -> { share(message) } },
                         )
                     }
+                    // 0.2.33：内联键盘（777000 登录确认这类消息的按钮）——Url 直接打开，
+                    // LoginUrl 先调 GetLoginUrl 拿确认链接再打开；其他类型不渲染。
+                    if (message.inlineKeyboard.isNotEmpty()) {
+                        InlineKeyboardButtons(
+                            message = message,
+                            repository = repository,
+                            dividerColor = bubbleSecondary.copy(alpha = 0.35f),
+                        )
+                    }
                 }
                 // 0.2.3：翻译按钮移出气泡、放气泡下方，小一点，不撑宽气泡。
                 if (showTranslateButton) {
@@ -2086,6 +2096,109 @@ private fun MessageBubble(
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 内联键盘按钮行（0.2.33，官方样式：满宽按钮行、行间与按钮间细分隔线、居中强调色文字）。
+ * - Url：直接按“应用内浏览器”开关打开（走 LocalUriHandler，和气泡内链接同一路）；
+ * - LoginUrl：调 GetLoginUrl 拿回确认链接再打开（777000 登录确认就靠这一步完成确认），
+ *   拿不到链接 Toast 提示；请求在途时忽略重复点击。
+ * repository 为 null（调用方没传）时 LoginUrl 点了没反应，不崩。
+ */
+@Composable
+private fun InlineKeyboardButtons(
+    message: ChatMessage,
+    repository: ChatRepository?,
+    dividerColor: Color,
+) {
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+    ) {
+        message.inlineKeyboard.forEachIndexed { rowIndex, row ->
+            if (rowIndex > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(dividerColor),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+            ) {
+                row.forEachIndexed { buttonIndex, button ->
+                    if (buttonIndex > 0) {
+                        Box(
+                            modifier = Modifier
+                                .width(0.5.dp)
+                                .fillMaxHeight()
+                                .background(dividerColor),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = !busy) {
+                                when (button.kind) {
+                                    "url" -> {
+                                        if (button.url.isNotBlank()) {
+                                            uriHandler.openUri(button.url)
+                                        }
+                                    }
+                                    "login_url" -> {
+                                        val repo = repository ?: return@clickable
+                                        busy = true
+                                        scope.launch {
+                                            try {
+                                                val url = repo.getLoginUrl(
+                                                    message.chatId,
+                                                    message.id,
+                                                    button.buttonId,
+                                                )
+                                                if (url.isNullOrBlank()) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "打开确认链接失败",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                } else {
+                                                    uriHandler.openUri(url)
+                                                }
+                                            } catch (_: Exception) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "打开确认链接失败",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } finally {
+                                                busy = false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = button.text,
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
         }
