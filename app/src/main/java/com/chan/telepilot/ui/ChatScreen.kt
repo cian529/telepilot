@@ -2187,6 +2187,57 @@ private fun InlineKeyboardButtons(
                                             }
                                         }
                                     }
+                                    // 0.2.34：Callback 按钮（如 777000 登录确认的
+                                    // Decline）——把 data 发给服务端，照回包处理：
+                                    // 有 url 就打开、有 text 就 Toast、都没有 Toast
+                                    // “已发送”；失败/超时 Toast“发送失败”。
+                                    "callback" -> {
+                                        val repo = repository ?: return@clickable
+                                        busy = true
+                                        scope.launch {
+                                            try {
+                                                val answer = repo.getCallbackQueryAnswer(
+                                                    message.chatId,
+                                                    message.id,
+                                                    button.callbackData,
+                                                )
+                                                when {
+                                                    answer == null -> {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "发送失败",
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }
+                                                    !answer.url.isNullOrBlank() -> {
+                                                        uriHandler.openUri(answer.url)
+                                                    }
+                                                    !answer.text.isNullOrBlank() -> {
+                                                        Toast.makeText(
+                                                            context,
+                                                            answer.text,
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }
+                                                    else -> {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "已发送",
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }
+                                                }
+                                            } catch (_: Exception) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "发送失败",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } finally {
+                                                busy = false
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             .padding(vertical = 8.dp, horizontal = 4.dp),

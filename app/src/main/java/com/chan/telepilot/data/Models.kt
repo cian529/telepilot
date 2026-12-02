@@ -123,7 +123,7 @@ data class ChatMessage(
     val inlineKeyboard: List<List<InlineKeyboardButtonData>> = emptyList(),
 )
 
-/** 内联键盘上的一个按钮（0.2.33）：kind 为 "url" 或 "login_url"。 */
+/** 内联键盘上的一个按钮（0.2.33/0.2.34）：kind 为 "url"、"login_url" 或 "callback"。 */
 data class InlineKeyboardButtonData(
     val text: String,
     val kind: String,
@@ -131,6 +131,10 @@ data class InlineKeyboardButtonData(
     val url: String = "",
     /** LoginUrl 类型：GetLoginUrl 要用的 buttonId。 */
     val buttonId: Long = 0L,
+    /** Callback 类型：GetCallbackQueryAnswer 要用的原始 data。
+     * ByteArray 在 data class 里按引用判等——按钮只按 id 比较（列表
+     * 用 id 查下标），不影响行为。 */
+    val callbackData: ByteArray = byteArrayOf(),
 )
 
 /** 链接预览卡片的数据（0.2.7，TDLib MessageText.linkPreview 的精简映射）。 */

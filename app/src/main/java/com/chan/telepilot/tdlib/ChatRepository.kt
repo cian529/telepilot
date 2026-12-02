@@ -1257,12 +1257,34 @@ class ChatRepository(
         )
     }
 
-    /** msg.replyMarkup → 内联键盘（0.2.33）：只映射 Url / LoginUrl 两种可点开的
-     * 按钮（777000 登录确认就是 LoginUrl），Callback 等其他类型不渲染、避免点了没反应；
-     * 空行（整行都被滤掉）直接丢掉，没有键盘返回空列表。 */
+    /** msg.replyMarkup → 内联键盘（0.2.33/0.2.34）：映射 Url / LoginUrl /
+     * Callback 三种可点开的按钮（777000 登录确认的 Confirm 是 LoginUrl、
+     * Decline 是 Callback）；其他类型（SwitchInline 等）不渲染、避免点了没反应；
+     * 空行（整行都被滤掉）直接丢掉，没有键盘返回空列表。
+     * 0.2.34：0.2.33 时 777000 的确认消息两个按钮都没出来——markup 非空时记一行
+     * 诊断日志（类名、行数、各按钮 text 与 type 的运行时类名），在诊断日志页
+     * 能看到这条消息的真实按钮类型。只记有 markup 的消息，不刷屏。 */
     private fun toInlineKeyboard(markup: TdApi.ReplyMarkup?): List<List<InlineKeyboardButtonData>> {
-        val keyboard = markup as? TdApi.ReplyMarkupInlineKeyboard ?: return emptyList()
-        val rows = keyboard.rows ?: return emptyList()
+        if (markup == null) return emptyList()
+        val keyboard = markup as? TdApi.ReplyMarkupInlineKeyboard
+        if (keyboard == null) {
+            CrashLogger.log("InlineKeyboard markup=${markup::class.simpleName} not inline")
+            return emptyList()
+        }
+        val rows = keyboard.rows
+        if (rows == null) {
+            CrashLogger.log("InlineKeyboard markup=ReplyMarkupInlineKeyboard rows=null")
+            return emptyList()
+        }
+        CrashLogger.log(
+            "InlineKeyboard rows=${rows.size} " +
+                rows.joinToString(" | ") { row ->
+                    row.joinToString(",") { b ->
+                        val typeName = b?.type?.let { it::class.simpleName } ?: "null"
+                        "${b?.text ?: ""}:$typeName"
+                    }
+                },
+        )
         return rows.mapNotNull { row ->
             val buttons = row.mapNotNull { button ->
                 when (val type = button.type) {
@@ -1277,6 +1299,12 @@ class ChatRepository(
                             text = button.text ?: "",
                             kind = "login_url",
                             buttonId = type.id,
+                        )
+                    is TdApi.InlineKeyboardButtonTypeCallback ->
+                        InlineKeyboardButtonData(
+                            text = button.text ?: "",
+                            kind = "callback",
+                            callbackData = type.data ?: byteArrayOf(),
                         )
                     else -> null
                 }
@@ -2670,6 +2698,26 @@ class ChatRepository(
             },
         )
         return (result as? TdApi.HttpUrl)?.url
+    }
+
+    /** 内联键盘 Callback 按钮（0.2.34）：GetCallbackQueryAnswer 把按钮的
+     * data 发给服务端（如 777000 登录确认的 Decline）；回包有 url 就打开、
+     * 有 text 就 Toast，都没有就算发送成功。失败/超时返回 null。 */
+    suspend fun getCallbackQueryAnswer(
+        chatId: Long,
+        messageId: Long,
+        data: ByteArray,
+    ): TdApi.CallbackQueryAnswer? {
+        val result = sendAwait(
+            TdApi.GetCallbackQueryAnswer().apply {
+                this.chatId = chatId
+                this.messageId = messageId
+                payload = TdApi.CallbackQueryPayloadData().apply {
+                    this.data = data
+                }
+            },
+        )
+        return result as? TdApi.CallbackQueryAnswer
     }
 
     /** 置顶消息（PinChatMessage）。 */
