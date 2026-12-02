@@ -2184,18 +2184,45 @@ class ChatRepository(
         return result is TdApi.Ok
     }
 
-    /** 讨论串（0.2.7，GetMessageThread）：某条频道消息的全部回复，按 id 升序。 */
-    suspend fun loadMessageThread(chatId: Long, messageId: Long): List<ChatMessage> {
+    /** 讨论串加载结果（0.2.35）：成功与失败分开，别再静默回空列表。 */
+    sealed interface MessageThreadResult {
+        data class Ok(val messages: List<ChatMessage>) : MessageThreadResult
+        data class Failed(val error: String) : MessageThreadResult
+    }
+
+    /**
+     * 讨论串（0.2.35，GetMessageThreadHistory）：某条频道消息的全部回复，按 id 升序。
+     * 0.2.7–0.2.34 用的 GetMessageThread 是错的：官方文档明确说 MessageThreadInfo.messages
+     * 只是「The messages from which the thread starts」（讨论串起始的消息），不是回复列表；
+     * 真正的回复必须调 GetMessageThreadHistory 拿，之前从来没调过，所以评论页永远只能显示
+     * 「还没有评论」或卡在「正在加载评论…」。
+     */
+    suspend fun loadMessageThread(chatId: Long, messageId: Long): MessageThreadResult {
         val targetChatId = chatId
         val targetMessageId = messageId
+        CrashLogger.log("Thread load start chat=$targetChatId msg=$targetMessageId")
         val result = sendAwait(
-            TdApi.GetMessageThread().apply {
+            TdApi.GetMessageThreadHistory().apply {
                 this.chatId = targetChatId
                 this.messageId = targetMessageId
+                fromMessageId = 0
+                offset = 0
+                limit = 50
             },
         )
-        val info = result as? TdApi.MessageThreadInfo ?: return emptyList()
-        return info.messages?.map { toChatMessage(it) }?.sortedBy { it.id } ?: emptyList()
+        val found = result as? TdApi.Messages
+        if (found == null) {
+            val error = when (result) {
+                is TdApi.Error -> "code=${result.code} ${result.message}"
+                null -> "timeout 30s"
+                else -> "unexpected ${result.javaClass.simpleName}"
+            }
+            CrashLogger.log("Thread load failed chat=$targetChatId msg=$targetMessageId err=$error")
+            return MessageThreadResult.Failed(error)
+        }
+        val list = found.messages?.map { toChatMessage(it) }?.sortedBy { it.id } ?: emptyList()
+        CrashLogger.log("Thread load ok chat=$targetChatId msg=$targetMessageId count=${list.size}")
+        return MessageThreadResult.Ok(list)
     }
 
     /** 本聊天搜索（0.2.7，SearchChatMessages）：按时间升序回，前 50 条。 */

@@ -73,6 +73,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1091,7 +1092,10 @@ fun ChatScreen(
                                                 scrollToMessage(message.replyToMessageId)
                                             }
                                         },
-                                        onOpenThread = { threadMessage = it },
+                                        onOpenThread = {
+                                            CrashLogger.log("Thread open tap chat=$chatId msg=${it.id} replyCount=${it.replyCount}")
+                                            threadMessage = it
+                                        },
                                         // 0.2.14：评论行右侧分享按钮——走已有的转发选择器。
                                         onShare = { forwardMessage = it },
                                         photoMessages = photoMessages,
@@ -1117,7 +1121,10 @@ fun ChatScreen(
                                         scrollToMessage(message.replyToMessageId)
                                     }
                                 },
-                                onOpenThread = { threadMessage = it },
+                                onOpenThread = {
+                                    CrashLogger.log("Thread open tap chat=$chatId msg=${it.id} replyCount=${it.replyCount}")
+                                    threadMessage = it
+                                },
                                 // 0.2.14：评论行右侧分享按钮——走已有的转发选择器。
                                 onShare = { forwardMessage = it },
                                 photoMessages = photoMessages,
@@ -3183,7 +3190,7 @@ private fun ReplierAvatar(userId: Long, repository: ChatRepository) {
 /**
  * 讨论串页（0.2.7）：频道消息的评论——顶部是原帖子，下面是回复列表，
  * 底部输入框发出去就是对原帖的回复（sendText 的 replyTo）。
- * 回复列表 = GetMessageThread 拉到的 + 主消息流里 replyTo 指向原帖的
+ * 回复列表 = GetMessageThreadHistory 拉到的 + 主消息流里 replyTo 指向原帖的
  * （后者是活的，新回复进来不用刷新页面）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -3210,15 +3217,17 @@ private fun ThreadScreen(
     // 0.2.29：消息字体大小（和主对话页一致，讨论串里的气泡也跟设置走）。
     val messageFontSize by settings.messageFontSize.collectAsState()
     val messages by repository.messagesFor(chatId).collectAsState()
-    var loaded by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    var threadResult by remember { mutableStateOf<ChatRepository.MessageThreadResult?>(null) }
+    var loadAttempt by remember { mutableStateOf(0) }
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(root.id) {
-        loaded = repository.loadMessageThread(chatId, root.id)
+    LaunchedEffect(root.id, loadAttempt) {
+        threadResult = repository.loadMessageThread(chatId, root.id)
     }
     // 活的回复：主消息流里 replyTo 指向原帖的消息（新回复实时进来）。
     val liveReplies = messages.filter { it.replyToMessageId == root.id }
+    val loaded = (threadResult as? ChatRepository.MessageThreadResult.Ok)?.messages
     val replies = ((loaded ?: emptyList()) + liveReplies)
         .distinctBy { it.id }.sortedBy { it.id }
     val lastReplyId = replies.lastOrNull()?.id
@@ -3328,40 +3337,71 @@ private fun ThreadScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    if (loaded == null) {
-                        item {
-                            Text(
-                                text = "正在加载评论…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp),
-                            )
+                    when (val result = threadResult) {
+                        null -> {
+                            item {
+                                Text(
+                                    text = "正在加载评论…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(16.dp),
+                                )
+                            }
                         }
-                    } else if (replies.isEmpty()) {
-                        item {
-                            Text(
-                                text = "还没有评论，来抢沙发。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp),
-                            )
+                        is ChatRepository.MessageThreadResult.Failed -> {
+                            item {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text(
+                                        text = "评论加载失败",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = result.error,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                    Button(
+                                        onClick = {
+                                            threadResult = null
+                                            loadAttempt++
+                                        },
+                                        modifier = Modifier.padding(top = 12.dp),
+                                    ) {
+                                        Text("重试")
+                                    }
+                                }
+                            }
                         }
-                    } else {
-                        items(replies, key = { it.id }) { reply ->
-                            MessageBubble(
-                                message = reply,
-                                failed = false,
-                                isRead = false,
-                                client = client,
-                                settings = settings,
-                                translator = translator,
-                                repository = repository,
-                                photoMessages = photoMessages,
-                                bubbleRadius = bubbleRadius,
-                                bubbleOpacity = bubbleOpacity,
-                                pureBlack = pureBlack,
-                                messageFontSize = messageFontSize,
-                            )
+                        is ChatRepository.MessageThreadResult.Ok -> {
+                            if (replies.isEmpty()) {
+                                item {
+                                    Text(
+                                        text = "还没有评论，来抢沙发。",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                }
+                            } else {
+                                items(replies, key = { it.id }) { reply ->
+                                    MessageBubble(
+                                        message = reply,
+                                        failed = false,
+                                        isRead = false,
+                                        client = client,
+                                        settings = settings,
+                                        translator = translator,
+                                        repository = repository,
+                                        photoMessages = photoMessages,
+                                        bubbleRadius = bubbleRadius,
+                                        bubbleOpacity = bubbleOpacity,
+                                        pureBlack = pureBlack,
+                                        messageFontSize = messageFontSize,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
