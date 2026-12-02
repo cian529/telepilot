@@ -1,30 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 0.2.29：官方 Telegram 图标——前景层是官方纸飞机矢量（DrKLO 仓库
-     icon_plane.xml 的 pathData，90dp 视口原样取来，按中心 (43,46.3) 等比
-     放到 108dp 视口：宽 65dp，占视口 60%，与官方一致——不是 0.2.19 星星球
-     那种缩成小球的尺寸；填充改成蓝白纵向渐变（顶部 #0DA9F4 → 底部 #C9E9F9，
-     照用户发的官方图取色）。无文字。 -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:pathData="M 25.67 50.09 C 43.20 42.46 54.87 37.42 60.72 34.99 C 77.41 28.04 80.88 26.83 83.13 26.79 C 83.63 26.79 84.75 26.90 85.47 27.49 C 86.07 27.99 86.24 28.65 86.32 29.12 C 86.40 29.59 86.50 30.66 86.42 31.49 C 85.52 41.00 81.60 64.08 79.61 74.73 C 78.77 79.24 77.11 80.75 75.51 80.90 C 72.02 81.21 69.36 78.59 65.99 76.37 C 60.70 72.90 57.71 70.74 52.58 67.35 C 46.64 63.44 50.49 61.29 53.87 57.78 C 54.76 56.86 70.13 42.86 70.43 41.59 C 70.47 41.43 70.50 40.83 70.15 40.52 C 69.79 40.21 69.28 40.32 68.90 40.41 C 68.38 40.52 59.93 46.11 43.56 57.17 C 41.16 58.82 38.98 59.62 37.04 59.58 C 34.90 59.54 30.76 58.37 27.70 57.37 C 23.93 56.15 21.50 55.51 21.76 53.43 C 21.90 52.35 23.20 51.24 25.67 50.09 Z"
-        android:fillType="evenOdd"
-        android:strokeWidth="1"
-        android:strokeColor="#00000000">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="54"
-                android:startY="26.8"
-                android:endX="54"
-                android:endY="81.2">
-                <item android:offset="0" android:color="#0DA9F4" />
-                <item android:offset="1" android:color="#C9E9F9" />
-            </gradient>
-        </aapt:attr>
-    </path>
-</vector>
+<!-- 0.2.35：启动图标换新图——前景层是抠出来的电路徽标（透明底，rembg u2net
+     抠图；徽标包围盒落在 66dp 安全区内、居中；背景层透明，图标上只有徽标）。
+     前景位图按密度放在 mipmap-*/ic_launcher_alt3_foreground.png（108dp）。 -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@mipmap/ic_launcher_alt3_foreground"
+    android:gravity="fill" />
