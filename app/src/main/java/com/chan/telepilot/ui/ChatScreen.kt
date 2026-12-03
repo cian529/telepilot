@@ -2953,7 +2953,6 @@ private fun QuoteBlock(
     }
 }
 
-@Composable
 /**
  * 相册气泡（0.2.46）：同一 mediaAlbumId 的图片拼成一个气泡、宫格排布。
  *
@@ -3073,6 +3072,7 @@ private fun AlbumBubble(
     }
 }
 
+@Composable
 private fun MessageBubble(
     message: ChatMessage,
     failed: Boolean,

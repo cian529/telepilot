@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -226,6 +227,7 @@ fun PhotoMessageContent(
  * 当前这张算）；长按走父级传进来的操作菜单（对这一张回复/转发/删除）。
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun AlbumPhotoCell(
     message: ChatMessage,
     client: TdLibClient,
