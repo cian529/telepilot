@@ -34,7 +34,7 @@ class TdLibClientImpl(
     private val _authState = MutableStateFlow<AuthState>(AuthState.WaitingParameters)
     override val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
-    private val _connectionState = MutableStateFlow("未连接")
+    private val _connectionState = MutableStateFlow("连接中...")
     override val connectionState: StateFlow<String> = _connectionState.asStateFlow()
 
     private val _updates = MutableSharedFlow<TdApi.Object>(extraBufferCapacity = 64)
@@ -220,11 +220,11 @@ class TdLibClientImpl(
 
     private fun connectionLabel(state: TdApi.ConnectionState): String {
         return when (state) {
-            is TdApi.ConnectionStateWaitingForNetwork -> "等待网络"
-            is TdApi.ConnectionStateConnectingToProxy -> "正在连接代理"
-            is TdApi.ConnectionStateConnecting -> "正在连接"
-            is TdApi.ConnectionStateUpdating -> "正在同步"
-            is TdApi.ConnectionStateReady -> "已连接"
+            is TdApi.ConnectionStateWaitingForNetwork -> "等待网络..."
+            is TdApi.ConnectionStateConnectingToProxy -> "正在连接代理..."
+            is TdApi.ConnectionStateConnecting -> "连接中..."
+            is TdApi.ConnectionStateUpdating -> "正在刷新..."
+            is TdApi.ConnectionStateReady -> ""
             else -> state.javaClass.simpleName
         }
     }

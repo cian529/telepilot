@@ -71,11 +71,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.data.ContactItem
 import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.ui.theme.HomeBadgeStyle
@@ -146,6 +149,12 @@ fun ChatListScreen(
     val repository = remember(client) { ChatRepository(client) }
     DisposableEffect(repository) { onDispose { repository.close() } }
     val chats by repository.chats.collectAsState()
+    // 0.2.37：连接状态副标题——TdLibClientImpl 跟的 connectionState，之前没任何 UI 消费。
+    val connectionState by client.connectionState.collectAsState()
+    // 0.2.37：副标题出现/消失记一行诊断（StateFlow 只在值变化时发射，不刷屏）。
+    LaunchedEffect(connectionState) {
+        CrashLogger.log("ConnState subtitle: '$connectionState'")
+    }
     val showUnreadBadge by settings.showUnreadBadge.collectAsState()
     // 0.2.7：列表预览行数（聊天设置 2 行/3 行切换，实时生效）。
     val previewLines by settings.chatListPreviewLines.collectAsState()
@@ -230,12 +239,23 @@ fun ChatListScreen(
                     // TopAppBar 原来会把标题的 LocalContentColor 置成 onSurface；现在没有它，
                     // TextStyle 里又没写 color，LocalContentColor 默认是黑色，黑字落在深色底
                     // 上直接看不见（用户 0.2.8 真机反馈：只剩黑底、名字没了）。显式用 onSurface。
-                    Text(
-                        "CianGram",
-                        style = HomeTopTitleStyle,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
+                    // 0.2.37：标题下加连接状态副标题（照官方：连接中.../正在刷新.../等待网络...，
+                    // 连上后副标题为空、只显示标题）。标题 22sp/28dp + 副标题 13sp/16dp = 44dp，
+                    // 48dp 顶栏放得下，不用改顶栏高度；⋮ 菜单照旧垂直居中。
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "CianGram",
+                            style = HomeTopTitleStyle,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (connectionState.isNotEmpty()) {
+                            Text(
+                                connectionState,
+                                style = TextStyle(fontSize = 13.sp, lineHeight = 16.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     // 0.2.11：⋮ 菜单锚在按钮外的 Box 上（DropdownMenu 要找父级 Box 定位）。
                     Box {
                         IconButton(onClick = { showOverflowMenu = true }) {
