@@ -150,7 +150,7 @@ fun AiAssistantScreen(
             val outcome = AiChatClient.chat(
                 provider = provider,
                 apiKey = key,
-                systemPrompt = AiChatClient.SYSTEM_PROMPT_ASSISTANT,
+                systemPrompt = AiChatClient.assistantSystemPrompt(provider),
                 history = withUser,
                 userText = body,
             )

@@ -25,10 +25,22 @@ object AiChatClient {
     private const val TIMEOUT_MS = 60_000
     private const val TRANSCRIBE_TIMEOUT_MS = 120_000
 
-    /** AI 助手 / 写回复 / 聊天总结的系统提示词口径（照 TerShell 的 AiPrompts：中文、简短、直接给答案）。 */
-    const val SYSTEM_PROMPT_ASSISTANT =
-        "你是一个 AI 助手。用户会用简体中文或英文提问，请用简体中文回答，简洁直接：" +
-            "先给结论，再展开；不知道就直说不知道，不要编造。回答不要太长，重点突出。"
+    /** AI 助手系统提示词（0.2.45）：必须先告诉模型它到底是谁、跑在哪个供应商的哪个模型上，
+     * 否则模型会按训练记忆自称别的身份——0.2.44 实证：Groq 的 gpt-oss-120b 被问“你是什么模型”
+     * 答“我是基于 OpenAI 的 GPT-4 架构的语言模型，俗称 ChatGPT”，问“你免费吗”答 OpenAI 免费额度，
+     * 全是错的。免费额度按供应商给事实：Groq 免费档每天 1000 次；Gemini 免费档够日常用，别报死数。 */
+    fun assistantSystemPrompt(provider: AiProvider): String {
+        val freeNote = when (provider.id) {
+            "groq" -> "免费额度每天 1000 次请求"
+            else -> "免费额度，够日常用"
+        }
+        return "你是 CianGram 的 AI 助手，当前运行在 ${provider.displayName} 提供的 ${provider.model} 模型上，" +
+            "用的是 ${provider.displayName} ${freeNote}，用户不用付费。" +
+            "用户问你是什么模型、免不免费、每天能问多少次时，按上面这个事实回答，" +
+            "不要说自己是 GPT-4、ChatGPT 或别的模型，也不要编别的额度数字。" +
+            "用户会用简体中文或英文提问，请用简体中文回答，简洁直接：先给结论，再展开；" +
+            "不知道就直说不知道，不要编造。回答不要太长，重点突出。"
+    }
 
     const val SYSTEM_PROMPT_SUMMARY =
         "你是一个聊天总结助手。下面是一段聊天记录（格式：发送者：内容）。" +
