@@ -1071,39 +1071,73 @@ fun ChatScreen(
                         }
                         if (isGroup) {
                             // 0.2.4：群聊每条消息左侧显示发送者头像（官方样式），头像列也给了左留边。
+                            // 0.2.37：自己发的消息头像放气泡右边（官方同款），别人发的保持左边。
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.Bottom,
                             ) {
-                                SenderAvatar(message = message, repository = repository)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Box(modifier = Modifier.weight(1f)) {
-                                    MessageBubble(
-                                        message = message,
-                                        failed = message.id in failedIds,
-                                        isRead = message.isOutgoing && message.id <= readWaterline,
-                                        client = client,
-                                        settings = settings,
-                                        translator = translator,
-                                        repository = repository,
-                                        quotedMessage = quoted,
-                                        onQuoteClick = {
-                                            if (message.replyToMessageId != 0L) {
-                                                scrollToMessage(message.replyToMessageId)
-                                            }
-                                        },
-                                        onOpenThread = {
-                                            CrashLogger.log("Thread open tap chat=$chatId msg=${it.id} replyCount=${it.replyCount}")
-                                            threadMessage = it
-                                        },
-                                        // 0.2.14：评论行右侧分享按钮——走已有的转发选择器。
-                                        onShare = { forwardMessage = it },
-                                        photoMessages = photoMessages,
-                                        bubbleRadius = bubbleRadius,
-                                        bubbleOpacity = bubbleOpacity,
-                                        pureBlack = pureBlack,
-                                        messageFontSize = messageFontSize,
-                                    )
+                                if (message.isOutgoing) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        MessageBubble(
+                                            message = message,
+                                            failed = message.id in failedIds,
+                                            isRead = message.isOutgoing && message.id <= readWaterline,
+                                            client = client,
+                                            settings = settings,
+                                            translator = translator,
+                                            repository = repository,
+                                            quotedMessage = quoted,
+                                            onQuoteClick = {
+                                                if (message.replyToMessageId != 0L) {
+                                                    scrollToMessage(message.replyToMessageId)
+                                                }
+                                            },
+                                            onOpenThread = {
+                                                CrashLogger.log("Thread open tap chat=$chatId msg=${it.id} replyCount=${it.replyCount}")
+                                                threadMessage = it
+                                            },
+                                            // 0.2.14：评论行右侧分享按钮——走已有的转发选择器。
+                                            onShare = { forwardMessage = it },
+                                            photoMessages = photoMessages,
+                                            bubbleRadius = bubbleRadius,
+                                            bubbleOpacity = bubbleOpacity,
+                                            pureBlack = pureBlack,
+                                            messageFontSize = messageFontSize,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    SenderAvatar(message = message, repository = repository)
+                                } else {
+                                    SenderAvatar(message = message, repository = repository)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        MessageBubble(
+                                            message = message,
+                                            failed = message.id in failedIds,
+                                            isRead = message.isOutgoing && message.id <= readWaterline,
+                                            client = client,
+                                            settings = settings,
+                                            translator = translator,
+                                            repository = repository,
+                                            quotedMessage = quoted,
+                                            onQuoteClick = {
+                                                if (message.replyToMessageId != 0L) {
+                                                    scrollToMessage(message.replyToMessageId)
+                                                }
+                                            },
+                                            onOpenThread = {
+                                                CrashLogger.log("Thread open tap chat=$chatId msg=${it.id} replyCount=${it.replyCount}")
+                                                threadMessage = it
+                                            },
+                                            // 0.2.14：评论行右侧分享按钮——走已有的转发选择器。
+                                            onShare = { forwardMessage = it },
+                                            photoMessages = photoMessages,
+                                            bubbleRadius = bubbleRadius,
+                                            bubbleOpacity = bubbleOpacity,
+                                            pureBlack = pureBlack,
+                                            messageFontSize = messageFontSize,
+                                        )
+                                    }
                                 }
                             }
                         } else {
