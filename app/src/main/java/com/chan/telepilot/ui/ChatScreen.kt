@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
@@ -368,6 +369,9 @@ fun ChatScreen(
     // JoinState 在 ChatRepository 里（UNKNOWN=查不到，放行显示输入框）。
     var joinState by remember(chatId) { mutableStateOf(ChatRepository.JoinState.UNKNOWN) }
     var joining by remember(chatId) { mutableStateOf(false) }
+    // 0.2.42：退群——⋮ 菜单里的退出入口（只对群组/频道成员显示），点后二次确认。
+    var showLeaveConfirm by remember(chatId) { mutableStateOf(false) }
+    var leaving by remember(chatId) { mutableStateOf(false) }
     // 守卫机器人验证：验证页 URL + 本次验证的 queryId（UpdateChatJoinResult
     // 按 queryId 对上才处理；验证页打开期间一直收 update，收到就关页）。
     var guardBotUrl by remember(chatId) { mutableStateOf<String?>(null) }
@@ -1133,6 +1137,33 @@ fun ChatScreen(
                                 },
                                 leadingIcon = {
                                     Icon(Icons.Default.Info, contentDescription = null)
+                                },
+                            )
+                        }
+                        // 0.2.42：退群——只对群组/频道显示；非成员（可加入/已申请）不显示，
+                        // 加入栏才是他们的入口。UNKNOWN（成员状态还没查到）先显示，不挡路。
+                        if ((isGroup || isChannel) &&
+                            joinState != ChatRepository.JoinState.JOINABLE &&
+                            joinState != ChatRepository.JoinState.REQUEST_NEEDED &&
+                            joinState != ChatRepository.JoinState.REQUEST_SENT
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isChannel) text.leaveChannel else text.leaveGroup,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showLeaveConfirm = true
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.ExitToApp,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
                                 },
                             )
                         }
@@ -2153,6 +2184,47 @@ fun ChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deleteMessageTarget = null }) { Text("取消") }
+            },
+        )
+    }
+
+    // 0.2.42：退群二次确认（LeaveChat；群主退群会被服务端拒绝，Toast 透传错误原文）。
+    if (showLeaveConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!leaving) showLeaveConfirm = false },
+            title = { Text(if (isChannel) text.leaveChannelTitle else text.leaveGroupTitle) },
+            text = { Text(if (isChannel) text.leaveChannelBody else text.leaveGroupBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (leaving) return@TextButton
+                        leaving = true
+                        scope.launch {
+                            when (val outcome = repository.leaveChat(chatId)) {
+                                is ChatRepository.LeaveOutcome.Done -> {
+                                    Toast.makeText(context, text.leaveSuccess, Toast.LENGTH_SHORT).show()
+                                    showLeaveConfirm = false
+                                    leaving = false
+                                    // 退群成功回聊天列表：该聊天从列表消失是正常结果。
+                                    onBack()
+                                }
+                                is ChatRepository.LeaveOutcome.Failed -> {
+                                    // 服务端返回的错误原文（比如群主不能退群），别静默。
+                                    Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                                    showLeaveConfirm = false
+                                    leaving = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = !leaving,
+                ) { Text(text.leaveConfirm, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { if (!leaving) showLeaveConfirm = false },
+                    enabled = !leaving,
+                ) { Text(text.cancel) }
             },
         )
     }

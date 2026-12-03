@@ -186,6 +186,15 @@ data class AppText(
     val guardBotDeclined: String,
     val guardBotQueued: String,
     val loadingHistory: String,
+    // 0.2.42：退群/退订频道。
+    val leaveGroup: String,
+    val leaveChannel: String,
+    val leaveGroupTitle: String,
+    val leaveChannelTitle: String,
+    val leaveGroupBody: String,
+    val leaveChannelBody: String,
+    val leaveConfirm: String,
+    val leaveSuccess: String,
 )
 
 private val ZH = AppText(
@@ -327,6 +336,15 @@ private val ZH = AppText(
     guardBotDeclined = "验证未通过",
     guardBotQueued = "验证已提交，等待管理员审核",
     loadingHistory = "加载中…",
+    // 0.2.42：退群/退订频道。
+    leaveGroup = "退出群组",
+    leaveChannel = "退出频道",
+    leaveGroupTitle = "退出群组？",
+    leaveChannelTitle = "退出频道？",
+    leaveGroupBody = "退出后将不再收到该群组的消息。",
+    leaveChannelBody = "退出后将不再收到该频道的消息。",
+    leaveConfirm = "退出",
+    leaveSuccess = "已退出",
 )
 
 private val EN = AppText(
@@ -468,6 +486,15 @@ private val EN = AppText(
     guardBotDeclined = "Verification failed",
     guardBotQueued = "Verification submitted, waiting for review",
     loadingHistory = "Loading…",
+    // 0.2.42: leave group / leave channel.
+    leaveGroup = "Leave group",
+    leaveChannel = "Leave channel",
+    leaveGroupTitle = "Leave this group?",
+    leaveChannelTitle = "Leave this channel?",
+    leaveGroupBody = "You will stop receiving messages from this group.",
+    leaveChannelBody = "You will stop receiving messages from this channel.",
+    leaveConfirm = "Leave",
+    leaveSuccess = "Left",
 )
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */

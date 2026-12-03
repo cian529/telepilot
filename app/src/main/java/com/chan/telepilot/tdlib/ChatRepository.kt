@@ -1281,6 +1281,35 @@ class ChatRepository(
         }
     }
 
+    /** LeaveChat 的返回：Done（Ok）或 Failed（服务端错误原文）。 */
+    sealed interface LeaveOutcome {
+        data object Done : LeaveOutcome
+        data class Failed(val message: String) : LeaveOutcome
+    }
+
+    /**
+     * 0.2.42：退出群组/频道（LeaveChat，javap 核过：LeaveChat(long)，返回 Ok）。
+     * 成功回 Ok；失败回服务端错误原文（群主退群会被服务端拒绝，调用方 Toast
+     * 透传即可，不特殊处理）。
+     */
+    suspend fun leaveChat(chatId: Long): LeaveOutcome {
+        val targetId = chatId
+        return try {
+            val result = sendAwait(TdApi.LeaveChat(targetId))
+            if (result is TdApi.Ok) {
+                LeaveOutcome.Done
+            } else {
+                val error = result as? TdApi.Error
+                val msg = error?.message ?: "退出失败"
+                CrashLogger.log("LeaveChat chat=$targetId failed: $msg")
+                LeaveOutcome.Failed(msg)
+            }
+        } catch (e: Exception) {
+            CrashLogger.log("LeaveChat chat=$targetId exception: ${e.message}")
+            LeaveOutcome.Failed(e.message ?: "退出失败")
+        }
+    }
+
     /**
      * 守卫机器人验证页地址（GetGuardBotWebAppUrl，WebAppOpenParameters 全屏打开）。
      * 失败返回 null（调用方 Toast，不静默）。
