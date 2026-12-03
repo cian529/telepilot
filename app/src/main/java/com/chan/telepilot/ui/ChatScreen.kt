@@ -1,9 +1,12 @@
 package com.chan.telepilot.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,6 +24,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitPointerEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +48,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -66,6 +73,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -115,7 +123,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -125,7 +136,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.chan.telepilot.ai.AiChatClient
 import com.chan.telepilot.ai.AiKeyStore
 import com.chan.telepilot.ai.AiOutcome
@@ -174,8 +188,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 气泡内译文与气泡外小按钮共用；
  * photoFileId != 0 的用 C 的 PhotoMessageContent；根部用 E 的 chatBackground。
  * 打开对话时调 markChatRead；对话开着收到对方新消息时也再清一次未读。
- * 附件按钮用 GetContent 选图 -> MediaRepository.sendPhoto。
+ * 附件按钮用 GetMultipleContents 多选图 -> MediaRepository.sendPhoto（单张）/
+ * sendPhotoAlbum（多张相册）。
  */
+/** 0.2.41：录音中的界面态——秒数 + 手指是否已上滑到取消区。 */
+private data class VoiceRecordingUiState(
+    val seconds: Int,
+    val cancelArmed: Boolean,
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(
@@ -186,13 +207,26 @@ fun ChatScreen(
     translator: Translator,
     onBack: () -> Unit,
 ) {
+    // 0.2.41：context 提前声明——VoiceRecorder 在 repository 块后就声明，
+    // 要用到它（原来在下面的 context 声明移到这里，删掉后面那行）。
+    val context = LocalContext.current
     val repository = remember(client) { ChatRepository(client) }
     val mediaRepository = remember(client) { MediaRepository(client) }
+    // 0.2.41：发送语音——按住麦克风录音（Opus/OGG）+ 语音气泡点按播放。
+    // VoiceRecorder/VoicePlayer 是 remember 的对象，录音态与播放态活在对话页。
+    // 放这里：下面的 DisposableEffect(repository) 离开时要停录音、停播放，
+    // 必须先声明才能在 onDispose 里引用。
+    val voiceRecorder = remember { VoiceRecorder(context) }
+    val voicePlayer = remember { VoicePlayer() }
+    var voiceRecording by remember { mutableStateOf<VoiceRecordingUiState?>(null) }
     DisposableEffect(repository) {
         onDispose {
             // 先告诉 TDLib 对话关了，再停仓库（closeChat 是 fire-and-forget，不等结果）。
             repository.closeChat(chatId)
             repository.close()
+            // 0.2.41：退聊天时正在录的丢掉、正在播的停掉。
+            voiceRecorder.discard()
+            voicePlayer.stop()
         }
     }
 
@@ -208,7 +242,6 @@ fun ChatScreen(
     val animationsEnabled by settings.animationsEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
     val animEnabled = animationsEnabled && !powerSaver
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
     // 0.2.8：纯黑主题（themeMode == "pureblack" 时对方气泡提亮，见 MessageBubble）。
@@ -303,15 +336,46 @@ fun ChatScreen(
 
     // 0.2.25：发图配文字——选完图先出预览+配文框，点发送才发（之前是选完直接发，
     // 配文写死 ""，没地方输文字）。
-    var photoToSend by remember { mutableStateOf<Uri?>(null) }
+    // 0.2.41：多图相册——GetMultipleContents 一次可选多张；一张时走老路
+    // （单张预览+配文+sendPhoto），多张时预览缩略图排一排、配文共用一个、
+    // 点发送走 sendPhotoAlbum（一次发完是一个相册）。
+    var photosToSend by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var photoCaption by remember { mutableStateOf("") }
     var sendingPhoto by remember { mutableStateOf(false) }
 
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            photoToSend = uri
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isEmpty()) {
+            // 取消选择也算一次空选择：Toast 一下，不静默（0.2.41 约定）。
+            Toast.makeText(context, text.photoNoSelection, Toast.LENGTH_SHORT).show()
+        } else {
+            photosToSend = uris
             photoCaption = ""
         }
+    }
+
+    // 0.2.41：录音权限 + 切后台停录音（VoiceRecorder/VoicePlayer 在上面已声明）。
+    val density = LocalDensity.current
+    val recordPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        Toast.makeText(
+            context,
+            if (granted) text.voicePermissionOk else text.voiceNeedPermission,
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+    // 0.2.41：录音中切后台（来电、按 Home、锁屏）立刻停录音并丢弃，不许后台偷录。
+    // 注意：录音权限弹窗本身也会触发 ON_PAUSE，但那时还没开始录，discard 是空操作。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                voiceRecorder.discard()
+                voicePlayer.stop()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // 0.2.29：离开对话时把已读水位（实际看到的最大 id）落盘，供下次进对话
@@ -719,6 +783,34 @@ fun ChatScreen(
         }
     }
 
+    // 0.2.41：语音播放——点按气泡切换播放/暂停；先经 TDLib 下到本地再播
+    // （downloadFile 有缓存，同一条反复点不会重复下载）。暂停保留进度，
+    // 再点继续播；下载失败 Toast，不静默。
+    val toggleVoicePlay: (ChatMessage) -> Unit = { message ->
+        scope.launch {
+            if (voicePlayer.isPlaying(message.id)) {
+                voicePlayer.pause()
+                return@launch
+            }
+            if (voicePlayer.isPaused(message.id)) {
+                voicePlayer.resume(scope)
+                return@launch
+            }
+            val fileId = message.voiceFileId
+            if (fileId == 0) {
+                Toast.makeText(context, text.voicePlayFailed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val file = repository.downloadFile(fileId)
+            if (file == null) {
+                Toast.makeText(context, text.voicePlayFailed, Toast.LENGTH_SHORT).show()
+                CrashLogger.log("Voice play download failed chat=$chatId msg=${message.id} file=$fileId")
+                return@launch
+            }
+            voicePlayer.play(file, message.id, scope)
+        }
+    }
+
     val send = {
         val body = input.trim()
         if (body.isNotEmpty()) {
@@ -797,6 +889,9 @@ fun ChatScreen(
                 photoMessages = photoMessages,
                 bubbleRadius = bubbleRadius,
                 bubbleOpacity = bubbleOpacity,
+                // 0.2.41：讨论串里的语音气泡也能点按播放（播放态与回调复用主对话页的）。
+                voicePlayer = voicePlayer,
+                onVoicePlayToggle = toggleVoicePlay,
                 onBack = { threadMessage = null },
             )
         }
@@ -1038,6 +1133,35 @@ fun ChatScreen(
                             modifier = Modifier.size(24.dp),
                         )
                     }
+                    // 0.2.41：录音中输入框换成录音状态条（红点 + 计时 + 提示），
+                    // 麦克风按钮留在原位（手指正按着它，换掉会断掉按住手势）。
+                    val recordingState = voiceRecording
+                    if (recordingState != null) {
+                        Row(
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier.size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Red),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = formatDuration(recordingState.seconds),
+                                style = ChatBodyStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (recordingState.cancelArmed) text.voiceRecordCancel else text.voiceRecordHint,
+                                style = ChatBodyStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
                     TextField(
                         value = input,
                         onValueChange = { input = it },
@@ -1075,6 +1199,7 @@ fun ChatScreen(
                         ),
                         textStyle = ChatBodyStyle,
                     )
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     IconButton(
                         onClick = { photoPicker.launch("image/*") },
@@ -1105,12 +1230,87 @@ fun ChatScreen(
                             )
                         }
                     } else {
+                        // 0.2.41：按住麦克风录音（官方用法：按住录、松开发、上滑取消）。
+                        // 注意：按钮在录音全程必须留在组合里（换掉会断掉按住手势），
+                        // 所以录音时只变红、不替换；输入框那格才换成录音状态条。
+                        // pointerInput(Unit) 不随重组重启，块里读的 voiceRecording
+                        // 等态都是 by 委托，每次执行都读最新值。
+                        val recordingNow = voiceRecording != null
                         Box(
                             modifier = Modifier.size(48.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                                .clickable {
-                                    Toast.makeText(context, "语音消息即将推出", Toast.LENGTH_SHORT).show()
+                                .background(
+                                    if (recordingNow) Color.Red
+                                    else MaterialTheme.colorScheme.primary,
+                                )
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown()
+                                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                                            // OPUS/OGG 录音是 API 29 才有的：低版本机器
+                                            // 保持老样子（诚实说即将推出），别硬开。
+                                            Toast.makeText(context, "语音消息即将推出", Toast.LENGTH_SHORT).show()
+                                        } else if (ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO,
+                                            ) != PackageManager.PERMISSION_GRANTED
+                                        ) {
+                                            recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        } else {
+                                            voiceRecording = VoiceRecordingUiState(seconds = 0, cancelArmed = false)
+                                            val started = voiceRecorder.start(scope) { sec ->
+                                                voiceRecording = voiceRecording?.copy(seconds = sec)
+                                            }
+                                            if (!started) {
+                                                voiceRecording = null
+                                                Toast.makeText(context, text.voiceRecordFailed, Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                // 跟踪手指：上滑超过 80dp 就进入取消态，
+                                                // 滑回来就解除（每帧重算，不锁死）。
+                                                var cancel = false
+                                                val cancelThresholdPx = with(density) { 80.dp.toPx() }
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val y = event.changes.firstOrNull()?.position?.y
+                                                    val up = if (y != null) {
+                                                        down.position.y - y > cancelThresholdPx
+                                                    } else {
+                                                        cancel
+                                                    }
+                                                    if (up != cancel) {
+                                                        cancel = up
+                                                        voiceRecording = voiceRecording?.copy(cancelArmed = cancel)
+                                                    }
+                                                    if (event.changes.all { it.changedToUpOrCanceled() }) break
+                                                }
+                                                voiceRecording = null
+                                                if (cancel) {
+                                                    voiceRecorder.cancel()
+                                                } else {
+                                                    val result = voiceRecorder.stop()
+                                                    if (result == null) {
+                                                        Toast.makeText(context, text.voiceTooShort, Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        scope.launch {
+                                                            val ok = repository.sendVoiceNoteAwait(
+                                                                chatId,
+                                                                result.file,
+                                                                result.durationSec,
+                                                                result.waveform,
+                                                                replyToMessageId = replyingTo?.id ?: 0L,
+                                                            )
+                                                            if (ok) {
+                                                                replyingTo = null
+                                                                NotificationHelper.playSendSound(context, settings)
+                                                            } else {
+                                                                Toast.makeText(context, text.voiceSendFailed, Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -1257,6 +1457,10 @@ fun ChatScreen(
                                                 clipboard.setText(AnnotatedString(t))
                                                 Toast.makeText(context, text.aiCopied, Toast.LENGTH_SHORT).show()
                                             },
+                                            // 0.2.41：语音播放——播放态由父级传下来。
+                                            voicePlaying = voicePlayer.isPlaying(message.id),
+                                            voicePositionSec = if (voicePlayer.isPlaying(message.id)) voicePlayer.positionSec else 0,
+                                            onVoicePlayToggle = { toggleVoicePlay(message) },
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -1297,6 +1501,10 @@ fun ChatScreen(
                                                 clipboard.setText(AnnotatedString(t))
                                                 Toast.makeText(context, text.aiCopied, Toast.LENGTH_SHORT).show()
                                             },
+                                            // 0.2.41：语音播放——播放态由父级传下来。
+                                            voicePlaying = voicePlayer.isPlaying(message.id),
+                                            voicePositionSec = if (voicePlayer.isPlaying(message.id)) voicePlayer.positionSec else 0,
+                                            onVoicePlayToggle = { toggleVoicePlay(message) },
                                         )
                                     }
                                 }
@@ -1334,6 +1542,10 @@ fun ChatScreen(
                                     clipboard.setText(AnnotatedString(t))
                                     Toast.makeText(context, text.aiCopied, Toast.LENGTH_SHORT).show()
                                 },
+                                // 0.2.41：语音播放——播放态由父级传下来。
+                                voicePlaying = voicePlayer.isPlaying(message.id),
+                                voicePositionSec = if (voicePlayer.isPlaying(message.id)) voicePlayer.positionSec else 0,
+                                onVoicePlayToggle = { toggleVoicePlay(message) },
                             )
                         }
                         } // Column（0.2.8 长按包装）
@@ -1583,20 +1795,30 @@ fun ChatScreen(
     }
 
     // 0.2.25：发图配文字预览。
-    val pendingPhoto = photoToSend
-    if (pendingPhoto != null) {
+    // 0.2.41：一张时走老路（单张预览 + sendPhoto），多张时缩略图排一排、
+    // 配文共用一个、点发送走 sendPhotoAlbum（一次发完是一个相册）。
+    val pendingPhotos = photosToSend
+    if (pendingPhotos.isNotEmpty()) {
         PhotoCaptionDialog(
-            uri = pendingPhoto,
+            uris = pendingPhotos,
             caption = photoCaption,
             onCaptionChange = { photoCaption = it },
+            onRemoveUri = { uri ->
+                photosToSend = photosToSend.filter { it != uri }
+                if (photosToSend.isEmpty()) photoCaption = ""
+            },
             sending = sendingPhoto,
             onSend = {
                 sendingPhoto = true
                 scope.launch {
-                    val ok = mediaRepository.sendPhoto(chatId, pendingPhoto, photoCaption.trim(), context)
+                    val ok = if (pendingPhotos.size == 1) {
+                        mediaRepository.sendPhoto(chatId, pendingPhotos[0], photoCaption.trim(), context)
+                    } else {
+                        mediaRepository.sendPhotoAlbum(chatId, pendingPhotos, photoCaption.trim(), context)
+                    }
                     sendingPhoto = false
                     if (ok) {
-                        photoToSend = null
+                        photosToSend = emptyList()
                         photoCaption = ""
                     } else {
                         Toast.makeText(context, text.sendFailed, Toast.LENGTH_SHORT).show()
@@ -1604,7 +1826,7 @@ fun ChatScreen(
                 }
             },
             onDismiss = {
-                photoToSend = null
+                photosToSend = emptyList()
                 photoCaption = ""
             },
             text = text,
@@ -2102,6 +2324,12 @@ private fun MessageBubble(
     transcription: String? = null,
     transcribing: Boolean = false,
     onTranscriptionClick: ((String) -> Unit)? = null,
+    // 0.2.41：语音播放——播放态由父级 ChatScreen 传下来（VoicePlayer 是
+    // ChatScreen 的态，气泡里读不到），点按切换播放/暂停也由父级回调做。
+    // 讨论串里的气泡用默认值（不播，跟 0.2.40 转文字的讨论串处理一致）。
+    voicePlaying: Boolean = false,
+    voicePositionSec: Int = 0,
+    onVoicePlayToggle: (() -> Unit)? = null,
 ) {
     val own = message.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -2259,11 +2487,14 @@ private fun MessageBubble(
                             color = bubbleSecondary,
                         )
                     } else if (message.voiceDurationSec > 0) {
-                        // 0.2.8：语音消息占位行——时长 + “语音播放即将推出”，
-                        // 不硬做播放（语音录制与播放是本版明确不动的大件）。
+                        // 0.2.41：语音消息——点按播放/暂停（VoicePlayer 在父级），
+                        // 波形条 + 已播进度 + 时长；转文字入口不变。
                         VoiceMessageContent(
                             message = message,
                             color = bubbleSecondary,
+                            playing = voicePlaying,
+                            positionSec = voicePositionSec,
+                            onPlayToggle = onVoicePlayToggle,
                         )
                         // 0.2.40：语音转文字——转出的文字显示在气泡下方，点一下复制；
                         // 转的过程中显示“转文字中…”。文字与状态由父级传参进来。
@@ -2649,34 +2880,30 @@ private fun BubbleTimestampRow(
  * 失败 Toast 后留在对话框里可重试。
  */
 @Composable
+/**
+ * 发图配文字预览（0.2.25 单张；0.2.41 多图相册）。
+ *
+ * 一张时跟原来完全一样（大图预览 + 配文框）；多张时缩略图横向排一排，
+ * 每张右上角有个 ✕，点一下去掉那张（删光就关对话框，调用方处理）；
+ * 配文共用一个，只发到第一张上（照官方相册做法）。
+ */
 private fun PhotoCaptionDialog(
-    uri: Uri,
+    uris: List<Uri>,
     caption: String,
     onCaptionChange: (String) -> Unit,
+    onRemoveUri: (Uri) -> Unit,
     sending: Boolean,
     onSend: () -> Unit,
     onDismiss: () -> Unit,
     text: AppText,
 ) {
     val context = LocalContext.current
-    var bitmap by remember(uri) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(uri) {
-        bitmap = withContext(Dispatchers.IO) {
-            try {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                context.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, bounds)
-                }
-                var sample = 1
-                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-                while (maxSide / sample > 1024) sample *= 2
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                context.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, opts)
-                }
-            } catch (_: Exception) {
-                null
-            }
+    // 单张按老口径解到 1024；多张缩略图解到 256 就够。
+    val maxSide = if (uris.size == 1) 1024 else 256
+    var bitmaps by remember(uris) { mutableStateOf<List<Bitmap?>>(emptyList()) }
+    LaunchedEffect(uris) {
+        bitmaps = withContext(Dispatchers.IO) {
+            uris.map { uri -> decodeSampledBitmap(context, uri, maxSide) }
         }
     }
     AlertDialog(
@@ -2691,26 +2918,70 @@ private fun PhotoCaptionDialog(
         },
         text = {
             Column {
-                val bmp = bitmap
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                        contentScale = ContentScale.Fit,
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(160.dp)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Default.AttachFile,
+                if (uris.size == 1) {
+                    val bmp = bitmaps.firstOrNull()
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                            contentScale = ContentScale.Fit,
                         )
+                    } else {
+                        PhotoLoadingPlaceholder()
+                    }
+                } else {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(uris.size) { index ->
+                            val uri = uris[index]
+                            val bmp = bitmaps.getOrNull(index)
+                            Box(modifier = Modifier.size(96.dp)) {
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize()
+                                            .clip(RoundedCornerShape(8.dp)),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Default.AttachFile,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(32.dp),
+                                        )
+                                    }
+                                }
+                                // 右上角 ✕：去掉这张（删光就关对话框，调用方处理）。
+                                if (!sending) {
+                                    Box(
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .clickable { onRemoveUri(uri) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "去掉这张",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -2725,6 +2996,42 @@ private fun PhotoCaptionDialog(
             }
         },
     )
+}
+
+/** 图片还没解出来时的占位块（160dp 高 + 回形针图标）。 */
+@Composable
+private fun PhotoLoadingPlaceholder() {
+    Box(
+        modifier = Modifier.fillMaxWidth().height(160.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Default.AttachFile,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(48.dp),
+        )
+    }
+}
+
+/** Uri → 按最大边采样的 Bitmap（解不出来返回 null，调用方显示占位块）。 */
+private fun decodeSampledBitmap(context: android.content.Context, uri: Uri, maxSide: Int): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        var sample = 1
+        val max = maxOf(bounds.outWidth, bounds.outHeight)
+        while (max / sample > maxSide) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        }
+    } catch (_: Exception) {
+        null
+    }
 }
 
 /** 媒体消息的说明文字（caption，不翻译，和图片消息一致）。 */
@@ -3099,41 +3406,99 @@ private fun firstFrame(file: File): android.graphics.Bitmap? {
 }
 
 /**
- * 语音消息占位行（0.2.8）：麦克风图标 + 时长 + “语音播放即将推出”。
- * 点按只 Toast，不硬做播放（语音录制与播放是本版明确不动的大件）。
+ * 语音消息气泡（0.2.41：点按播放/暂停）。
+ *
+ * 播放按钮 + 波形条 + 时长：波形用 VoiceNote.waveform（5-bit 值 0~31，
+ * 最多 100 字节）降采样画成条，已播部分实色、未播部分半透明；没波形
+ * （老消息或服务端没给）就只显示时长。播的时候时长显示“已播 / 总长”。
+ * 点按动作由父级传（VoicePlayer 在 ChatScreen），这里只管显示。
  */
 @Composable
 private fun VoiceMessageContent(
     message: ChatMessage,
     color: Color,
+    playing: Boolean = false,
+    positionSec: Int = 0,
+    onPlayToggle: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     Row(
         modifier = Modifier.fillMaxWidth()
-            .clickable {
-                Toast.makeText(context, "语音播放即将推出", Toast.LENGTH_SHORT).show()
-            }
+            .clickable(enabled = onPlayToggle != null) { onPlayToggle?.invoke() }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = Icons.Default.Mic,
-            contentDescription = "语音消息",
+            imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+            contentDescription = "播放语音",
             tint = color,
             modifier = Modifier.size(24.dp),
         )
         Spacer(modifier = Modifier.width(8.dp))
+        val waveform = message.voiceWaveform
+        if (waveform.isNotEmpty()) {
+            val playedFraction = if (message.voiceDurationSec > 0) {
+                (positionSec.toFloat() / message.voiceDurationSec).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            VoiceWaveformBars(
+                waveform = waveform,
+                playedFraction = playedFraction,
+                color = color,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+        }
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = formatDuration(message.voiceDurationSec),
+            text = if (playing) {
+                "${formatDuration(positionSec)} / ${formatDuration(message.voiceDurationSec)}"
+            } else {
+                formatDuration(message.voiceDurationSec)
+            },
             style = ChatBodyStyle,
             color = color,
         )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = "语音播放即将推出",
-            style = ChatTimeStyle,
-            color = color,
-        )
+    }
+}
+
+/** 波形条：5-bit 波形值画成竖条（降采样到最多 36 条，气泡放不下 100 条）。 */
+@Composable
+private fun VoiceWaveformBars(
+    waveform: ByteArray,
+    playedFraction: Float,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    // 降采样：每条取对应位置的原始值（值 0~31，Byte 存的是非负数，and 0xFF 兜底）。
+    val bars = remember(waveform) {
+        val target = 36
+        if (waveform.size <= target) {
+            waveform.map { (it.toInt() and 0xFF).coerceIn(0, 31) }
+        } else {
+            val step = waveform.size.toFloat() / target
+            (0 until target).map { i ->
+                val idx = (i * step).toInt().coerceIn(0, waveform.size - 1)
+                (waveform[idx].toInt() and 0xFF).coerceIn(0, 31)
+            }
+        }
+    }
+    Row(
+        modifier = modifier.height(28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        bars.forEachIndexed { index, v ->
+            val played = bars.isNotEmpty() && index.toFloat() / bars.size < playedFraction
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height((4 + v * 24 / 31).dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(color.copy(alpha = if (played) 1f else 0.45f)),
+            )
+        }
     }
 }
 
@@ -3660,6 +4025,9 @@ private fun ThreadScreen(
     photoMessages: List<ChatMessage>,
     bubbleRadius: Int,
     bubbleOpacity: Int,
+    // 0.2.41：语音播放——播放器与切换回调由主对话页传下来（讨论串自己不建播放器）。
+    voicePlayer: VoicePlayer,
+    onVoicePlayToggle: (ChatMessage) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -3783,6 +4151,10 @@ private fun ThreadScreen(
                     bubbleOpacity = bubbleOpacity,
                     pureBlack = pureBlack,
                     messageFontSize = messageFontSize,
+                    // 0.2.41：语音播放（讨论串原帖）。
+                    voicePlaying = voicePlayer.isPlaying(root.id),
+                    voicePositionSec = if (voicePlayer.isPlaying(root.id)) voicePlayer.positionSec else 0,
+                    onVoicePlayToggle = { onVoicePlayToggle(root) },
                 )
             }
             LinkUriHandlerProvider(settings) {
@@ -3853,6 +4225,10 @@ private fun ThreadScreen(
                                         bubbleOpacity = bubbleOpacity,
                                         pureBlack = pureBlack,
                                         messageFontSize = messageFontSize,
+                                        // 0.2.41：语音播放（讨论串回复）。
+                                        voicePlaying = voicePlayer.isPlaying(reply.id),
+                                        voicePositionSec = if (voicePlayer.isPlaying(reply.id)) voicePlayer.positionSec else 0,
+                                        onVoicePlayToggle = { onVoicePlayToggle(reply) },
                                     )
                                 }
                             }

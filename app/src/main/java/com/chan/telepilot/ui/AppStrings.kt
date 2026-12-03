@@ -159,6 +159,17 @@ data class AppText(
     val aiErrNetwork: String,
     val aiCopied: String,
     val aiAskPrefix: String,
+    // 0.2.41：发送语音（按住录音 + 播放）+ 多图相册发送。
+    val voiceRecordHint: String,
+    val voiceRecordCancel: String,
+    val voiceTooShort: String,
+    val voiceNeedPermission: String,
+    val voicePermissionOk: String,
+    val voiceRecordFailed: String,
+    val voiceSendFailed: String,
+    val voicePlayFailed: String,
+    val photoNoSelection: String,
+    val photoPickFailed: String,
 )
 
 private val ZH = AppText(
@@ -273,6 +284,17 @@ private val ZH = AppText(
     aiErrNetwork = "网络出错，再试一次",
     aiCopied = "已复制",
     aiAskPrefix = "问 AI：",
+    // 0.2.41：发送语音（按住录音 + 播放）+ 多图相册发送。
+    voiceRecordHint = "松开发送，上滑取消",
+    voiceRecordCancel = "松开取消",
+    voiceTooShort = "录音太短",
+    voiceNeedPermission = "录音需要麦克风权限",
+    voicePermissionOk = "已获得录音权限，请再按住麦克风录音",
+    voiceRecordFailed = "录音失败",
+    voiceSendFailed = "语音发送失败",
+    voicePlayFailed = "语音播放失败",
+    photoNoSelection = "没有选择图片",
+    photoPickFailed = "选图失败",
 )
 
 private val EN = AppText(
@@ -387,6 +409,17 @@ private val EN = AppText(
     aiErrNetwork = "Network error, try again",
     aiCopied = "Copied",
     aiAskPrefix = "Ask AI: ",
+    // 0.2.41: send voice (press-and-hold record + playback) + multi-photo albums.
+    voiceRecordHint = "Release to send, slide up to cancel",
+    voiceRecordCancel = "Release to cancel",
+    voiceTooShort = "Recording too short",
+    voiceNeedPermission = "Microphone permission is required to record voice",
+    voicePermissionOk = "Microphone permission granted — press and hold the mic to record",
+    voiceRecordFailed = "Recording failed",
+    voiceSendFailed = "Failed to send the voice message",
+    voicePlayFailed = "Failed to play the voice message",
+    photoNoSelection = "No photos selected",
+    photoPickFailed = "Failed to pick photos",
 )
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */

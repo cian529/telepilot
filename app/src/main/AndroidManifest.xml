@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 0.2.8：扫码登录用相机（QrScannerScreen 运行时申请；相机非必需功能）。 -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 0.2.41：发送语音消息（按住麦克风录音，Opus/OGG）。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- 0.2.8：后台服务常驻（通知页“后台服务常驻”开关，KeepAliveService 用）。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

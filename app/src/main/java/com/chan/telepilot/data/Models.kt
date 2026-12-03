@@ -110,6 +110,8 @@ data class ChatMessage(
     val voiceDurationSec: Int = 0,
     // 0.2.40：语音文件 id（转文字要先经 TDLib 下到本地再发 Groq Whisper）。
     val voiceFileId: Int = 0,
+    /** 0.2.41：语音波形（VoiceNote.waveform，5-bit 值 0~31，最多 100 字节；气泡里画波形条用）。 */
+    val voiceWaveform: ByteArray = byteArrayOf(),
     /** 0.2.8：视频消息（MessageVideo）：视频文件 id / 时长 / 缩略图 file id，0 表示不是视频。 */
     val videoFileId: Int = 0,
     val videoDurationSec: Int = 0,

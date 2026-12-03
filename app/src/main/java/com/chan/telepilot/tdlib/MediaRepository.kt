@@ -58,6 +58,8 @@ class MediaRepository(
         private const val TAG = "MediaRepository"
         /** 单次 send / GetFile / DownloadFile 请求的等待上限。 */
         private const val REQUEST_TIMEOUT_MS = 30_000L
+        /** 相册发送的等待上限（一次注册多张，比单张放宽）。 */
+        private const val ALBUM_TIMEOUT_MS = 60_000L
         /** localPhotoFile 从触发下载到等下载完成的总上限（并行大文件要放宽）。 */
         private const val DOWNLOAD_TIMEOUT_MS = 180_000L
         /** 并行下载的等待上限（单段 30s 请求 + 等拼完）。 */
@@ -87,17 +89,7 @@ class MediaRepository(
      * 发送失败时删掉刚拷过去的临时文件。
      */
     suspend fun sendPhoto(chatId: Long, uri: Uri, caption: String, context: Context): Boolean {
-        val dest = File(context.filesDir, "photo_${System.currentTimeMillis()}.jpg")
-        try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                dest.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            } ?: return false
-        } catch (e: Exception) {
-            dest.delete()
-            return false
-        }
+        val dest = copyUriToFile(uri, context, "photo") ?: return false
 
         val inputFile = TdApi.InputFileLocal()
         inputFile.path = dest.absolutePath
@@ -147,6 +139,100 @@ class MediaRepository(
             false
         }
         if (!ok) dest.delete()
+        return ok
+    }
+
+    /**
+     * 选图 Uri → 拷到应用 files 目录（文件名：前缀 + 时间戳 + .jpg），
+     * 拷失败返回 null（调用方删已拷的、按失败处理）。
+     */
+    private fun copyUriToFile(uri: Uri, context: Context, prefix: String): File? {
+        val dest = File(context.filesDir, "${prefix}_${System.currentTimeMillis()}_${(0..9999).random()}.jpg")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: run {
+                dest.delete()
+                return null
+            }
+        } catch (e: Exception) {
+            dest.delete()
+            return null
+        }
+        return dest
+    }
+
+    /**
+     * 多图相册发送（0.2.41）。
+     *
+     * javap 核对过 1.8.71：SendMessageAlbum(chatId, topicId, replyTo, options,
+     * inputMessageContents) 返回 Messages；inputMessageContents 是
+     * InputMessageContent[]，每张图一个 InputMessagePhoto。配文只放第一张上
+     * （照官方相册做法），其余配文为空。一次发完是一个相册，不是散开的一张张。
+     *
+     * 成功返回 true（只表示服务端已收下 Messages，上传仍在后台跑——成功时
+     * 临时文件不删，跟 sendPhoto 一致；失败时删掉刚拷的全部临时文件）。
+     * 一张时不调这个（调用方走 sendPhoto，行为跟现在完全一样）。
+     */
+    suspend fun sendPhotoAlbum(chatId: Long, uris: List<Uri>, caption: String, context: Context): Boolean {
+        if (uris.isEmpty()) return false
+        val files = mutableListOf<File>()
+        for (uri in uris) {
+            val f = copyUriToFile(uri, context, "album") ?: run {
+                files.forEach { it.delete() }
+                return false
+            }
+            files.add(f)
+        }
+        val contents = files.mapIndexed { index, file ->
+            val inputFile = TdApi.InputFileLocal()
+            inputFile.path = file.absolutePath
+            val inputPhoto = TdApi.InputPhoto()
+            inputPhoto.photo = inputFile
+            inputPhoto.thumbnail = null
+            inputPhoto.video = null
+            inputPhoto.addedStickerFileIds = intArrayOf()
+            inputPhoto.width = 0
+            inputPhoto.height = 0
+            val captionText = TdApi.FormattedText()
+            captionText.text = if (index == 0) caption else ""
+            captionText.entities = arrayOf<TdApi.TextEntity>()
+            TdApi.InputMessagePhoto().apply {
+                photo = inputPhoto
+                this.caption = captionText
+                showCaptionAboveMedia = false
+                selfDestructType = null
+                hasSpoiler = false
+            }
+        }.toTypedArray<TdApi.InputMessageContent>()
+
+        val request = TdApi.SendMessageAlbum().apply {
+            this.chatId = chatId
+            topicId = null
+            replyTo = null
+            options = TdApi.MessageSendOptions()
+            inputMessageContents = contents
+        }
+        // 相册一次注册多张，等待上限比单张放宽到 60 秒（回调不到按失败处理，
+        // 但不删临时文件——上传可能还在后台跑，删了会断传）。
+        val ok = try {
+            withTimeoutOrNull(ALBUM_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    try {
+                        client.send(request) { result ->
+                            if (cont.isActive) cont.resume(result !is TdApi.Error)
+                        }
+                    } catch (t: Throwable) {
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+            } ?: false
+        } catch (e: Exception) {
+            false
+        }
+        if (!ok) files.forEach { it.delete() }
         return ok
     }
 

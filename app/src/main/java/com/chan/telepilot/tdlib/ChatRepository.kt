@@ -1150,6 +1150,53 @@ class ChatRepository(
     }
 
     /**
+     * 发语音消息（0.2.41）。
+     *
+     * 录音文件必须是 Telegram 语音的 Opus/OGG（VoiceRecorder 保证）；waveform 是
+     * 5-bit 值（0~31，最多 100 字节），算不出就传空数组，别编假数据。
+     * javap 核对过 1.8.71：InputMessageVoiceNote.voiceNote 是 InputVoiceNote
+     * （不是 InputFile）；InputVoiceNote(InputFile, duration, waveform)；
+     * caption / selfDestructType 留 null。返回 true = 服务端已收下（Message），
+     * false = 出错或 30 秒超时（调用方 Toast，不静默）；成功时同样先行补位。
+     * 注意：返回 true 只表示 SendMessage 已回包，文件上传仍在后台跑——
+     * 调用方不要立刻删录音文件（删了上传会断）；临时文件由 VoiceRecorder
+     * 的过期清理删（下次录音时清 24 小时前的）。
+     */
+    suspend fun sendVoiceNoteAwait(
+        chatId: Long,
+        file: File,
+        durationSec: Int,
+        waveform: ByteArray,
+        replyToMessageId: Long = 0L,
+    ): Boolean {
+        val targetChatId = chatId
+        val targetReplyId = replyToMessageId
+        val content = TdApi.InputMessageVoiceNote().apply {
+            voiceNote = TdApi.InputVoiceNote().apply {
+                this.voiceNote = TdApi.InputFileLocal(file.absolutePath)
+                duration = durationSec
+                this.waveform = waveform
+            }
+        }
+        val request = TdApi.SendMessage().apply {
+            this.chatId = targetChatId
+            if (targetReplyId != 0L) {
+                replyTo = TdApi.InputMessageReplyToMessage().apply {
+                    this.messageId = targetReplyId
+                }
+            }
+            inputMessageContent = content
+        }
+        val result = sendAwait(request)
+        if (result is TdApi.Message) {
+            onNewMessage(result)
+            return true
+        }
+        CrashLogger.log("Voice send failed chat=$chatId file=${file.name} result=${result?.javaClass?.simpleName}")
+        return false
+    }
+
+    /**
      * 标已读（入口 / 新消息到达 / 列表操作三处调）。
      *
      * 0.2.29 回弹根因（23:50 用户报“第二次进去又回弹到第一次的位置”）：
@@ -1374,6 +1421,7 @@ class ChatRepository(
             isChannelPost = msg.isChannelPost,
             voiceDurationSec = voiceNote?.duration ?: 0,
             voiceFileId = voiceNote?.voice?.id ?: 0,
+            voiceWaveform = voiceNote?.waveform ?: byteArrayOf(),
             videoFileId = video?.video?.id ?: 0,
             videoDurationSec = video?.duration ?: 0,
             videoThumbFileId = video?.thumbnail?.file?.id ?: 0,
