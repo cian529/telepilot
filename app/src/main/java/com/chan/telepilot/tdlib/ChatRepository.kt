@@ -404,6 +404,84 @@ class ChatRepository(
     }
 
     /**
+     * 新建频道（0.2.39，TDLib 1.8.71 CreateNewSupergroupChat，AAR + javap 核对过）：
+     * isChannel=true、isForum=false、location=null、messageAutoDeleteTime=0、
+     * forImport=false，建私密频道（不设公开用户名）。注意：1.8.71 里
+     * CreateNewSupergroupChat 直接返回 TdApi.Chat（没有 CreatedSupergroupChat
+     * 这个类）。成功返回 chatId（失败 null），失败打日志。
+     */
+    suspend fun createChannel(title: String, description: String): Long? {
+        val result = sendAwait(
+            TdApi.CreateNewSupergroupChat().apply {
+                this.title = title
+                this.isForum = false
+                this.isChannel = true
+                this.description = description
+                this.location = null
+                this.messageAutoDeleteTime = 0
+                this.forImport = false
+            },
+        )
+        val chat = result as? TdApi.Chat
+        if (chat == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "createChannel failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+            return null
+        }
+        return chat.id
+    }
+
+    /**
+     * 导入新联系人（0.2.39，TDLib 1.8.71 ImportContacts，AAR + javap 核对过）：
+     * 注意入参是 ImportedContact（phoneNumber/firstName/lastName/note），不是
+     * Contact；返回 ImportedContacts.userIds。成功返回导入的 userId（失败 null），
+     * 并清 contactIds 缓存（GetContacts 只拉一次、失败还缓存空集，不清下次进
+     * 联系人列表还是旧的）。失败打日志。
+     */
+    suspend fun importContact(phoneNumber: String, firstName: String, lastName: String): Long? {
+        val result = sendAwait(
+            TdApi.ImportContacts().apply {
+                contacts = arrayOf(
+                    TdApi.ImportedContact().apply {
+                        this.phoneNumber = phoneNumber
+                        this.firstName = firstName
+                        this.lastName = lastName
+                        this.note = null
+                    },
+                )
+            },
+        )
+        val imported = result as? TdApi.ImportedContacts
+        if (imported == null) {
+            val error = result as? TdApi.Error
+            Log.d(
+                "ChatRepository",
+                "importContact failed: " +
+                    (error?.let { "Error code=${it.code} message=${it.message}" }
+                        ?: "timeout/no response"),
+            )
+            return null
+        }
+        val userId = imported.userIds?.firstOrNull() ?: 0L
+        if (userId == 0L) {
+            Log.d("ChatRepository", "importContact: empty userIds")
+            return null
+        }
+        invalidateContactIdsCache()
+        return userId
+    }
+
+    /** 导入联系人成功后清掉 contactIds 缓存，下次重拉 GetContacts。 */
+    suspend fun invalidateContactIdsCache() {
+        contactIdsMutex.withLock { contactIdsCache = null }
+    }
+
+    /**
      * 打开/创建与某用户的私聊，返回 chatId；失败返回 null。
      * force=false：走网络请求建聊，拿到的 Chat 信息是准的（force=true 时除类型/标题/
      * 头像外都可能不准，见 TDLib 文档）。成功后顺手把对话写进列表。

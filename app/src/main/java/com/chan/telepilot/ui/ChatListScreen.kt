@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +30,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwitchAccount
@@ -46,6 +49,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +72,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -142,8 +148,7 @@ fun ChatListScreen(
     client: TdLibClient,
     settings: SettingsStore,
     onOpenChat: (ChatItem) -> Unit,
-    // 0.2.11：右上角 ⋮ 菜单用——联系人跳底部导航联系人 tab，切换账号进账号管理页。
-    onOpenContacts: () -> Unit = {},
+    // 0.2.11：右上角 ⋮ 菜单用——切换账号进账号管理页。
     onOpenAccounts: () -> Unit = {},
 ) {
     val repository = remember(client) { ChatRepository(client) }
@@ -168,9 +173,16 @@ fun ChatListScreen(
     var longPressChat by remember { mutableStateOf<ChatItem?>(null) }
     var showArchived by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ChatItem?>(null) }
-    // 0.2.11：右上角 ⋮ 弹出菜单（官方 5 项 + 切换账号）与新建群组对话框。
+    // 0.2.11：右上角 ⋮ 弹出菜单（日间模式/通话/我的收藏/切换账号）。
+    // 0.2.39：新建入口移到右下角 + 号弹出菜单，⋮ 菜单不再放新建项；联系人项
+    // 也去掉（底部导航本来就有联系人 tab，菜单里重复了）。
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showNewGroup by remember { mutableStateOf(false) }
+    // 0.2.39：新建频道 + 新联系人（右下角 + 弹出菜单、新建消息对话框里都有入口）。
+    var showNewChannel by remember { mutableStateOf(false) }
+    var showNewContact by remember { mutableStateOf(false) }
+    // 0.2.39：右下角 + 号弹出新建菜单（新建消息/群组/频道/联系人）。
+    var showNewMenu by remember { mutableStateOf(false) }
     // 0.2.11：日间/夜间切换——当前是不是深色（system 跟系统走）与上一次的夜间模式。
     val themeMode by settings.themeMode.collectAsState()
     val nightMode by settings.themeNightMode.collectAsState()
@@ -299,21 +311,7 @@ fun ChatListScreen(
                                     }
                                 },
                             )
-                            // 2. 联系人：跳到底部导航的联系人 tab。
-                            DropdownMenuItem(
-                                text = { Text(text.contacts) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.People,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onOpenContacts()
-                                },
-                            )
-                            // 3. 通话：还没做（以后再做的大件），如实说即将推出，不做假入口。
+                            // 2. 通话：还没做（以后再做的大件），如实说即将推出，不做假入口。
                             DropdownMenuItem(
                                 text = { Text(text.calls) },
                                 leadingIcon = {
@@ -331,21 +329,7 @@ fun ChatListScreen(
                                     ).show()
                                 },
                             )
-                            // 4. 新建群组：真接口（CreateNewBasicGroupChat），选联系人 + 起名字。
-                            DropdownMenuItem(
-                                text = { Text(text.newGroup) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.GroupAdd,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    showNewGroup = true
-                                },
-                            )
-                            // 5. 我的收藏：打开自己的收藏对话（Saved Messages = 和自己的私聊）。
+                            // 3. 我的收藏：打开自己的收藏对话（Saved Messages = 和自己的私聊）。
                             DropdownMenuItem(
                                 text = { Text(text.savedMessages) },
                                 leadingIcon = {
@@ -391,7 +375,7 @@ fun ChatListScreen(
                                     }
                                 },
                             )
-                            // 6. 切换账号：进账号管理页（带未读角标、点切换、底部加账号）——
+                            // 4. 切换账号：进账号管理页（带未读角标、点切换、底部加账号）——
                             // 用户 12:43 反馈“切换账户很不方便”的解法：主页点两下就能切，
                             // 不用再进设置 → 账号页翻。
                             DropdownMenuItem(
@@ -413,8 +397,70 @@ fun ChatListScreen(
             }
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showNewMessage = true }) {
-                Icon(Icons.Default.Add, contentDescription = "新建消息")
+            // 0.2.39：右下角 + 号是新建入口，点开弹出菜单（新建消息/群组/频道/
+            // 联系人）。菜单锚在 FAB 外的 Box 上（DropdownMenu 要找父级 Box 定位，
+            // 与 0.2.11 的 ⋮ 菜单同款写法；FAB 在底部，菜单没有下方空间时自动弹在上方）。
+            Box {
+                FloatingActionButton(onClick = { showNewMenu = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "新建")
+                }
+                DropdownMenu(
+                    expanded = showNewMenu,
+                    onDismissRequest = { showNewMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(text.newMessage) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Message,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showNewMenu = false
+                            showNewMessage = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(text.newGroup) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.GroupAdd,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showNewMenu = false
+                            showNewGroup = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(text.newChannel) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Campaign,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showNewMenu = false
+                            showNewChannel = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(text.newContact) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showNewMenu = false
+                            showNewContact = true
+                        },
+                    )
+                }
             }
         },
     ) { padding ->
@@ -632,6 +678,15 @@ fun ChatListScreen(
                 showNewMessage = false
                 onOpenChat(chat)
             },
+            // 0.2.39：对话框里也有新建频道/新联系人入口（空状态不再是死胡同）。
+            onNewChannel = {
+                showNewMessage = false
+                showNewChannel = true
+            },
+            onNewContact = {
+                showNewMessage = false
+                showNewContact = true
+            },
         )
     }
 
@@ -643,6 +698,32 @@ fun ChatListScreen(
             onDismiss = { showNewGroup = false },
             onOpenChat = { chat ->
                 showNewGroup = false
+                onOpenChat(chat)
+            },
+        )
+    }
+
+    // 0.2.39：新建频道（频道名 + 简介，真 CreateNewSupergroupChat）。
+    if (showNewChannel) {
+        NewChannelDialog(
+            repository = repository,
+            text = text,
+            onDismiss = { showNewChannel = false },
+            onOpenChat = { chat ->
+                showNewChannel = false
+                onOpenChat(chat)
+            },
+        )
+    }
+
+    // 0.2.39：新联系人（名字 + 手机号，真 ImportContacts）。
+    if (showNewContact) {
+        NewContactDialog(
+            repository = repository,
+            text = text,
+            onDismiss = { showNewContact = false },
+            onOpenChat = { chat ->
+                showNewContact = false
                 onOpenChat(chat)
             },
         )
@@ -882,13 +963,19 @@ private fun FolderChip(
     }
 }
 
-/** 新建消息：联系人选择对话框。点一人 → openPrivateChat，成功进对话，失败 Toast。 */
+/**
+ * 新建消息：联系人选择对话框。点一人 → openPrivateChat，成功进对话，失败 Toast。
+ * 0.2.39：顶部常驻新建频道 / 新联系人两个入口——没联系人时也不再是死胡同
+ * （用户 0.2.38 反馈：空状态只有“暂无联系人”+ 取消，哪也去不了）。
+ */
 @Composable
 private fun NewMessageDialog(
     repository: ChatRepository,
     text: AppText,
     onDismiss: () -> Unit,
     onOpenChat: (ChatItem) -> Unit,
+    onNewChannel: () -> Unit,
+    onNewContact: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -908,8 +995,38 @@ private fun NewMessageDialog(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                     contentAlignment = Alignment.Center,
                 ) { CircularProgressIndicator() }
-                list.isEmpty() -> Text("暂无联系人")
+                list.isEmpty() -> Column(modifier = Modifier.fillMaxWidth()) {
+                    Text("暂无联系人")
+                    Spacer(modifier = Modifier.height(16.dp))
+                    NewMessageEntryRow(
+                        icon = Icons.Default.Campaign,
+                        label = text.newChannel,
+                        onClick = onNewChannel,
+                    )
+                    NewMessageEntryRow(
+                        icon = Icons.Default.PersonAdd,
+                        label = text.newContact,
+                        onClick = onNewContact,
+                    )
+                }
                 else -> LazyColumn {
+                    item {
+                        NewMessageEntryRow(
+                            icon = Icons.Default.Campaign,
+                            label = text.newChannel,
+                            onClick = onNewChannel,
+                        )
+                    }
+                    item {
+                        NewMessageEntryRow(
+                            icon = Icons.Default.PersonAdd,
+                            label = text.newContact,
+                            onClick = onNewContact,
+                        )
+                    }
+                    item {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    }
                     items(list, key = { it.userId }) { contact ->
                         Row(
                             modifier = Modifier.fillMaxWidth()
@@ -958,6 +1075,32 @@ private fun NewMessageDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+}
+
+/** 新建消息对话框里的入口行（新建频道 / 新联系人）：图标 + 文字，点进对应流程。 */
+@Composable
+private fun NewMessageEntryRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+    }
 }
 
 /** 联系人 → 打开对话后要传给 ChatScreen 的 ChatItem。 */
@@ -1245,6 +1388,193 @@ private fun NewGroupDialog(
         dismissButton = {
             TextButton(
                 enabled = !creating,
+                onClick = onDismiss,
+            ) { Text(text.cancel) }
+        },
+    )
+}
+
+/**
+ * 新建频道对话框（0.2.39）：频道名 + 简介（可选），建私密频道
+ * CreateNewSupergroupChat（TDLib 1.8.71，AAR + javap 核对过：title + isForum +
+ * isChannel + description + location + messageAutoDeleteTime + forImport，
+ * 直接返回 TdApi.Chat，没有 CreatedSupergroupChat 这个类）。成功进频道对话，
+ * 失败 Toast。公开频道/用户名那套不做。
+ */
+@Composable
+private fun NewChannelDialog(
+    repository: ChatRepository,
+    text: AppText,
+    onDismiss: () -> Unit,
+    onOpenChat: (ChatItem) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var channelName by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var creating by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!creating) onDismiss() },
+        title = { Text(text.newChannel) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = channelName,
+                    onValueChange = { channelName = it },
+                    placeholder = { Text(text.channelNameHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    placeholder = { Text(text.channelDescriptionHint) },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !creating,
+                onClick = {
+                    val name = channelName.trim()
+                    if (name.isEmpty()) {
+                        Toast.makeText(context, text.channelNameEmpty, Toast.LENGTH_SHORT).show()
+                        return@TextButton
+                    }
+                    creating = true
+                    scope.launch {
+                        val chatId = repository.createChannel(name, description.trim())
+                        creating = false
+                        if (chatId == null) {
+                            Toast.makeText(context, text.channelCreateFailed, Toast.LENGTH_SHORT)
+                                .show()
+                            return@launch
+                        }
+                        val item = repository.chatItem(chatId) ?: ChatItem(
+                            id = chatId,
+                            title = name,
+                            lastMessageText = "",
+                            lastMessageTime = 0,
+                            unreadCount = 0,
+                            avatarFileId = 0,
+                            isChannel = true,
+                            type = ChatType.Channel,
+                        )
+                        Toast.makeText(context, text.channelCreated, Toast.LENGTH_SHORT).show()
+                        onOpenChat(item)
+                    }
+                },
+            ) { Text("创建") }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !creating,
+                onClick = onDismiss,
+            ) { Text(text.cancel) }
+        },
+    )
+}
+
+/**
+ * 新联系人对话框（0.2.39）：名字 + 手机号（默认 +86 前缀，整串可改），调真接口
+ * ImportContacts（TDLib 1.8.71，AAR + javap 核对过：入参是 ImportedContact，
+ * 不是 Contact；返回 ImportedContacts.userIds）。成功清联系人缓存（仓库层已做，
+ * 下次进新建消息/新建群组/联系人 tab 都能看到新人），然后进与新联系人的对话；
+ * 开聊失败也只 Toast 已添加、不报错。失败 Toast。
+ */
+@Composable
+private fun NewContactDialog(
+    repository: ChatRepository,
+    text: AppText,
+    onDismiss: () -> Unit,
+    onOpenChat: (ChatItem) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("+86 ") }
+    var adding by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!adding) onDismiss() },
+        title = { Text(text.newContact) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = { Text(text.contactNameHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    placeholder = { Text(text.contactPhoneHint) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !adding,
+                onClick = {
+                    val contactName = name.trim()
+                    if (contactName.isEmpty()) {
+                        Toast.makeText(context, text.contactNameEmpty, Toast.LENGTH_SHORT).show()
+                        return@TextButton
+                    }
+                    // 号码归一化：只留 + 与数字；空串、没 +、太短都算格式不对。
+                    val normalized = phone.filter { it.isDigit() || it == '+' }
+                    if (normalized.isEmpty()) {
+                        Toast.makeText(context, text.contactPhoneEmpty, Toast.LENGTH_SHORT).show()
+                        return@TextButton
+                    }
+                    if (!normalized.startsWith("+") || normalized.length < 8 ||
+                        !normalized.drop(1).all { it.isDigit() }
+                    ) {
+                        Toast.makeText(context, text.contactPhoneInvalid, Toast.LENGTH_SHORT)
+                            .show()
+                        return@TextButton
+                    }
+                    adding = true
+                    scope.launch {
+                        val userId = repository.importContact(normalized, contactName, "")
+                        adding = false
+                        if (userId == null) {
+                            Toast.makeText(context, text.contactAddFailed, Toast.LENGTH_SHORT)
+                                .show()
+                            return@launch
+                        }
+                        Toast.makeText(context, text.contactAdded, Toast.LENGTH_SHORT).show()
+                        val chatId = repository.openPrivateChat(userId)
+                        if (chatId == null) {
+                            onDismiss()
+                            return@launch
+                        }
+                        onOpenChat(
+                            ContactItem(
+                                userId = userId,
+                                name = contactName,
+                                phone = normalized,
+                                avatarFileId = 0,
+                                isBot = false,
+                            ).toChatItem(chatId),
+                        )
+                    }
+                },
+            ) { Text("添加") }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !adding,
                 onClick = onDismiss,
             ) { Text(text.cancel) }
         },

@@ -108,6 +108,21 @@ data class AppText(
     val groupCreateFailed: String,
     val openSavedFailed: String,
     val addAccount: String,
+    // 0.2.39：新建频道 + 新联系人。
+    val newChannel: String,
+    val channelNameHint: String,
+    val channelDescriptionHint: String,
+    val channelNameEmpty: String,
+    val channelCreated: String,
+    val channelCreateFailed: String,
+    val newContact: String,
+    val contactNameHint: String,
+    val contactPhoneHint: String,
+    val contactNameEmpty: String,
+    val contactPhoneEmpty: String,
+    val contactPhoneInvalid: String,
+    val contactAdded: String,
+    val contactAddFailed: String,
 )
 
 private val ZH = AppText(
@@ -173,6 +188,20 @@ private val ZH = AppText(
     groupCreateFailed = "创建群组失败",
     openSavedFailed = "打开我的收藏失败",
     addAccount = "添加账号",
+    newChannel = "新建频道",
+    channelNameHint = "频道名称",
+    channelDescriptionHint = "频道简介（可选）",
+    channelNameEmpty = "请填写频道名称",
+    channelCreated = "频道已创建",
+    channelCreateFailed = "创建频道失败",
+    newContact = "新联系人",
+    contactNameHint = "姓名",
+    contactPhoneHint = "手机号码",
+    contactNameEmpty = "请填写姓名",
+    contactPhoneEmpty = "请填写手机号码",
+    contactPhoneInvalid = "手机号码格式不对",
+    contactAdded = "联系人已添加",
+    contactAddFailed = "添加联系人失败",
 )
 
 private val EN = AppText(
@@ -238,6 +267,20 @@ private val EN = AppText(
     groupCreateFailed = "Failed to create group",
     openSavedFailed = "Couldn't open Saved Messages",
     addAccount = "Add account",
+    newChannel = "New Channel",
+    channelNameHint = "Channel name",
+    channelDescriptionHint = "Channel description (optional)",
+    channelNameEmpty = "Enter a channel name",
+    channelCreated = "Channel created",
+    channelCreateFailed = "Failed to create channel",
+    newContact = "New Contact",
+    contactNameHint = "Name",
+    contactPhoneHint = "Phone number",
+    contactNameEmpty = "Enter a name",
+    contactPhoneEmpty = "Enter a phone number",
+    contactPhoneInvalid = "Invalid phone number",
+    contactAdded = "Contact added",
+    contactAddFailed = "Failed to add contact",
 )
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */
