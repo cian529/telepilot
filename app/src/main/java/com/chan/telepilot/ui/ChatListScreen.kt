@@ -798,6 +798,7 @@ fun ChatListScreen(
         ChatLongPressMenu(
             chat = pressed,
             repository = repository,
+            text = text,
             onDismiss = { longPressChat = null },
             onDelete = { deleteTarget = it },
         )
@@ -866,6 +867,7 @@ fun ChatListScreen(
 private fun ChatLongPressMenu(
     chat: ChatItem,
     repository: ChatRepository,
+    text: AppText,
     onDismiss: () -> Unit,
     onDelete: (ChatItem) -> Unit,
 ) {

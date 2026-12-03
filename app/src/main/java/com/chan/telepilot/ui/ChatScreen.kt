@@ -2314,6 +2314,7 @@ fun ChatScreen(
         ForwardPickerDialog(
             repository = repository,
             message = toForward,
+            text = text,
             onDismiss = { forwardMessage = null },
             onPicked = { targetChat ->
                 forwardMessage = null
@@ -2561,6 +2562,7 @@ private fun EditMessageDialog(
 private fun ForwardPickerDialog(
     repository: ChatRepository,
     message: ChatMessage,
+    text: AppText,
     onDismiss: () -> Unit,
     onPicked: (ChatItem) -> Unit,
 ) {
