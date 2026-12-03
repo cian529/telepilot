@@ -1,0 +1,356 @@
+package com.chan.telepilot.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import com.chan.telepilot.ai.AiChatClient
+import com.chan.telepilot.ai.AiChatMessage
+import com.chan.telepilot.ai.AiError
+import com.chan.telepilot.ai.AiHistoryStore
+import com.chan.telepilot.ai.AiKeyStore
+import com.chan.telepilot.ai.AiOutcome
+import com.chan.telepilot.ai.AiProvider
+import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.diagnostics.CrashLogger
+import com.chan.telepilot.tdlib.TdLibClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 把 AiOutcome 的失败翻译成用户能看懂的一句话（0.2.40）。 */
+fun aiErrorText(text: AppText, outcome: AiOutcome.Err): String {
+    val base = when (outcome.error) {
+        AiError.NoNetwork -> text.aiErrNoNetwork
+        AiError.Timeout -> text.aiErrTimeout
+        AiError.InvalidKey -> text.aiErrInvalidKey
+        AiError.RateLimited -> text.aiErrRateLimited
+        AiError.HttpError -> "${text.aiErrHttp} (${outcome.detail})"
+        AiError.ParseFailed -> text.aiErrParse
+        AiError.NetworkError -> text.aiErrNetwork
+    }
+    return base
+}
+
+/**
+ * AI 助手对话页（0.2.40，照 Nicegram 的 Lily）。
+ * 单独一个 AI 对话：聊天式界面（气泡 + 输入框 + 发送），历史存本地文件、
+ * 按账号分开，不发到 Telegram 服务器。供应商 Groq / Gemini 共用
+ * AiChatClient，Key 从 AiKeyStore 读；没填 Key 时给去设置的明确提示，
+ * 不静默失败。失败写 CrashLogger + 界面横条提示。
+ * 顶栏用 Scaffold 的 TopAppBar（不自己加 statusBarsPadding，和聊天页一致）。
+ */
+@Composable
+fun AiAssistantScreen(
+    client: TdLibClient,
+    settings: SettingsStore,
+    onBack: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+) {
+    val text = rememberAppText(settings)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val keyStore = remember { AiKeyStore(context) }
+    val historyStore = remember(client.accountId) { AiHistoryStore(context, client.accountId) }
+    val providerId by settings.aiProvider.collectAsState()
+    val provider = AiProvider.fromId(providerId)
+
+    var messages by remember { mutableStateOf<List<AiChatMessage>>(emptyList()) }
+    var input by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var keyPresent by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(historyStore) {
+        messages = withContext(Dispatchers.IO) { historyStore.load() }
+    }
+    LaunchedEffect(provider) {
+        keyPresent = withContext(Dispatchers.IO) { keyStore.get(provider) != null }
+    }
+    LaunchedEffect(messages.size, sending) {
+        if (messages.isNotEmpty()) listState.scrollToItem(messages.size - 1)
+    }
+
+    fun saveMessages(next: List<AiChatMessage>) {
+        scope.launch(Dispatchers.IO) { historyStore.save(next) }
+    }
+
+    val send: () -> Unit = {
+        val body = input.trim()
+        if (body.isNotEmpty() && !sending) {
+            input = ""
+            errorMessage = null
+            val userMsg = AiChatMessage("user", body, System.currentTimeMillis())
+            val withUser = messages + userMsg
+            messages = withUser
+            saveMessages(withUser)
+            sending = true
+            scope.launch {
+                val key = withContext(Dispatchers.IO) { keyStore.get(provider) }
+                if (key == null) {
+                    // 没填 Key：明确提示去设置，别静默失败。
+                    sending = false
+                    errorMessage = text.aiNoKeyHint
+                    CrashLogger.log("AI assistant blocked provider=${provider.id} reason=no_key")
+                    return@launch
+                }
+                val outcome = AiChatClient.chat(
+                    provider = provider,
+                    apiKey = key,
+                    systemPrompt = AiChatClient.SYSTEM_PROMPT_ASSISTANT,
+                    history = withUser,
+                    userText = body,
+                )
+                sending = false
+                when (outcome) {
+                    is AiOutcome.Ok -> {
+                        val reply = AiChatMessage("assistant", outcome.text, System.currentTimeMillis())
+                        val next = withUser + reply
+                        messages = next
+                        saveMessages(next)
+                    }
+                    is AiOutcome.Err -> {
+                        errorMessage = aiErrorText(text, outcome)
+                    }
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize().imePadding(),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(text.aiAssistant, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            provider.displayName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = text.back)
+                    }
+                },
+                actions = {
+                    if (messages.isNotEmpty()) {
+                        IconButton(onClick = { showClearConfirm = true }) {
+                            Icon(Icons.Default.Delete, contentDescription = text.aiClearHistory)
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
+                ),
+            )
+        },
+        bottomBar = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    TextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        placeholder = { Text(text.aiInputHint) },
+                        singleLine = false,
+                        maxLines = 5,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { send() }),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                        ),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
+                        onClick = send,
+                        enabled = input.isNotBlank() && !sending,
+                        modifier = Modifier.size(48.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                    ) {
+                        Icon(
+                            Icons.Default.Send,
+                            contentDescription = text.send,
+                            tint = Color.White,
+                        )
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding),
+        ) {
+            if (!keyPresent) {
+                // 没填当前供应商的 Key：明确提示 + 两个入口（去设置 / 去获取 Key）。
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        text.aiNoKeyHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(modifier = Modifier.padding(top = 12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onOpenAiSettings) {
+                            Text(text.aiGoSettings)
+                        }
+                        Button(onClick = { openLink(context, provider.keyUrl, true) }) {
+                            Text(text.aiGetKey)
+                        }
+                    }
+                }
+            }
+            if (messages.isEmpty() && keyPresent) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text.aiInputHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(messages.size) { idx ->
+                        val msg = messages[idx]
+                        val isUser = msg.role == "user"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                        ) {
+                            Text(
+                                text = msg.content,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isUser) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.fillMaxWidth(0.85f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (isUser) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    if (sending) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Start,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text.aiThinking,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text(text.aiClearHistory) },
+            text = { Text(text.aiClearConfirm) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    messages = emptyList()
+                    scope.launch(Dispatchers.IO) { historyStore.clear() }
+                }) { Text(text.delete) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text(text.cancel) }
+            },
+        )
+    }
+}

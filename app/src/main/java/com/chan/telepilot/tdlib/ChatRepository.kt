@@ -1039,6 +1039,56 @@ class ChatRepository(
     /** 该对话是不是已确认到头（ChatScreen 的置顶/引用跳转用，省得空转翻页）。 */
     fun isHistoryExhausted(chatId: Long): Boolean = chatId in exhaustedHistoryIds
 
+    /**
+     * 聊天总结用：取最近约 limit 条带文本的消息（发送者，文本），按时间升序。
+     * 只取文本（图片说明算文本，语音/贴纸/纯媒体无文本，跳过）。
+     * 翻页口径照 loadMoreHistory 的教训：短页不算到头，连续两页 0 新消息才停，
+     * 最多翻 4 页；toChatMessage 不返回 null（mapNotNull 只是防万一）。
+     */
+    suspend fun loadRecentTexts(chatId: Long, limit: Int = 100): List<Pair<String, String>> {
+        val targetId = chatId
+        val seen = HashSet<Long>()
+        val collected = ArrayList<Pair<String, String>>()
+        var fromId = 0L
+        var emptyPages = 0
+        var pages = 0
+        while (collected.size < limit && emptyPages < 2 && pages < 4) {
+            pages++
+            val result = sendAwait(
+                TdApi.GetChatHistory().apply {
+                    this.chatId = targetId
+                    fromMessageId = fromId
+                    offset = 0
+                    this.limit = HISTORY_PAGE_SIZE
+                    onlyLocal = false
+                },
+            )
+            val history = result as? TdApi.Messages
+            if (history == null) {
+                emptyPages++
+                delay(800L)
+                continue
+            }
+            val mapped = history.messages
+                ?.mapNotNull { toChatMessage(it) }
+                ?.sortedBy { it.id }
+                ?: emptyList()
+            val fresh = mapped.filter { seen.add(it.id) }
+            if (fresh.isEmpty()) {
+                emptyPages++
+                delay(800L)
+                continue
+            }
+            emptyPages = 0
+            val texts = fresh.filter { it.text.isNotBlank() }
+                .map { it.senderName to it.text }
+            // 旧页插到前面，整体保持时间升序。
+            collected.addAll(0, texts)
+            fromId = fresh.minOf { it.id }
+        }
+        return collected.takeLast(limit)
+    }
+
     /** 历史页与流里已有的按 id 去重合并（新取到的同 id 覆盖旧映射），再按 id 升序。 */
     private suspend fun mergeHistory(chatId: Long, incoming: List<ChatMessage>) {
         val targetId = chatId
@@ -1323,6 +1373,7 @@ class ChatRepository(
                 ?.take(3) ?: emptyList(),
             isChannelPost = msg.isChannelPost,
             voiceDurationSec = voiceNote?.duration ?: 0,
+            voiceFileId = voiceNote?.voice?.id ?: 0,
             videoFileId = video?.video?.id ?: 0,
             videoDurationSec = video?.duration ?: 0,
             videoThumbFileId = video?.thumbnail?.file?.id ?: 0,

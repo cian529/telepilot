@@ -55,6 +55,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Comment
@@ -74,6 +75,7 @@ import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -124,6 +126,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.chan.telepilot.ai.AiChatClient
+import com.chan.telepilot.ai.AiKeyStore
+import com.chan.telepilot.ai.AiOutcome
+import com.chan.telepilot.ai.AiProvider
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
@@ -271,6 +277,18 @@ fun ChatScreen(
     var showSearch by remember { mutableStateOf(false) }
     var showChannelInfo by remember { mutableStateOf(false) }
     var threadMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    // 0.2.40：AI 四项——写回复（语气选择器目标）、聊天总结、语音转文字。
+    // Key 存 AiKeyStore（本机加密），四项共用一套供应商与 Key。
+    val keyStore = remember { AiKeyStore(context) }
+    val aiProviderId by settings.aiProvider.collectAsState()
+    val aiProvider = AiProvider.fromId(aiProviderId)
+    val clipboard = LocalClipboardManager.current
+    var aiDraftTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var aiDraftWorking by remember { mutableStateOf(false) }
+    var aiSummarizing by remember { mutableStateOf(false) }
+    var aiSummary by remember { mutableStateOf<String?>(null) }
+    val transcriptions = remember { mutableStateMapOf<Long, String>() }
+    var transcribingId by remember { mutableStateOf<Long?>(null) }
     // 0.2.7：回车发送开关、气泡圆角（改了立刻生效）。
     val sendOnEnter by settings.sendOnEnter.collectAsState()
     val bubbleRadius by settings.bubbleRadius.collectAsState()
@@ -583,6 +601,124 @@ fun ChatScreen(
         }
     }
 
+    // 0.2.40：AI 四项共用的 Key 与失败提示——没填 Key 时 Toast 去设置里填，
+    // 别静默失败；AI 失败只 Toast 一句话（HTTP 码已由 AiChatClient 记诊断日志）。
+    val showAiError: (AiOutcome.Err) -> Unit = { outcome ->
+        Toast.makeText(context, aiErrorText(text, outcome), Toast.LENGTH_LONG).show()
+    }
+    suspend fun aiKeyOrNull(provider: AiProvider = aiProvider): String? =
+        withContext(Dispatchers.IO) { keyStore.get(provider) }
+
+    // 0.2.40：写回复——取被长按那条 + 它前面 5 条同聊文本消息作上下文，
+    // 按选的语气起草，起草好的文字直接填进输入框（用户自己检查再点发送，不自动发）。
+    val generateDraft: (ChatMessage, String) -> Unit = { target, toneZh ->
+        if (!aiDraftWorking) {
+            aiDraftWorking = true
+            scope.launch {
+                val key = aiKeyOrNull()
+                if (key == null) {
+                    aiDraftWorking = false
+                    Toast.makeText(context, text.aiNoKeyHint, Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val contextLines = messages
+                    .filter { it.id < target.id && it.text.isNotBlank() }
+                    .takeLast(5)
+                    .map { "${it.senderName}：${it.text}" } +
+                    "${target.senderName}：${target.text}"
+                val userText = "对话上下文（按时间顺序，最后一条是要回复的消息）：\n" +
+                    contextLines.joinToString("\n") +
+                    "\n\n请为最后这条消息起草一条回复。"
+                val outcome = AiChatClient.chat(
+                    provider = aiProvider,
+                    apiKey = key,
+                    systemPrompt = AiChatClient.draftSystemPrompt(toneZh),
+                    history = emptyList(),
+                    userText = userText,
+                    maxTokens = 512,
+                )
+                aiDraftWorking = false
+                when (outcome) {
+                    is AiOutcome.Ok -> { input = outcome.text }
+                    is AiOutcome.Err -> showAiError(outcome)
+                }
+            }
+        }
+    }
+
+    // 0.2.40：聊天总结——取最近约 100 条文本消息发给 AI，对话框里显示中文要点式总结。
+    // 消息太少（不到 10 条）直接 Toast，不调 AI。
+    val summarizeChat: () -> Unit = {
+        scope.launch {
+            if (aiSummarizing) return@launch
+            val texts = repository.loadRecentTexts(chatId, 100)
+            if (texts.size < 10) {
+                Toast.makeText(context, text.aiTooFewMessages, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val key = aiKeyOrNull()
+            if (key == null) {
+                Toast.makeText(context, text.aiNoKeyHint, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            aiSummarizing = true
+            val body = texts.joinToString("\n") { (sender, msg) -> "$sender：$msg" }.take(12_000)
+            val outcome = AiChatClient.chat(
+                provider = aiProvider,
+                apiKey = key,
+                systemPrompt = AiChatClient.SYSTEM_PROMPT_SUMMARY,
+                history = emptyList(),
+                userText = body,
+                maxTokens = 1024,
+            )
+            aiSummarizing = false
+            when (outcome) {
+                is AiOutcome.Ok -> { aiSummary = outcome.text }
+                is AiOutcome.Err -> showAiError(outcome)
+            }
+        }
+    }
+
+    // 0.2.40：语音转文字——只走 Groq Whisper。语音文件先经 TDLib 下到本地，
+    // 拷一份 .ogg 后缀的临时文件再上传（Telegram 语音是 Opus/OGG 容器，
+    // Groq 按扩展名识别格式）。转出的文字显示在气泡下方，点一下可复制。
+    val transcribeVoice: (ChatMessage) -> Unit = { message ->
+        scope.launch {
+            if (transcribingId != null) return@launch
+            val key = aiKeyOrNull(AiProvider.Groq)
+            if (key == null) {
+                Toast.makeText(context, text.aiTranscribeNeedGroq, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val fileId = message.voiceFileId
+            if (fileId == 0) {
+                Toast.makeText(context, text.aiTranscribeFailed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            transcribingId = message.id
+            val downloaded = repository.downloadFile(fileId)
+            if (downloaded == null) {
+                transcribingId = null
+                Toast.makeText(context, text.aiTranscribeFailed, Toast.LENGTH_SHORT).show()
+                CrashLogger.log("AI transcribe download failed chat=$chatId msg=${message.id} file=$fileId")
+                return@launch
+            }
+            val oggFile = File(context.cacheDir, "voice_${message.id}.ogg")
+            try {
+                downloaded.copyTo(oggFile, overwrite = true)
+            } catch (_: Exception) {
+                // 拷失败就直接传原文件（扩展名可能不对，Groq 会报格式错，Toast 可见）。
+            }
+            val uploadFile = if (oggFile.exists()) oggFile else downloaded
+            val outcome = AiChatClient.transcribe(key, uploadFile)
+            transcribingId = null
+            when (outcome) {
+                is AiOutcome.Ok -> { transcriptions[message.id] = outcome.text }
+                is AiOutcome.Err -> showAiError(outcome)
+            }
+        }
+    }
+
     val send = {
         val body = input.trim()
         if (body.isNotEmpty()) {
@@ -772,6 +908,17 @@ fun ChatScreen(
                             },
                             leadingIcon = {
                                 Icon(Icons.Default.Search, contentDescription = null)
+                            },
+                        )
+                        // 0.2.40：总结聊天——取最近约 100 条文本消息发给 AI，对话框里显示。
+                        DropdownMenuItem(
+                            text = { Text(text.aiSummarize) },
+                            onClick = {
+                                showOverflowMenu = false
+                                summarizeChat()
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null)
                             },
                         )
                         if (isChannel || isGroup) {
@@ -1322,6 +1469,14 @@ fun ChatScreen(
                 deleteMessageTarget = pressed
                 longPressMessage = null
             },
+            onAiDraft = {
+                aiDraftTarget = pressed
+                longPressMessage = null
+            },
+            onTranscribe = {
+                longPressMessage = null
+                transcribeVoice(pressed)
+            },
             onTogglePin = {
                 longPressMessage = null
                 scope.launch {
@@ -1341,6 +1496,67 @@ fun ChatScreen(
                         Toast.makeText(context, "操作失败", Toast.LENGTH_SHORT).show()
                     }
                 }
+            },
+        )
+    }
+
+    // 0.2.40：写回复——先选语气，再起草填进输入框（不自动发，用户自己检查再发送）。
+    val draftTarget = aiDraftTarget
+    if (draftTarget != null) {
+        AlertDialog(
+            onDismissRequest = { aiDraftTarget = null },
+            title = { Text(text.aiDraftReply) },
+            text = {
+                Column {
+                    for ((toneZh, toneLabel) in listOf(
+                        "中性" to text.aiToneNeutral,
+                        "友好" to text.aiToneFriendly,
+                        "正式" to text.aiToneFormal,
+                    )) {
+                        ChatMenuRow(label = toneLabel, onClick = {
+                            aiDraftTarget = null
+                            generateDraft(draftTarget, toneZh)
+                        })
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { aiDraftTarget = null }) { Text(text.cancel) }
+            },
+        )
+    }
+
+    // 0.2.40：聊天总结——进行中转圈，完成后对话框显示（中文要点式），可复制。
+    if (aiSummarizing) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(text.aiSummaryTitle) },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(text.aiSummarizing)
+                }
+            },
+            confirmButton = {},
+        )
+    }
+    val summaryText = aiSummary
+    if (summaryText != null) {
+        AlertDialog(
+            onDismissRequest = { aiSummary = null },
+            title = { Text(text.aiSummaryTitle) },
+            text = { Text(summaryText) },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(summaryText))
+                    Toast.makeText(context, text.aiCopied, Toast.LENGTH_SHORT).show()
+                    aiSummary = null
+                }) { Text("复制") }
+            },
+            dismissButton = {
+                TextButton(onClick = { aiSummary = null }) { Text(text.cancel) }
             },
         )
     }
@@ -1490,6 +1706,8 @@ private fun MessageLongPressMenu(
     onForward: () -> Unit,
     onDelete: () -> Unit,
     onTogglePin: () -> Unit,
+    onAiDraft: () -> Unit,
+    onTranscribe: () -> Unit,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -1524,6 +1742,13 @@ private fun MessageLongPressMenu(
                     )
                 }
                 ChatMenuRow(label = "转发", onClick = onForward)
+                // 0.2.40：AI 写回复（文本消息）/ 转文字（语音消息）。
+                if (message.text.isNotBlank()) {
+                    ChatMenuRow(label = "AI 写回复", onClick = onAiDraft)
+                }
+                if (message.voiceDurationSec > 0) {
+                    ChatMenuRow(label = "转文字", onClick = onTranscribe)
+                }
                 if (message.isOutgoing && message.text.isNotBlank() &&
                     message.photoFileId == 0 && message.videoFileId == 0 &&
                     message.stickerFileId == 0 && message.voiceDurationSec == 0
@@ -2013,6 +2238,26 @@ private fun MessageBubble(
                             message = message,
                             color = bubbleSecondary,
                         )
+                        // 0.2.40：语音转文字——转出的文字显示在气泡下方，点一下复制；
+                        // 转的过程中显示“转文字中…”。
+                        val transcription = transcriptions[message.id]
+                        if (transcribingId == message.id) {
+                            Text(
+                                text.aiTranscribing,
+                                style = ChatTimeStyle,
+                                color = bubbleSecondary,
+                            )
+                        } else if (transcription != null) {
+                            Text(
+                                transcription,
+                                style = bodyStyle,
+                                color = bubbleSecondary,
+                                modifier = Modifier.clickable {
+                                    clipboard.setText(AnnotatedString(transcription))
+                                    Toast.makeText(context, text.aiCopied, Toast.LENGTH_SHORT).show()
+                                },
+                            )
+                        }
                         BubbleTimestampRow(
                             message = message,
                             own = own,

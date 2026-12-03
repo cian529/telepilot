@@ -109,6 +109,10 @@ class SettingsStore(context: Context) {
     private val _translateApiKey = stringFlow("translate_api_key", "")
     val translateApiKey: StateFlow<String> = _translateApiKey.asStateFlow()
     fun setTranslateApiKey(key: String) = putString("translate_api_key", key, _translateApiKey)
+    // 0.2.40：AI 供应商（groq / gemini，默认 groq）。Key 另存 AiKeyStore（加密），不在此处。
+    private val _aiProvider = stringFlow("ai_provider", "groq")
+    val aiProvider: StateFlow<String> = _aiProvider.asStateFlow()
+    fun setAiProvider(id: String) = putString("ai_provider", id, _aiProvider)
 
     private val _adBlockEnabled = booleanFlow("ad_block_enabled", true)
     val adBlockEnabled: StateFlow<Boolean> = _adBlockEnabled.asStateFlow()

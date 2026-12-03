@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
@@ -150,6 +150,8 @@ fun ChatListScreen(
     onOpenChat: (ChatItem) -> Unit,
     // 0.2.11：右上角 ⋮ 菜单用——切换账号进账号管理页。
     onOpenAccounts: () -> Unit = {},
+    // 0.2.40：顶栏 AI 图标 / + 号菜单“AI 助手”——都进同一个 AI 对话。
+    onOpenAiAssistant: () -> Unit = {},
 ) {
     val repository = remember(client) { ChatRepository(client) }
     DisposableEffect(repository) { onDispose { repository.close() } }
@@ -241,7 +243,11 @@ fun ChatListScreen(
         topBar = {
             // 0.2.8：顶栏收紧——48dp 贴顶标题（照官方紧凑度），不用默认 64dp 的 TopAppBar。
             // 0.2.11：右上角加 ⋮ 弹出菜单（官方 5 项 + 切换账号），标题占满剩余宽度。
-            Column(modifier = Modifier.statusBarsPadding()) {
+            // 0.2.40：顶栏贴顶——这里原来加了 statusBarsPadding()，但 Scaffold 本身已
+            // 给 topBar 加过状态栏 inset，等于状态栏高度被算了两次，标题比聊天页的
+            // TopAppBar 标题低约一个状态栏高度（用户 19:43 两张截图实测：聊天页标题
+            // 贴着状态栏，主页标题多出一截黑空）。去掉它，只剩状态栏本身的高度。
+            Column(modifier = Modifier) {
                 Row(
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                         .padding(start = 16.dp, end = 4.dp),
@@ -267,6 +273,15 @@ fun ChatListScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    // 0.2.40：AI 助手入口——顶栏中间空位（标题与 ⋮ 菜单之间）的星星按钮，
+                    // 点开就是 AI 对话；+ 号菜单里那项也进同一个对话。
+                    IconButton(onClick = onOpenAiAssistant) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = text.aiAssistant,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                     // 0.2.11：⋮ 菜单锚在按钮外的 Box 上（DropdownMenu 要找父级 Box 定位）。
                     Box {
@@ -460,6 +475,19 @@ fun ChatListScreen(
                             showNewContact = true
                         },
                     )
+                    DropdownMenuItem(
+                        text = { Text(text.aiAssistant) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showNewMenu = false
+                            onOpenAiAssistant()
+                        },
+                    )
                 }
             }
         },
@@ -497,7 +525,8 @@ fun ChatListScreen(
                     unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 textStyle = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                // 0.2.40：搜索框收窄——横向边距 12dp → 32dp（用户反馈几乎顶满全宽）。
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp),
             )
             // 0.2.4：分类标签装进大圆角胶囊容器（官方样式）：整条深色胶囊，
             // 选中项是蓝色胶囊底 + 白字；有未读的标签带角标（选中项角标融在蓝胶囊里，

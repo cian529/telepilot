@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Chat
@@ -91,6 +92,7 @@ sealed interface SettingsSubPage {
     data object About : SettingsSubPage
     data object Diagnostics : SettingsSubPage
     data object Proxy : SettingsSubPage
+    data object Ai : SettingsSubPage
 }
 
 @Composable
@@ -200,6 +202,10 @@ fun SettingsScreen(
                 onBack = { subPage = null },
             )
             SettingsSubPage.Language -> LanguagePage(
+                settings = settings,
+                onBack = { subPage = null },
+            )
+            SettingsSubPage.Ai -> AiSettingsPage(
                 settings = settings,
                 onBack = { subPage = null },
             )
@@ -415,6 +421,14 @@ fun SettingsScreen(
                     iconBackground = Color(0xFFF44336),
                     onClick = { subPage = SettingsSubPage.Language },
                     trailingText = languageLabel,
+                )
+                SettingsDivider()
+                SettingsMenuRow(
+                    title = text.aiAssistant,
+                    subtitle = text.aiAssistantSubtitle,
+                    icon = Icons.Default.AutoAwesome,
+                    iconBackground = Color(0xFF9C27B0),
+                    onClick = { subPage = SettingsSubPage.Ai },
                 )
             }
 

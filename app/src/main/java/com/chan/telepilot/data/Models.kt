@@ -108,6 +108,8 @@ data class ChatMessage(
     var translation: String? = null,
     /** 0.2.8：语音消息（MessageVoiceNote）：时长秒数，0 表示不是语音消息。 */
     val voiceDurationSec: Int = 0,
+    // 0.2.40：语音文件 id（转文字要先经 TDLib 下到本地再发 Groq Whisper）。
+    val voiceFileId: Int = 0,
     /** 0.2.8：视频消息（MessageVideo）：视频文件 id / 时长 / 缩略图 file id，0 表示不是视频。 */
     val videoFileId: Int = 0,
     val videoDurationSec: Int = 0,

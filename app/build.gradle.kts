@@ -12,8 +12,8 @@ android {
         applicationId = "com.chan.telepilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 42
-        versionName = "0.2.39"
+        versionCode = 43
+        versionName = "0.2.40"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -101,6 +101,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     // Coroutines
+    implementation("androidx.security:security-crypto:1.1.0") // 0.2.40：AI Key 本机加密存储
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     // 应用内浏览器（0.2.7，Custom Tab）：链接开关开着时在应用内打开。

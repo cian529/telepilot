@@ -74,6 +74,7 @@ import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.ui.AccountsScreen
+import com.chan.telepilot.ui.AiAssistantScreen
 import com.chan.telepilot.ui.ChatListScreen
 import com.chan.telepilot.ui.ChatScreen
 import com.chan.telepilot.ui.ContactsScreen
@@ -126,6 +127,8 @@ sealed class Screen {
     // 0.2.8：Settings 可带初始子页（ProfileScreen“编辑信息”直进账号页）。
     data class Settings(val initialSubPage: SettingsSubPage? = null) : Screen()
     object Accounts : Screen()
+    // 0.2.40：AI 助手对话页（独立 backStack 页，历史存本地、按账号分开）。
+    object AiAssistant : Screen()
 }
 
 /** 底部导航四项（0.2.1）：聊天 / 联系人 / 设置 / 个人资料。 */
@@ -453,7 +456,7 @@ private fun MainContent(app: TelePilotApp) {
     val top = backStack.lastOrNull()
     // 登录屏不进返回栈，不应出现；兜底回到根路由。
     if (top != null && top !is Screen.Chat && top !is Screen.Settings &&
-        top !is Screen.Accounts
+        top !is Screen.Accounts && top !is Screen.AiAssistant
     ) {
         backStack.clear()
     }
@@ -471,6 +474,7 @@ private fun MainContent(app: TelePilotApp) {
         top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title)
         top is Screen.Settings -> ScreenTarget("settings", settingsSubPage = top.initialSubPage)
         top is Screen.Accounts -> ScreenTarget("accounts")
+        top is Screen.AiAssistant -> ScreenTarget("ai")
         // 0.2.18：登录页打开的账号列表（未登录也能进，任选一个已登录账号
         // 切回去，或添加新账号；不进 backStack，见 showLoginAccounts 注释）。
         showLoginAccounts && authState !is AuthState.Ready -> ScreenTarget("loginAccounts")
@@ -543,6 +547,13 @@ private fun MainContent(app: TelePilotApp) {
                 onBack = { backStack.removeLast() },
                 onAddAccount = onAddAccount,
             )
+            // 0.2.40：AI 助手——没 Key 时“去设置”直接进设置 → AI 页。
+            "ai" -> AiAssistantScreen(
+                client = client,
+                settings = settings,
+                onBack = { backStack.removeLast() },
+                onOpenAiSettings = { backStack.add(Screen.Settings(SettingsSubPage.Ai)) },
+            )
             // 0.2.18：登录页的账号列表——点一行切账号（onBack 关掉本页，
             // 新账号的屏由它的 authState 派生：已登录回主页，未登录进登录页）。
             "loginAccounts" -> AccountsScreen(
@@ -595,6 +606,8 @@ private fun MainContent(app: TelePilotApp) {
                             },
                             // 0.2.11：⋮ 菜单——切换账号进账号管理页。
                             onOpenAccounts = { backStack.add(Screen.Accounts) },
+                            // 0.2.40：顶栏 AI 图标 / + 号菜单“AI 助手”都进同一个 AI 对话。
+                            onOpenAiAssistant = { backStack.add(Screen.AiAssistant) },
                         )
                         MainTab.Contacts -> ContactsScreen(
                             client = client,
