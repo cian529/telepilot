@@ -27,6 +27,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -127,9 +128,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.input.pointer.awaitFirstDown
-import androidx.compose.ui.input.pointer.awaitPointerEvent
-import androidx.compose.ui.input.pointer.changedToUpOrCanceled
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -1428,7 +1427,7 @@ fun ChatScreen(
                                                         cancel = up
                                                         voiceRecording = voiceRecording?.copy(cancelArmed = cancel)
                                                     }
-                                                    if (event.changes.all { it.changedToUpOrCanceled() }) break
+                                                    if (event.changes.all { it.changedToUpIgnoreConsumed() }) break
                                                 }
                                                 voiceRecording = null
                                                 if (cancel) {
@@ -1994,8 +1993,13 @@ fun ChatScreen(
                     AndroidView(
                         factory = { ctx ->
                             WebView(ctx).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
+                                // 注意：这里的 settings 必须写 this.settings——
+                                // ChatScreen 有个同名参数 settings: SettingsStore，
+                                // 参数会遮住 WebView 的成员，不写 this 就解析到
+                                // SettingsStore 上、javaScriptEnabled 编不过
+                                // （0.2.41 第二条流水线即因此失败）。
+                                this.settings.javaScriptEnabled = true
+                                this.settings.domStorageEnabled = true
                                 // 链接留在页里打开，不跳系统浏览器。
                                 webViewClient = WebViewClient()
                                 loadUrl(guardUrl)
