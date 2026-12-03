@@ -4,8 +4,12 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,10 +34,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -213,6 +221,8 @@ fun PhotoMessageContent(
  * 全屏看图（0.2.7）：Dialog 全屏显示原图。
  * - 点图片中部关闭；点屏幕左右边缘切上一张/下一张（‹ › 提示，只在有多张时显示）；
  * - 顶部显示“第 i / 共 n 张”；切图时按需下载（用户主动看图，绕过自动下载开关）。
+ * - 0.2.43：双指捏合自由缩放（1–5 倍）+ 单指拖动平移；双击在 1 倍与 3 倍之间切换；
+ *   放大后单点不关闭（防误关）、左右切图区只在 1 倍时出现（放大时滑动用来平移图片）。
  */
 @Composable
 private fun FullscreenPhotoViewer(
@@ -229,6 +239,9 @@ private fun FullscreenPhotoViewer(
         mutableStateOf<android.graphics.Bitmap?>(null)
     }
     var failed by remember(current.photoFileId) { mutableStateOf(false) }
+    // 0.2.43：缩放状态（切图就重置，跟着当前照片走；放这里是让切图区也能读到）。
+    var scale by remember(current.photoFileId) { mutableStateOf(1f) }
+    var offset by remember(current.photoFileId) { mutableStateOf(Offset.Zero) }
 
     LaunchedEffect(current.photoFileId) {
         bitmap = null
@@ -259,18 +272,60 @@ private fun FullscreenPhotoViewer(
             val shown = bitmap
             when {
                 shown != null -> {
-                    Image(
-                        bitmap = shown.asImageBitmap(),
-                        contentDescription = "图片（全屏）",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp)
-                            .clickable(
-                                indication = null,
-                                interactionSource = remember { MutableInteractionSource() },
-                            ) { onDismiss() },
-                        contentScale = ContentScale.Fit,
-                    )
+                    // 0.2.43：捏合缩放 + 拖动平移 + 双击切换。
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val maxWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+                        // 图按宽铺满后的显示高度（Fit，宽 = 屏宽），用来限平移范围。
+                        val shownH = maxWidthPx * shown.height / shown.width.toFloat()
+                        val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            if (newScale == 1f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                val maxX = maxWidthPx * (newScale - 1f) / 2f
+                                val maxY = shownH * (newScale - 1f) / 2f
+                                scale = newScale
+                                offset = Offset(
+                                    (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                    (offset.y + panChange.y).coerceIn(-maxY, maxY),
+                                )
+                            }
+                        }
+                        Image(
+                            bitmap = shown.asImageBitmap(),
+                            contentDescription = "图片（全屏）",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(8.dp)
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                }
+                                .transformable(state = transformState)
+                                .pointerInput(scale) {
+                                    detectTapGestures(
+                                        // 1 倍时单点关闭；放大后单点不关闭，防误关。
+                                        onTap = { if (scale == 1f) onDismiss() },
+                                        onDoubleTap = {
+                                            if (scale == 1f) {
+                                                scale = 3f
+                                                offset = Offset.Zero
+                                            } else {
+                                                scale = 1f
+                                                offset = Offset.Zero
+                                            }
+                                        },
+                                    )
+                                },
+                            contentScale = ContentScale.Fit,
+                        )
+                    }
                 }
                 failed -> {
                     Text(
@@ -291,40 +346,43 @@ private fun FullscreenPhotoViewer(
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp),
                 )
                 // 左右边缘切图区（72dp 宽、整高；盖在图片上方，点中部不受影响）。
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxHeight().width(72.dp)
-                            .clickable(
-                                indication = null,
-                                interactionSource = remember { MutableInteractionSource() },
-                            ) { if (index > 0) index-- },
-                        contentAlignment = Alignment.Center,
+                // 0.2.43：放大后不显示（滑动用来平移图片，不切图）。
+                if (scale == 1f) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        if (index > 0) {
-                            Text(
-                                text = "‹",
-                                color = Color.White.copy(alpha = 0.8f),
-                                fontSize = 36.sp,
-                            )
+                        Box(
+                            modifier = Modifier.fillMaxHeight().width(72.dp)
+                                .clickable(
+                                    indication = null,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                ) { if (index > 0) index-- },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (index > 0) {
+                                Text(
+                                    text = "‹",
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    fontSize = 36.sp,
+                                )
+                            }
                         }
-                    }
-                    Box(
-                        modifier = Modifier.fillMaxHeight().width(72.dp)
-                            .clickable(
-                                indication = null,
-                                interactionSource = remember { MutableInteractionSource() },
-                            ) { if (index < photos.size - 1) index++ },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (index < photos.size - 1) {
-                            Text(
-                                text = "›",
-                                color = Color.White.copy(alpha = 0.8f),
-                                fontSize = 36.sp,
-                            )
+                        Box(
+                            modifier = Modifier.fillMaxHeight().width(72.dp)
+                                .clickable(
+                                    indication = null,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                ) { if (index < photos.size - 1) index++ },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (index < photos.size - 1) {
+                                Text(
+                                    text = "›",
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    fontSize = 36.sp,
+                                )
+                            }
                         }
                     }
                 }
