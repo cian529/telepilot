@@ -1059,7 +1059,8 @@ fun ChatScreen(
         LinkUriHandlerProvider(settings) {
             ChatSearchScreen(
                 chatId = chatId,
-                title = title,
+                // 0.2.42：已删号的对话标题显示“已删除账号”。
+                title = headerItem?.displayTitle(text.deletedAccount) ?: title,
                 repository = repository,
                 onBack = { showSearch = false },
                 onJumpToMessage = { targetId ->
@@ -1142,7 +1143,8 @@ fun ChatScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = title,
+                                    // 0.2.42：已删号的对话顶栏显示“已删除账号”。
+                                    text = item.displayTitle(text.deletedAccount),
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -2324,7 +2326,7 @@ fun ChatScreen(
                     )
                     Toast.makeText(
                         context,
-                        if (error == null) "已转发到“${targetChat.title}”" else "转发失败：$error",
+                        if (error == null) "已转发到“${targetChat.displayTitle(text.deletedAccount)}”" else "转发失败：$error",
                         if (error == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -2583,7 +2585,8 @@ private fun ForwardPickerDialog(
                             AvatarImage(chat = chat, repository = repository, size = 40.dp)
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
-                                text = chat.title,
+                                // 0.2.42：已删号的对话显示“已删除账号”。
+                                text = chat.displayTitle(text.deletedAccount),
                                 style = MaterialTheme.typography.bodyLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

@@ -82,12 +82,19 @@ fun ShareTargetScreen(
                         if (repository != null) {
                             AvatarImage(chat = chat, repository = repository, size = 48.dp)
                         } else {
-                            AvatarImage(file = null, name = chat.title, size = 48.dp)
+                            AvatarImage(
+                                file = null,
+                                name = chat.title,
+                                isDeleted = chat.isDeletedAccount,
+                                size = 48.dp,
+                            )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = chat.title,
+                                // 0.2.42：已删号的对话显示“已删除账号”（本页无 AppText，
+                                // 与本页其他文案一样用中文硬编码）。
+                                text = if (chat.isDeletedAccount) "已删除账号" else chat.title,
                                 style = HomeChatNameStyle,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,

@@ -73,7 +73,20 @@ data class ChatItem(
     val isArchived: Boolean = false,
     /** 0.2.8：草稿文本（Chat.draftMessage），列表里显示“草稿：…”；空表示没有草稿。 */
     val draftText: String = "",
-)
+    /**
+     * 0.2.42：对方已删号（私聊/密聊的 peer 是 UserTypeDeleted）。服务端给的
+     * chat.title 是空串，不标出来列表就只剩绿色“?”头像 + 空名字 + “[消息]”
+     * 预览；UI 用 [displayTitle] 显示“已删除账号”。
+     */
+    val isDeletedAccount: Boolean = false,
+) {
+    /**
+     * 0.2.42：显示用标题。已删号的对话显示“已删除账号”（调用方传本地化
+     * 文案 text.deletedAccount），否则显示原标题。
+     */
+    fun displayTitle(deletedAccountLabel: String): String =
+        if (isDeletedAccount) deletedAccountLabel else title
+}
 
 /** 一条消息。photoFileId 非 0 表示是图片消息（取最大的那个尺寸的 file id）。 */
 data class ChatMessage(

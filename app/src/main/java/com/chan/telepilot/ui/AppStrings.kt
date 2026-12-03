@@ -203,6 +203,8 @@ data class AppText(
     val guardBotRefresh: String,
     // 0.2.42：“验证没来”也是正常状态——等待态给下一步。
     val guardBotNoVerifyHint: String,
+    // 0.2.42：对方已删号的对话标题（照官方“已删除账号”）。
+    val deletedAccount: String,
     val guardBotReapply: String,
 )
 
@@ -362,6 +364,8 @@ private val ZH = AppText(
     guardBotRefresh = "刷新",
     // 0.2.42：“验证没来”也是正常状态——等待态给下一步。
     guardBotNoVerifyHint = "验证会发到守卫机器人私聊；若一直没有，可能是直接等待管理员审批",
+    // 0.2.42：对方已删号的对话标题（照官方“已删除账号”）。
+    deletedAccount = "已删除账号",
     guardBotReapply = "重新申请",
 )
 
@@ -521,6 +525,8 @@ private val EN = AppText(
     guardBotRefresh = "Refresh",
     // 0.2.42: "no verification arrived" is a normal state — waiting state offers a next step.
     guardBotNoVerifyHint = "Verification arrives in the guard bot's DM; if nothing comes, your request may be waiting for admin approval directly",
+    // 0.2.42: title for chats whose peer deleted their account (official wording).
+    deletedAccount = "Deleted Account",
     guardBotReapply = "Re-apply",
 )
 

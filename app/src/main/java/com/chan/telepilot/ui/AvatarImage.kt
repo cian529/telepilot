@@ -68,14 +68,25 @@ fun AvatarImage(
             file = repository.avatarFile(chat)
         }
     }
-    AvatarImage(file = file, name = chat.title, modifier = modifier, size = size)
+    AvatarImage(
+        file = file,
+        name = chat.title,
+        isDeleted = chat.isDeletedAccount,
+        modifier = modifier,
+        size = size,
+    )
 }
 
-/** 直接给本地文件 + 名字画头像；没有文件时画首字母圆块。 */
+/**
+ * 直接给本地文件 + 名字画头像；没有文件时画首字母圆块。
+ * 0.2.42：isDeleted=true（对方已删号）时画灰底“?”，不按空名哈希颜色
+ * （空名哈希固定出绿色，跟正常头像撞色还误导人）。
+ */
 @Composable
 fun AvatarImage(
     file: File?,
     name: String,
+    isDeleted: Boolean = false,
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
 ) {
@@ -93,11 +104,13 @@ fun AvatarImage(
         )
     } else {
         Box(
-            modifier = modifier.size(size).clip(CircleShape).background(colorForName(name)),
+            modifier = modifier.size(size).clip(CircleShape).background(
+                if (isDeleted) Color(0xFF9E9E9E) else colorForName(name),
+            ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = initialOf(name),
+                text = if (isDeleted) "?" else initialOf(name),
                 color = Color.White,
                 fontSize = (size.value * 0.42f).sp,
                 fontWeight = FontWeight.Bold,

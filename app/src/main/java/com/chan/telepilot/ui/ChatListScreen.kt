@@ -233,6 +233,8 @@ fun ChatListScreen(
             filter.matches(chat) &&
                 (q.isEmpty() ||
                     chat.title.contains(q, ignoreCase = true) ||
+                    // 0.2.42：已删号的对话按显示标题“已删除账号”也能搜到。
+                    chat.displayTitle(text.deletedAccount).contains(q, ignoreCase = true) ||
                     chat.lastMessageText.contains(q, ignoreCase = true))
         }
     }
@@ -810,7 +812,8 @@ fun ChatListScreen(
             title = { Text("删除对话？") },
             text = {
                 Column {
-                    Text("删除与“${toDelete.title}”的对话记录？")
+                    // 0.2.42：已删号的对话标题显示“已删除账号”，不用空名。
+                    Text("删除与“${toDelete.displayTitle(text.deletedAccount)}”的对话记录？")
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.Checkbox(
@@ -883,7 +886,7 @@ private fun ChatLongPressMenu(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(chat.title) },
+        title = { Text(chat.displayTitle(text.deletedAccount)) },
         text = {
             Column {
                 ChatMenuRow(
@@ -1231,7 +1234,8 @@ private fun ChatRow(
                     Spacer(modifier = Modifier.width(4.dp))
                 }
                 Text(
-                    text = chat.title,
+                    // 0.2.42：已删号的对话显示“已删除账号”，不用空标题。
+                    text = chat.displayTitle(text.deletedAccount),
                     // 0.2.6：聊天名字放大到 17sp（加粗不变）。
                     style = HomeChatNameStyle,
                     // 0.2.2：名字显式白色（深色底上要看得清），预览显式浅灰。

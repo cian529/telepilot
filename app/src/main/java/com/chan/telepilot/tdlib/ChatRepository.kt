@@ -181,6 +181,12 @@ class ChatRepository(
     private val repliedMessageCache = ConcurrentHashMap<Pair<Long, Long>, ChatMessage>()
     /** userId -> 是不是机器人（GetUser.type 是 UserTypeBot），只查一次。 */
     private val userIsBotCache = ConcurrentHashMap<Long, Boolean>()
+    /**
+     * 0.2.42：“?”占位聊天的根因——userId -> GetUser 拿到的完整 User，只查一次
+     * （失败不缓存，下次再试）。用来判对方是不是已删号（UserTypeDeleted）与
+     * 标题为空时补对方真名；isBotUser 也改走它，一个 peer 只发一次 GetUser。
+     */
+    private val peerUserCache = ConcurrentHashMap<Long, TdApi.User>()
     /** GetContacts 的 userId 集合，只加载一次并缓存；失败缓存空集（isContact 全 false）。 */
     @Volatile
     private var contactIdsCache: Set<Long>? = null
@@ -322,6 +328,18 @@ class ChatRepository(
         }
         // 群组没有 peerUserId，短路不调 contactIds()。
         val isContact = peerUserId != 0L && peerUserId in contactIds()
+        // 0.2.42：“?”占位聊天——对方已删号时服务端给的 chat.title 是空串
+        // （已删号的 User 没有名/姓/头像），列表只剩绿色“?”头像 + 空名字。
+        // 判删号：peer 的 User.type 是 UserTypeDeleted（javap 核过，1.8.71
+        // 有这个类）；同时标题为空时拿对方真名补（服务端标题未同步的兜底，
+        // 删号的拿不到名字，标题仍为空，UI 用 displayTitle 显示“已删除账号”）。
+        val peerUser = if (peerUserId != 0L) getPeerUser(peerUserId) else null
+        val isDeletedAccount = peerUser?.type is TdApi.UserTypeDeleted
+        val peerName = peerUser?.let {
+            listOf(it.firstName, it.lastName).filter { name -> name.isNotEmpty() }
+                .joinToString(" ").ifEmpty { it.phoneNumber ?: "" }
+        } ?: ""
+        val title = chat.title?.takeIf { it.isNotEmpty() } ?: peerName
         // 0.2.8：置顶/静音/归档/草稿——positions 里找当前列表的位置；
         // 草稿是 DraftMessageContentText 的文本。
         val mainPosition = chat.positions?.firstOrNull {
@@ -334,7 +352,7 @@ class ChatRepository(
             ?.text?.text ?: ""
         return ChatItem(
             id = chat.id,
-            title = chat.title ?: "",
+            title = title,
             lastMessageText = lastText,
             lastMessageTime = last?.date?.toLong() ?: 0L,
             unreadCount = chat.unreadCount,
@@ -346,6 +364,7 @@ class ChatRepository(
             isMuted = (chat.notificationSettings?.muteFor ?: 0) > 0,
             isArchived = archivePosition != null,
             draftText = draftText,
+            isDeletedAccount = isDeletedAccount,
         )
     }
 
@@ -583,11 +602,22 @@ class ChatRepository(
     }
 
     /** 该用户是不是机器人（User.type 是 UserTypeBot），只查一次，结果缓存。 */
+    /**
+     * 0.2.42：取 peer 的完整 User（缓存优先，失败不缓存）。一个 peer 在本仓库
+     * 生命周期内只发一次 GetUser。
+     */
+    private suspend fun getPeerUser(userId: Long): TdApi.User? {
+        peerUserCache[userId]?.let { return it }
+        val result = sendAwait(TdApi.GetUser().apply { this.userId = userId })
+        val user = result as? TdApi.User
+        if (user != null) peerUserCache[userId] = user
+        return user
+    }
+
     private suspend fun isBotUser(userId: Long): Boolean {
         val targetUserId = userId
         userIsBotCache[targetUserId]?.let { return it }
-        val result = sendAwait(TdApi.GetUser().apply { this.userId = targetUserId })
-        val user = result as? TdApi.User
+        val user = getPeerUser(targetUserId)
         val isBot = user?.type is TdApi.UserTypeBot
         if (user != null) userIsBotCache[targetUserId] = isBot
         return isBot
@@ -1830,20 +1860,88 @@ class ChatRepository(
     }
 
     /** 列表/气泡里的非文本内容占位文案（C 模块只渲染 MessagePhoto，其余按文本 fallback）。 */
+    // 0.2.42：“?”占位聊天的另一半——原来没进分支的一律落到 else “[消息]”，
+    // 老聊天的最后一条常常是服务消息（加群/退群/改名）或视频消息/骰子这类，
+    // 预览只剩 “[消息]” 等于没信息。按类型给正常文案（服务消息不带人名，
+    // 只说事；类名全部在 1.8.71 AAR 类表里核对过，MessageDice.emoji 字段
+    // javap 核过），实在认不出的才落 “[消息]”。
     private fun contentPreview(content: TdApi.MessageContent?): String = when (content) {
         is TdApi.MessageText -> content.text?.text ?: ""
         is TdApi.MessagePhoto -> content.caption?.text?.takeIf { it.isNotEmpty() } ?: "[图片]"
         is TdApi.MessageVideo -> "[视频]"
         is TdApi.MessageAnimation -> "[动图]"
         is TdApi.MessageVoiceNote -> "[语音]"
+        is TdApi.MessageVideoNote -> "[视频消息]"
         is TdApi.MessageAudio -> "[音频]"
         is TdApi.MessageDocument -> "[文件]"
         is TdApi.MessageSticker -> "[贴纸]"
+        is TdApi.MessageAnimatedEmoji -> "[动态表情]"
         is TdApi.MessageLocation -> "[位置]"
+        is TdApi.MessageLiveLocation -> "[实时位置]"
+        is TdApi.MessageVenue -> "[地点]"
         is TdApi.MessageContact -> "[联系人]"
         is TdApi.MessagePoll -> "[投票]"
         is TdApi.MessageCall -> "[通话]"
         is TdApi.MessageGame -> "[游戏]"
+        is TdApi.MessageGameScore -> "[游戏得分]"
+        is TdApi.MessageDice -> "[骰子 ${content.emoji}]"
+        is TdApi.MessageInvoice -> "[账单]"
+        is TdApi.MessagePaymentSuccessful -> "[支付成功]"
+        is TdApi.MessagePaymentSuccessfulBot -> "[支付成功]"
+        is TdApi.MessageContactRegistered -> "[加入了 Telegram]"
+        is TdApi.MessageStory -> "[动态]"
+        is TdApi.MessageGiveaway -> "[抽奖]"
+        is TdApi.MessageGiveawayCreated -> "[抽奖]"
+        is TdApi.MessageGiveawayCompleted -> "[抽奖]"
+        is TdApi.MessageGiveawayWinners -> "[抽奖结果]"
+        is TdApi.MessageUsersShared -> "[已分享用户]"
+        is TdApi.MessageChatShared -> "[已分享群组]"
+        is TdApi.MessageWebAppDataReceived -> "[小程序消息]"
+        is TdApi.MessageWebAppDataSent -> "[小程序消息]"
+        is TdApi.MessageExpiredPhoto -> "[已过期的照片]"
+        is TdApi.MessageExpiredVideo -> "[已过期的视频]"
+        is TdApi.MessageExpiredVideoNote -> "[已过期的视频消息]"
+        is TdApi.MessageExpiredVoiceNote -> "[已过期的语音消息]"
+        is TdApi.MessagePaidMedia -> "[付费媒体]"
+        is TdApi.MessageGift -> "[礼物]"
+        is TdApi.MessageGiftedPremium -> "[礼物]"
+        is TdApi.MessageGiftedStars -> "[礼物]"
+        is TdApi.MessageGiftedGrams -> "[礼物]"
+        is TdApi.MessagePremiumGiftCode -> "[礼品码]"
+        is TdApi.MessageProximityAlertTriggered -> "[位置提醒]"
+        is TdApi.MessageUnsupported -> "[不支持的消息]"
+        // 服务消息（群组事件）：只说事，不带人名。
+        is TdApi.MessageChatAddMembers -> "加入了群组"
+        is TdApi.MessageChatJoinByLink -> "通过邀请链接加入了群组"
+        is TdApi.MessageChatJoinByRequest -> "申请加入了群组"
+        is TdApi.MessageChatDeleteMember -> "离开了群组"
+        is TdApi.MessageChatChangeTitle -> "更改了群组名称"
+        is TdApi.MessageChatChangePhoto -> "更改了群组头像"
+        is TdApi.MessageChatDeletePhoto -> "删除了群组头像"
+        is TdApi.MessageChatSetMessageAutoDeleteTime -> "更改了自动删除消息时间"
+        is TdApi.MessageBasicGroupChatCreate -> "创建了群组"
+        is TdApi.MessageSupergroupChatCreate -> "创建了超级群组"
+        is TdApi.MessageChatUpgradeFrom -> "群组已升级"
+        is TdApi.MessageChatUpgradeTo -> "群组已升级"
+        is TdApi.MessagePinMessage -> "置顶了一条消息"
+        is TdApi.MessageScreenshotTaken -> "截屏了对话"
+        is TdApi.MessageChatSetTheme -> "更改了聊天主题"
+        is TdApi.MessageChatSetBackground -> "设置了聊天背景"
+        is TdApi.MessageVideoChatScheduled -> "安排了视频聊天"
+        is TdApi.MessageVideoChatStarted -> "开始了视频聊天"
+        is TdApi.MessageVideoChatEnded -> "结束了视频聊天"
+        is TdApi.MessageInviteVideoChatParticipants -> "邀请加入视频聊天"
+        is TdApi.MessageForumTopicCreated -> "创建了话题"
+        is TdApi.MessageForumTopicEdited -> "编辑了话题"
+        is TdApi.MessageForumTopicIsClosedToggled -> "更改了话题状态"
+        is TdApi.MessageForumTopicIsHiddenToggled -> "更改了话题状态"
+        is TdApi.MessageChatBoost -> "提升了群组"
+        is TdApi.MessageChecklist -> "[清单]"
+        is TdApi.MessageChecklistTasksAdded -> "[清单]"
+        is TdApi.MessageChecklistTasksDone -> "[清单]"
+        is TdApi.MessageChatOwnerChanged -> "群主已更换"
+        is TdApi.MessageChatOwnerLeft -> "群主离开了群组"
+        is TdApi.MessageBotWriteAccessAllowed -> "允许机器人发送消息"
         else -> "[消息]"
     }
 
