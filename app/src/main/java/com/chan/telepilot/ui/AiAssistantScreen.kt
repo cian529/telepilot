@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +87,7 @@ fun aiErrorText(text: AppText, outcome: AiOutcome.Err): String {
  * 不静默失败。失败写 CrashLogger + 界面横条提示。
  * 顶栏用 Scaffold 的 TopAppBar（不自己加 statusBarsPadding，和聊天页一致）。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiAssistantScreen(
     client: TdLibClient,

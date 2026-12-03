@@ -1250,6 +1250,13 @@ fun ChatScreen(
                                             bubbleOpacity = bubbleOpacity,
                                             pureBlack = pureBlack,
                                             messageFontSize = messageFontSize,
+                                            // 0.2.40：语音转文字——转写文字与进行中状态由父级传下来。
+                                            transcription = transcriptions[message.id],
+                                            transcribing = transcribingId == message.id,
+                                            onTranscriptionClick = { t ->
+                                                clipboard.setText(AnnotatedString(t))
+                                                Toast.makeText(context, text.aiCopied, Toast.LENGTH_SHORT).show()
+                                            },
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -1283,6 +1290,13 @@ fun ChatScreen(
                                             bubbleOpacity = bubbleOpacity,
                                             pureBlack = pureBlack,
                                             messageFontSize = messageFontSize,
+                                            // 0.2.40：语音转文字——转写文字与进行中状态由父级传下来。
+                                            transcription = transcriptions[message.id],
+                                            transcribing = transcribingId == message.id,
+                                            onTranscriptionClick = { t ->
+                                                clipboard.setText(AnnotatedString(t))
+                                                Toast.makeText(context, text.aiCopied, Toast.LENGTH_SHORT).show()
+                                            },
                                         )
                                     }
                                 }
@@ -1313,6 +1327,13 @@ fun ChatScreen(
                                 bubbleOpacity = bubbleOpacity,
                                 pureBlack = pureBlack,
                                 messageFontSize = messageFontSize,
+                                // 0.2.40：语音转文字——转写文字与进行中状态由父级传下来。
+                                transcription = transcriptions[message.id],
+                                transcribing = transcribingId == message.id,
+                                onTranscriptionClick = { t ->
+                                    clipboard.setText(AnnotatedString(t))
+                                    Toast.makeText(context, text.aiCopied, Toast.LENGTH_SHORT).show()
+                                },
                             )
                         }
                         } // Column（0.2.8 长按包装）
@@ -2075,6 +2096,12 @@ private fun MessageBubble(
     // 0.2.8：纯黑主题——对方气泡用提亮的 #25364A（#182533 在纯黑底上太暗），
     // 自己气泡蓝紫不变；时间戳色不变。
     pureBlack: Boolean = false,
+    // 0.2.40：语音转文字——转写文字与进行中状态由父级 ChatScreen 传下来
+    //（transcriptions / transcribingId 是 ChatScreen 的态，气泡里读不到），
+    // 点转写文字的复制动作也由父级回调做，气泡只管显示。
+    transcription: String? = null,
+    transcribing: Boolean = false,
+    onTranscriptionClick: ((String) -> Unit)? = null,
 ) {
     val own = message.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -2239,9 +2266,8 @@ private fun MessageBubble(
                             color = bubbleSecondary,
                         )
                         // 0.2.40：语音转文字——转出的文字显示在气泡下方，点一下复制；
-                        // 转的过程中显示“转文字中…”。
-                        val transcription = transcriptions[message.id]
-                        if (transcribingId == message.id) {
+                        // 转的过程中显示“转文字中…”。文字与状态由父级传参进来。
+                        if (transcribing) {
                             Text(
                                 text.aiTranscribing,
                                 style = ChatTimeStyle,
@@ -2253,8 +2279,7 @@ private fun MessageBubble(
                                 style = bodyStyle,
                                 color = bubbleSecondary,
                                 modifier = Modifier.clickable {
-                                    clipboard.setText(AnnotatedString(transcription))
-                                    Toast.makeText(context, text.aiCopied, Toast.LENGTH_SHORT).show()
+                                    onTranscriptionClick?.invoke(transcription)
                                 },
                             )
                         }
