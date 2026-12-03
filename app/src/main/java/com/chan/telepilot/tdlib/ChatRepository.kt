@@ -1358,6 +1358,24 @@ class ChatRepository(
     }
 
     /**
+     * 0.2.42：按 userId 开守卫机器人私聊（GuardBotApprovalRequired 但 WebApp
+     * 打不开时，退到机器人私聊去验证；官方就是申请后跳机器人私聊）。
+     * 复用已有的 openPrivateChat（CreatePrivateChat + 写进列表），再补 GetUser
+     * 取机器人名字。失败返回 null（调用方 Toast，不静默）。
+     */
+    suspend fun openGuardBotChat(userId: Long): GuardBotChat? {
+        val chatId = openPrivateChat(userId) ?: return null
+        val userResult = sendAwait(TdApi.GetUser().apply { this.userId = userId })
+        val user = userResult as? TdApi.User
+        val title = user?.let {
+            listOf(it.firstName ?: "", it.lastName ?: "")
+                .filter { it.isNotEmpty() }.joinToString(" ")
+                .ifEmpty { it.phoneNumber ?: "" }
+        } ?: ""
+        return GuardBotChat(chatId, title.ifEmpty { "守卫机器人" })
+    }
+
+    /**
      * 守卫机器人验证页地址（GetGuardBotWebAppUrl，WebAppOpenParameters 全屏打开）。
      * 失败返回 null（调用方 Toast，不静默）。
      */

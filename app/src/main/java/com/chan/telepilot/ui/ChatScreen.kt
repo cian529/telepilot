@@ -206,6 +206,20 @@ private data class VoiceRecordingUiState(
     val cancelArmed: Boolean,
 )
 
+// 0.2.42：守卫机器人私聊自动跳转守卫——每个群的每次申请只自动跳一次。
+// 对话页切走再回来会重组（remember 的状态全丢），所以记在组合外；验证完按
+// 返回回群页时不再跳，否则来回弹；新申请时 reset 重算。
+private object GuardBotAutoJump {
+    private val jumped = mutableSetOf<Long>()
+    fun shouldJump(chatId: Long) = chatId !in jumped
+    fun markJumped(chatId: Long) {
+        jumped.add(chatId)
+    }
+    fun reset(chatId: Long) {
+        jumped.remove(chatId)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(
@@ -382,14 +396,21 @@ fun ChatScreen(
     var requestSentAtSec by remember(chatId) { mutableStateOf(0L) }
     var guardBotChat by remember(chatId) { mutableStateOf<ChatRepository.GuardBotChat?>(null) }
     var guardBotSearching by remember(chatId) { mutableStateOf(false) }
-    val refreshGuardBot: () -> Unit = {
+    val refreshGuardBot: (autoJump: Boolean) -> Unit = { autoJump ->
         // 已找到就不用再找（机器人又发消息也还是同一个对话）；申请时间没记就别找，
         // 否则 since=0 会把任何旧机器人私聊都当成验证消息。
         if (!guardBotSearching && guardBotChat == null && requestSentAtSec > 0) {
             guardBotSearching = true
             scope.launch {
-                guardBotChat = repository.findGuardBotChat(requestSentAtSec)
+                val found = repository.findGuardBotChat(requestSentAtSec)
+                guardBotChat = found
                 guardBotSearching = false
+                // 0.2.42：照官方行为——验证消息一到就主动跳机器人私聊，别只干等。
+                // 每申请只跳一次（验证完按返回回群页时不再跳，否则来回弹）。
+                if (autoJump && found != null && GuardBotAutoJump.shouldJump(chatId)) {
+                    GuardBotAutoJump.markJumped(chatId)
+                    onOpenChat(found.chatId, found.title)
+                }
             }
         }
     }
@@ -445,9 +466,10 @@ fun ChatScreen(
                         joinState = ChatRepository.JoinState.REQUEST_SENT
                         Toast.makeText(context, text.joinRequestSent, Toast.LENGTH_SHORT).show()
                         // 0.2.42：申请已发——记下时间，立刻找守卫机器人私聊
-                        // （验证消息几秒内就到，横条要马上从等待态变成可点）。
+                        // （验证消息几秒内就到，找到就主动跳过去，跟官方一样）。
                         requestSentAtSec = System.currentTimeMillis() / 1000
-                        refreshGuardBot()
+                        GuardBotAutoJump.reset(chatId)
+                        refreshGuardBot(true)
                     }
                     is TdApi.ChatJoinResultDeclined -> {
                         Toast.makeText(context, text.joinDeclined, Toast.LENGTH_SHORT).show()
@@ -458,7 +480,14 @@ fun ChatScreen(
                         if (url != null) {
                             guardBotUrl = url
                         } else {
-                            Toast.makeText(context, text.guardBotOpenFailed, Toast.LENGTH_SHORT).show()
+                            // 0.2.42：WebApp 打不开也别只 Toast——退到机器人私聊去验证
+                            // （官方就是申请后跳机器人私聊；botUserId 是结果里直接给的）。
+                            val bot = repository.openGuardBotChat(r.botUserId)
+                            if (bot != null) {
+                                onOpenChat(bot.chatId, bot.title)
+                            } else {
+                                Toast.makeText(context, text.guardBotOpenFailed, Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
@@ -561,10 +590,10 @@ fun ChatScreen(
         // 非成员时底部换成加入栏；查不到（UNKNOWN）时保持原样（输入框），不挡路。
         joinState = repository.getJoinState(chatId)
         // 0.2.42：重进已申请的群——申请页直接找守卫机器人私聊（近 10 分钟内的），
-        // 横条不用等新消息，自己先找一遍。
+        // 横条不用等新消息，自己先找一遍；只摆横条不自动跳（回来的人是看状态的）。
         if (joinState == ChatRepository.JoinState.REQUEST_SENT) {
             requestSentAtSec = System.currentTimeMillis() / 1000 - 600
-            refreshGuardBot()
+            refreshGuardBot(false)
         }
         // 0.2.8：进对话读云草稿填入输入框（没有草稿返回 ""）。
         input = repository.loadDraft(chatId)
@@ -608,8 +637,9 @@ fun ChatScreen(
                             repository.loadHistory(chatId)
                         }
                     } else {
-                        // 别的对话有新消息：可能是守卫机器人发来验证，重找私聊。
-                        refreshGuardBot()
+                        // 别的对话有新消息：可能是守卫机器人发来验证，重找私聊，
+                        // 找到就主动跳过去（照官方行为）。
+                        refreshGuardBot(true)
                     }
                 }
                 is TdApi.UpdateChatMember -> {
@@ -1331,7 +1361,7 @@ fun ChatScreen(
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                         } else {
-                                            TextButton(onClick = { refreshGuardBot() }) {
+                                            TextButton(onClick = { refreshGuardBot(false) }) {
                                                 Text(text.guardBotRefresh)
                                             }
                                         }
