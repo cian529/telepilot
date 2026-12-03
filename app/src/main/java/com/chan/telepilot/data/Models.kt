@@ -133,7 +133,7 @@ data class ChatMessage(
     val animationFileId: Int = 0,
     val animationDurationSec: Int = 0,
     val animationThumbFileId: Int = 0,
-    /** 0.2.8：贴纸消息（MessageSticker）：贴纸文件 id；isAnimatedSticker 为 true 表示 .tgs 动态贴纸（本版不渲染）。 */
+    /** 0.2.8：贴纸消息（MessageSticker）：贴纸文件 id；isAnimatedSticker 为 true 表示 .tgs 动态贴纸（0.2.44 起用 Lottie 渲染；MessageAnimatedEmoji 的贴纸也走这三个字段）。 */
     val stickerFileId: Int = 0,
     val isAnimatedSticker: Boolean = false,
     /** 0.2.36：视频贴纸（MessageSticker，format 是 StickerFormatWebm）：.webm 文件，

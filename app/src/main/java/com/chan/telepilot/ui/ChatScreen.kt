@@ -149,6 +149,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.rememberLottieComposition
 import com.chan.telepilot.ai.AiChatClient
 import com.chan.telepilot.ai.AiKeyStore
 import com.chan.telepilot.ai.AiOutcome
@@ -175,6 +179,8 @@ import com.chan.telepilot.ui.theme.ChatSenderNameStyle
 import com.chan.telepilot.ui.theme.ChatTimeStyle
 import com.chan.telepilot.ui.theme.SenderNameColors
 import java.io.File
+import java.io.FileInputStream
+import java.util.zip.GZIPInputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -3706,8 +3712,9 @@ private fun VideoLikeMessageContent(
 }
 
 /**
- * 贴纸消息（0.2.8/0.2.36）：静态 webp 下载后按原比例显示（最宽 160dp）；
- * .tgs 动态贴纸本版不渲染，诚实显示占位文案；
+ * 贴纸消息（0.2.8/0.2.36/0.2.44）：静态 webp 下载后按原比例显示（最宽 160dp）；
+ * .tgs 动态贴纸 / 动态表情（MessageAnimatedEmoji）0.2.44 起用 Lottie 循环播放
+ * （TGS 是 gzip 压过的 Lottie JSON，解压后播；加载中显示缩略图，都失败才显示占位文案）；
  * 0.2.36：视频贴纸（.webm）显示缩略图/首帧 + 播放角标，点按用系统播放器打开
  * （无 media3 依赖，不做内联播放；和视频消息同一套“在线播放”开关）。
  */
@@ -3718,19 +3725,10 @@ private fun StickerMessageContent(
     settings: SettingsStore,
 ) {
     if (message.isAnimatedSticker) {
-        LaunchedEffect(message.id) {
-            CrashLogger.log("Sticker msg=${message.id} format=tgs render=placeholder")
-        }
-        Row(
-            modifier = Modifier.padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "[动态贴纸即将推出]",
-                style = ChatBodyStyle,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        TgsStickerContent(
+            message = message,
+            repository = repository,
+        )
         return
     }
     if (message.isVideoSticker) {
@@ -3774,6 +3772,103 @@ private fun StickerMessageContent(
             modifier = Modifier.padding(vertical = 8.dp),
         )
     }
+}
+
+/**
+ * .tgs 动态贴纸 / 动态表情（0.2.44）：.tgs 是 gzip 压过的 Lottie JSON，下载后解压、
+ * 用 lottie-compose 循环播放；加载中显示缩略图静态图，动画和缩略图都拿不到才显示占位文案。
+ */
+@Composable
+private fun TgsStickerContent(
+    message: ChatMessage,
+    repository: ChatRepository?,
+) {
+    var tgsJson by remember(message.stickerFileId) { mutableStateOf<String?>(null) }
+    var loadFailed by remember(message.stickerFileId) { mutableStateOf(false) }
+    var thumbBitmap by remember(message.stickerThumbFileId) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+
+    LaunchedEffect(message.stickerFileId) {
+        if (repository == null) {
+            CrashLogger.log("Sticker msg=${message.id} format=tgs repo=null")
+            loadFailed = true
+            return@LaunchedEffect
+        }
+        // 缩略图先行（拿不到也不阻塞动画加载）。
+        if (message.stickerThumbFileId != 0) {
+            val thumbFile = repository.downloadFile(message.stickerThumbFileId)
+            thumbBitmap = withContext(Dispatchers.IO) {
+                thumbFile?.let { BitmapFactory.decodeFile(it.absolutePath) }
+            }
+        }
+        val tgsFile = repository.downloadFile(message.stickerFileId)
+        if (tgsFile == null) {
+            CrashLogger.log("Sticker msg=${message.id} format=tgs download=fail")
+            loadFailed = true
+            return@LaunchedEffect
+        }
+        val json = withContext(Dispatchers.IO) {
+            runCatching {
+                GZIPInputStream(FileInputStream(tgsFile)).bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+            }.getOrNull()
+        }
+        if (json.isNullOrBlank()) {
+            CrashLogger.log("Sticker msg=${message.id} format=tgs gunzip=fail")
+            loadFailed = true
+            return@LaunchedEffect
+        }
+        tgsJson = json
+        CrashLogger.log("Sticker msg=${message.id} format=tgs json=ok bytes=${json.length}")
+    }
+
+    val json = tgsJson
+    val thumb = thumbBitmap
+    when {
+        json != null -> {
+            TgsLottiePlayer(json = json)
+        }
+        thumb != null -> {
+            Image(
+                bitmap = thumb.asImageBitmap(),
+                contentDescription = "动态贴纸",
+                modifier = Modifier.size(160.dp),
+                contentScale = ContentScale.Fit,
+            )
+        }
+        loadFailed -> {
+            Text(
+                text = "[动态贴纸]",
+                style = ChatBodyStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        }
+        else -> {
+            Box(
+                modifier = Modifier.size(160.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "加载中…",
+                    style = ChatBodyStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** Lottie 播放器（0.2.44）：json 已解压好，这里只负责播，循环播放。 */
+@Composable
+private fun TgsLottiePlayer(json: String) {
+    val composition by rememberLottieComposition(LottieCompositionSpec.JsonString(json))
+    LottieAnimation(
+        composition = composition,
+        iterations = LottieConstants.IterateForever,
+        modifier = Modifier.size(160.dp),
+    )
 }
 
 /**

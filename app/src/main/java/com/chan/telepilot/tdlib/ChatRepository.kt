@@ -1644,6 +1644,10 @@ class ChatRepository(
         val video = (content as? TdApi.MessageVideo)?.video
         val animation = (content as? TdApi.MessageAnimation)?.animation
         val sticker = (content as? TdApi.MessageSticker)?.sticker
+        // 0.2.44：动态表情（MessageAnimatedEmoji）的贴纸也走贴纸字段（通常是 .tgs，
+        // 也有 .webm 的），否则气泡里只剩占位文案“[动态表情]”。
+        val animatedEmojiSticker =
+            (content as? TdApi.MessageAnimatedEmoji)?.animatedEmoji?.sticker
         return ChatMessage(
             id = msg.id,
             chatId = msg.chatId,
@@ -1675,10 +1679,13 @@ class ChatRepository(
             animationFileId = animation?.animation?.id ?: 0,
             animationDurationSec = animation?.duration ?: 0,
             animationThumbFileId = animation?.thumbnail?.file?.id ?: 0,
-            stickerFileId = sticker?.sticker?.id ?: 0,
-            isAnimatedSticker = sticker?.format is TdApi.StickerFormatTgs,
-            isVideoSticker = sticker?.format is TdApi.StickerFormatWebm,
-            stickerThumbFileId = sticker?.thumbnail?.file?.id ?: 0,
+            stickerFileId = sticker?.sticker?.id ?: animatedEmojiSticker?.sticker?.id ?: 0,
+            isAnimatedSticker = sticker?.format is TdApi.StickerFormatTgs ||
+                animatedEmojiSticker?.format is TdApi.StickerFormatTgs,
+            isVideoSticker = sticker?.format is TdApi.StickerFormatWebm ||
+                animatedEmojiSticker?.format is TdApi.StickerFormatWebm,
+            stickerThumbFileId = sticker?.thumbnail?.file?.id
+                ?: animatedEmojiSticker?.thumbnail?.file?.id ?: 0,
             inlineKeyboard = toInlineKeyboard(msg.replyMarkup),
         )
     }

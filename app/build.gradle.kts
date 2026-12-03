@@ -12,8 +12,8 @@ android {
         applicationId = "com.chan.telepilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 46
-        versionName = "0.2.43"
+        versionCode = 47
+        versionName = "0.2.44"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -121,6 +121,10 @@ dependencies {
     // 备选是 JitPack 的 tdlibx/td 1.8.56（TDLib 1.8.56，落后约一年，暂不用）。
     implementation("io.github.tdlib-android:core:0.1.3")
     implementation("io.github.tdlib-android:ktx:0.1.3")
+
+    // Lottie（0.2.44）：.tgs 动态贴纸 / 动态表情渲染（TGS 是 gzip 压过的 Lottie JSON，
+    // 解压后用 lottie-compose 循环播放；6.4.0 已在 Maven Central 验过存在）。
+    implementation("com.airbnb.android:lottie-compose:6.4.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
