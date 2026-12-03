@@ -143,6 +143,9 @@ data class ChatMessage(
     val stickerThumbFileId: Int = 0,
     /** 内联键盘（msg.replyMarkup，0.2.33）：行列表，空表示没有键盘；只含 Url / LoginUrl 两种可点开的按钮，其他类型不映射。 */
     val inlineKeyboard: List<List<InlineKeyboardButtonData>> = emptyList(),
+    /** 0.2.46：相册分组 id（msg.mediaAlbumId，javap 核对过 1.8.71 有这个字段）：
+     * 同一相册的几条消息共享一个非 0 值；0 表示不在相册里。显示端按它分组拼宫格。 */
+    val mediaAlbumId: Long = 0,
 )
 
 /** 内联键盘上的一个按钮（0.2.33/0.2.34）：kind 为 "url"、"login_url" 或 "callback"。 */

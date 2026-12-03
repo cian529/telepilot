@@ -315,21 +315,43 @@ fun ChatScreen(
     var initialPagingStall by remember(chatId) { mutableStateOf(0) }
     var initialPagedSize by remember(chatId) { mutableStateOf(-1) }
     // 列表项 = 消息 +（有未读时）第一条未读消息前的分割线。
+    // 0.2.46：相册分组——连续的、mediaAlbumId 相同且非 0 的图片消息拼成一个
+    // Album 项（显示端拼宫格）；其余消息各成一项。未读分割线插在第一个
+    // id > unreadDividerId 的组之前（分割线若落在相册中间，就放整个相册前面）。
     val displayItems: List<DisplayItem> = remember(messages, unreadDividerId) {
-        if (unreadDividerId == 0L) {
-            messages.map { DisplayItem.Message(it) }
-        } else {
-            val items = mutableListOf<DisplayItem>()
-            var inserted = false
-            for (m in messages) {
-                if (!inserted && m.id > unreadDividerId) {
-                    items += DisplayItem.UnreadDivider
-                    inserted = true
+        val groups = mutableListOf<DisplayItem>()
+        var i = 0
+        while (i < messages.size) {
+            val m = messages[i]
+            if (m.photoFileId != 0 && m.mediaAlbumId != 0L) {
+                var j = i + 1
+                while (j < messages.size &&
+                    messages[j].photoFileId != 0 &&
+                    messages[j].mediaAlbumId == m.mediaAlbumId
+                ) {
+                    j++
                 }
-                items += DisplayItem.Message(m)
+                val run = messages.subList(i, j)
+                groups += if (run.size > 1) DisplayItem.Album(run.toList())
+                else DisplayItem.Message(m)
+                i = j
+            } else {
+                groups += DisplayItem.Message(m)
+                i++
             }
-            items
         }
+        if (unreadDividerId == 0L) return@remember groups
+        val items = mutableListOf<DisplayItem>()
+        var inserted = false
+        for (g in groups) {
+            val firstId = g.firstMessage()?.id ?: 0L
+            if (!inserted && firstId > unreadDividerId) {
+                items += DisplayItem.UnreadDivider
+                inserted = true
+            }
+            items += g
+        }
+        items
     }
     // 0.2.4：顶栏信息（头像/type/成员数）与置顶消息，进对话时一次取好。
     var headerItem by remember { mutableStateOf<ChatItem?>(null) }
@@ -673,9 +695,14 @@ fun ChatScreen(
     val scrollToMessage: (Long) -> Unit = { targetId ->
         scope.launch {
             // 0.2.14：按 displayItems 的下标滚（列表里插了未读分割线，messages 的
-            // 下标会偏一位），没加载就向上翻页找，最多翻 6 页。
-            fun indexOf(id: Long) = displayItems.indexOfFirst {
-                it is DisplayItem.Message && it.message.id == id
+            // 下标会偏一位），没加载就向上翻页找，最多翻 6 页。0.2.46：相册项里
+            // 的消息也要能定位到（按相册下标滚）。
+            fun indexOf(id: Long) = displayItems.indexOfFirst { item ->
+                when (item) {
+                    is DisplayItem.Message -> item.message.id == id
+                    is DisplayItem.Album -> item.messages.any { it.id == id }
+                    DisplayItem.UnreadDivider -> false
+                }
             }
             var idx = indexOf(targetId)
             var tries = 0
@@ -716,18 +743,36 @@ fun ChatScreen(
         // 0.2.31：到底锚点按消息 id，不按下标——前插刚到那一刻 layoutInfo
         // 还是旧布局，按下标算 nearBottom 恒为 false；动画目标下标也会过期，
         // 动画还会被批量到达反复取消、落半路。id 稳定，前插不误判。
-        fun indexOfMessage(id: Long) = displayItems.indexOfFirst {
-            it is DisplayItem.Message && it.message.id == id
+        fun indexOfMessage(id: Long) = displayItems.indexOfFirst { item ->
+            when (item) {
+                is DisplayItem.Message -> item.message.id == id
+                is DisplayItem.Album -> item.messages.any { it.id == id }
+                DisplayItem.UnreadDivider -> false
+            }
         }
         if (initialScrollDone) {
             val newestId = lastMessageId ?: return@LaunchedEffect
             // 最后可见项的 key 就是消息 id（items 按 message.id 设 key，
             // 分割线是 -1L）：布局值再旧，key 对应的 id 也是准的。
+            // 0.2.46：相册项的 key 是第一张的 id；“最后可见”要按相册的
+            // 最后一张算，不然相册里后面的图会被误数成“更新的消息”。
             val lastVisibleId =
                 (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key as? Long)
                     ?.takeIf { it != -1L }
+                    ?.let { key ->
+                        val item = displayItems.firstOrNull {
+                            it.firstMessage()?.id == key
+                        }
+                        (item as? DisplayItem.Album)?.messages?.lastOrNull()?.id ?: key
+                    }
             val newerCount = if (lastVisibleId == null) Int.MAX_VALUE
-            else displayItems.count { it is DisplayItem.Message && it.message.id > lastVisibleId }
+            else displayItems.sumOf { item ->
+                when (item) {
+                    is DisplayItem.Message -> if (item.message.id > lastVisibleId) 1 else 0
+                    is DisplayItem.Album -> item.messages.count { it.id > lastVisibleId }
+                    DisplayItem.UnreadDivider -> 0
+                }
+            }
             val newestOutgoing = messages.lastOrNull()?.isOutgoing == true
             val nearBottom = newestOutgoing || newerCount <= 3
             // 0.2.32：初始落地还没确认时不看 nearBottom——首载还在跑、旧消息
@@ -1740,6 +1785,8 @@ fun ChatScreen(
                 itemsIndexed(displayItems, key = { _, item ->
                     when (item) {
                         is DisplayItem.Message -> item.message.id
+                        // 0.2.46：相册项的 key 用第一张的 id（稳定，前插不误判）。
+                        is DisplayItem.Album -> item.messages.first().id
                         DisplayItem.UnreadDivider -> -1L
                     }
                 }) { index, item ->
@@ -1748,15 +1795,115 @@ fun ChatScreen(
                         UnreadDivider()
                         return@itemsIndexed
                     }
+                    // 0.2.46：相册项——整组拼一个气泡（宫格），一张时间戳、配文只显示
+                    // 一次；点其中一张进全屏看图，长按其中一张出那张的操作菜单。
+                    // 长按不包在外层（单条的 combinedClickable 只认一条消息），
+                    // 每格自己处理长按，见 AlbumPhotoCell 的 onLongPress。
+                    if (item is DisplayItem.Album) {
+                        val album = item.messages
+                        val firstMessage = album.first()
+                        val prevMessage: ChatMessage? = when {
+                            index == 0 -> null
+                            displayItems[index - 1] is DisplayItem.Message ->
+                                (displayItems[index - 1] as DisplayItem.Message).message
+                            displayItems[index - 1] is DisplayItem.Album ->
+                                (displayItems[index - 1] as DisplayItem.Album).messages.last()
+                            index >= 2 -> displayItems[index - 2].lastMessage()
+                            else -> null
+                        }
+                        val showDate = prevMessage == null ||
+                            messageDateKey(firstMessage.time) != messageDateKey(prevMessage.time)
+                        // 引用原消息：只看第一张的引用（配文也在第一张上）。
+                        val quotedFromList = if (firstMessage.replyToMessageId != 0L) {
+                            messages.firstOrNull { it.id == firstMessage.replyToMessageId }
+                        } else {
+                            null
+                        }
+                        val quoted = quotedFromList ?: quotedCache[firstMessage.replyToMessageId]
+                        LaunchedEffect(firstMessage.replyToMessageId) {
+                            if (firstMessage.replyToMessageId != 0L && quotedFromList == null &&
+                                !quotedCache.containsKey(firstMessage.replyToMessageId)
+                            ) {
+                                val targetChat =
+                                    if (firstMessage.replyToChatId != 0L) firstMessage.replyToChatId
+                                    else chatId
+                                repository.getMessage(targetChat, firstMessage.replyToMessageId)?.let {
+                                    quotedCache[firstMessage.replyToMessageId] = it
+                                }
+                            }
+                        }
+                        // 0.2.5：消息进场动画（新消息淡入+上滑），只给最新一条加。
+                        val isNewest = album.last().id == messages.lastOrNull()?.id
+                        AnimatedVisibility(
+                            visible = true,
+                            enter = if (animEnabled && isNewest) {
+                                fadeIn(animationSpec = tween(250)) +
+                                    slideInVertically(animationSpec = tween(250)) { it / 3 }
+                            } else {
+                                EnterTransition.None
+                            },
+                            exit = ExitTransition.None,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (showDate) {
+                                    DateSeparator(label = formatMessageDate(firstMessage.time))
+                                }
+                                val albumBubble: @Composable () -> Unit = {
+                                    AlbumBubble(
+                                        messages = album,
+                                        isRead = firstMessage.isOutgoing &&
+                                            album.last().id <= readWaterline,
+                                        client = client,
+                                        settings = settings,
+                                        quotedMessage = quoted,
+                                        onQuoteClick = {
+                                            if (firstMessage.replyToMessageId != 0L) {
+                                                scrollToMessage(firstMessage.replyToMessageId)
+                                            }
+                                        },
+                                        repository = repository,
+                                        photoMessages = photoMessages,
+                                        bubbleRadius = bubbleRadius,
+                                        bubbleOpacity = bubbleOpacity,
+                                        pureBlack = pureBlack,
+                                        messageFontSize = messageFontSize,
+                                        onLongPressMessage = { longPressMessage = it },
+                                    )
+                                }
+                                if (isGroup) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Bottom,
+                                    ) {
+                                        if (firstMessage.isOutgoing) {
+                                            Box(modifier = Modifier.weight(1f)) { albumBubble() }
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            SenderAvatar(message = firstMessage, repository = repository)
+                                        } else {
+                                            SenderAvatar(message = firstMessage, repository = repository)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Box(modifier = Modifier.weight(1f)) { albumBubble() }
+                                        }
+                                    }
+                                } else {
+                                    albumBubble()
+                                }
+                            }
+                        }
+                        return@itemsIndexed
+                    }
                     val message = (item as DisplayItem.Message).message
                     // 同一天的第一条消息前放一个日期胶囊（今天/昨天/月日/年月日）。
                     // 前一条按“上一条消息”算——分割线不算消息，往前再取一条。
+                    // 0.2.46：上一项是相册时取相册的最后一张。
                     val prevMessage: ChatMessage? = when {
                         index == 0 -> null
                         displayItems[index - 1] is DisplayItem.Message ->
                             (displayItems[index - 1] as DisplayItem.Message).message
+                        displayItems[index - 1] is DisplayItem.Album ->
+                            (displayItems[index - 1] as DisplayItem.Album).messages.last()
                         index >= 2 ->
-                            (displayItems[index - 2] as? DisplayItem.Message)?.message
+                            displayItems[index - 2].lastMessage()
                         else -> null
                     }
                     val showDate = prevMessage == null ||
@@ -1958,10 +2105,17 @@ fun ChatScreen(
         // AnimatedVisibility 会被解析成 ColumnScope 扩展、编不过（首版 CI 失败）。
         val liveUnreadCount = remember(displayItems, unreadDividerId, readUpToId, entryLatestId) {
             if (unreadDividerId == 0L || entryLatestId == 0L) 0
-            else displayItems.count { item ->
-                item is DisplayItem.Message &&
-                    item.message.id > readUpToId &&
-                    item.message.id <= entryLatestId
+            else displayItems.sumOf { item ->
+                when (item) {
+                    is DisplayItem.Message -> if (item.message.id > readUpToId &&
+                        item.message.id <= entryLatestId
+                    ) 1 else 0
+                    // 0.2.46：相册里的每张图都单独计数。
+                    is DisplayItem.Album -> item.messages.count {
+                        it.id > readUpToId && it.id <= entryLatestId
+                    }
+                    DisplayItem.UnreadDivider -> 0
+                }
             }
         }
         // 0.2.28：isAtBottom 抽成单独的 derivedStateOf——到底判断（最后可见项
@@ -2800,6 +2954,125 @@ private fun QuoteBlock(
 }
 
 @Composable
+/**
+ * 相册气泡（0.2.46）：同一 mediaAlbumId 的图片拼成一个气泡、宫格排布。
+ *
+ * 0.2.41 只做了发送端（SendMessageAlbum），显示端从来没读 mediaAlbumId，
+ * 相册到界面上还是散成单张——这就是 0.2.46 要修的 bug。
+ *
+ * 布局：每行 2 张、宽高比 0.75（竖图裁得少）；最后一行剩 1 张时通栏。
+ * 一张时间戳（按最后一张的已读态）、配文只显示一次（第一张的 text）、
+ * 每张图的表情回应各显示一行。点其中一张进全屏看图（翻页列表是整组
+ * 图片消息），长按其中一张出那张的操作菜单。视频混进相册时不参与分组
+ * （只按 photoFileId 分组），单张视频仍走老路——以后再说。
+ * 气泡外层 chrome（颜色/圆角/85% 宽）照 MessageBubble 的同一套。
+ */
+@Composable
+private fun AlbumBubble(
+    messages: List<ChatMessage>,
+    isRead: Boolean,
+    client: TdLibClient,
+    settings: SettingsStore,
+    quotedMessage: ChatMessage? = null,
+    onQuoteClick: (() -> Unit)? = null,
+    repository: ChatRepository? = null,
+    photoMessages: List<ChatMessage> = emptyList(),
+    bubbleRadius: Int = 16,
+    bubbleOpacity: Int = 75,
+    messageFontSize: Int = 19,
+    pureBlack: Boolean = false,
+    onLongPressMessage: (ChatMessage) -> Unit,
+) {
+    val first = messages.first()
+    val own = first.isOutgoing
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val bubbleColor = (if (own) {
+        if (isDark) BubbleColors.OwnDark else BubbleColors.OwnLight
+    } else {
+        if (pureBlack) BubbleColors.OtherPureBlack
+        else if (isDark) BubbleColors.OtherDark else BubbleColors.OtherLight
+    }).copy(alpha = (bubbleOpacity / 100f).coerceIn(0f, 1f))
+    val bubbleSecondary = if (own) {
+        if (isDark) Color(0xFFD8D3F5) else Color(0xFF1F4E79)
+    } else {
+        if (isDark) BubbleColors.OtherDarkTime else BubbleColors.OtherLightTime
+    }
+    val bodyStyle = remember(messageFontSize) { chatBodyStyle(messageFontSize) }
+    val quotePreviewStyle = remember(messageFontSize) { chatQuotePreviewStyle(messageFontSize) }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val maxBubbleWidth = maxWidth * 0.85f
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
+        ) {
+            Column(modifier = Modifier.widthIn(max = maxBubbleWidth)) {
+                Column(
+                    modifier = Modifier
+                        .background(color = bubbleColor, shape = bubbleShape(own, bubbleRadius))
+                        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+                ) {
+                    if (quotedMessage != null) {
+                        QuoteBlock(
+                            quoted = quotedMessage,
+                            isDark = isDark,
+                            secondaryColor = bubbleSecondary,
+                            onClick = onQuoteClick,
+                            previewStyle = quotePreviewStyle,
+                        )
+                    }
+                    if (!own && first.senderName.isNotEmpty()) {
+                        Text(
+                            text = first.senderName,
+                            style = ChatSenderNameStyle,
+                            color = SenderNameColors.colorFor(first.senderName, isDark),
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                    }
+                    // 宫格：每行 2 张；最后一行剩 1 张时通栏（weight 占满）。
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        for (row in messages.chunked(2)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                for (photo in row) {
+                                    AlbumPhotoCell(
+                                        message = photo,
+                                        client = client,
+                                        settings = settings,
+                                        modifier = Modifier.weight(1f).aspectRatio(0.75f),
+                                        photoMessages = photoMessages,
+                                        onLongPress = { onLongPressMessage(photo) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // 配文只显示一次（第一张的 text；发送端只把配文放第一张上）。
+                    MediaCaption(message = first, own = own, isDark = isDark, bodyStyle = bodyStyle)
+                    // 每张图的表情回应各显示一行（没有就不显示）。
+                    for (photo in messages) {
+                        if (photo.reactions.isNotEmpty()) {
+                            ReactionsRow(
+                                message = photo,
+                                repository = repository,
+                                bubbleSecondary = bubbleSecondary,
+                            )
+                        }
+                    }
+                    BubbleTimestampRow(
+                        message = messages.last(),
+                        own = own,
+                        isRead = isRead,
+                        color = bubbleSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun MessageBubble(
     message: ChatMessage,
     failed: Boolean,
@@ -4178,10 +4451,26 @@ private fun formatShortNumber(number: Int): String {
     }
 }
 
-/** 对话列表项：一条消息，或未读分割线（0.2.14，插在第一条未读消息之前）。 */
+/** 对话列表项：一条消息，或未读分割线（0.2.14，插在第一条未读消息之前），
+ * 或一个相册（0.2.46，同一 mediaAlbumId 的图片拼成一组）。 */
 private sealed interface DisplayItem {
     data class Message(val message: ChatMessage) : DisplayItem
+    data class Album(val messages: List<ChatMessage>) : DisplayItem
     data object UnreadDivider : DisplayItem
+
+    /** 该项的首条消息（日期胶囊、滚动定位、未读计数用）；分割线没有，返回 null。 */
+    fun firstMessage(): ChatMessage? = when (this) {
+        is Message -> message
+        is Album -> messages.firstOrNull()
+        UnreadDivider -> null
+    }
+
+    /** 该项的末条消息（日期胶囊“上一条”用；相册取最后一张）。 */
+    fun lastMessage(): ChatMessage? = when (this) {
+        is Message -> message
+        is Album -> messages.lastOrNull()
+        UnreadDivider -> null
+    }
 }
 
 // ================================================================== 0.2.7 新增

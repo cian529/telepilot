@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.diagnostics.CrashLogger
 import java.io.File
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -222,6 +223,17 @@ class MediaRepository(
                 suspendCancellableCoroutine { cont ->
                     try {
                         client.send(request) { result ->
+                            // 0.2.46：相册诊断——服务端回的 Messages 里每条都有 mediaAlbumId，
+                            // 同一相册的 id 应该相同；显示端按它分组，诊断日志页能看到这次
+                            // 到底发成一个相册没有（0.2.45 之前只凭“发出去”看不出来）。
+                            if (result is TdApi.Messages) {
+                                val albumIds = result.messages
+                                    ?.map { it.mediaAlbumId }?.distinct() ?: emptyList()
+                                CrashLogger.log(
+                                    "Album sent n=${result.messages?.size} " +
+                                        "albumIds=$albumIds",
+                                )
+                            }
                             if (cont.isActive) cont.resume(result !is TdApi.Error)
                         }
                     } catch (t: Throwable) {

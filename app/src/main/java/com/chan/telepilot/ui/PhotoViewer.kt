@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -202,6 +203,143 @@ fun PhotoMessageContent(
                     Text(
                         text = "下载中 $percent% · " +
                             "%.1f MB/s".format(currentProgress.speedBytesPerSec / 1048576.0),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = "加载中…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 相册宫格里的一格（0.2.46）：跟 PhotoMessageContent 同一套下载逻辑
+ * （自动下载开关、手动点按下载、失败重试、实时进度），但按格子尺寸裁切
+ * （ContentScale.Crop、父级给的宽高比），不显示配文（配文只在相册气泡
+ * 底部显示一次）。点按进全屏看图（翻页列表是整组图片消息，起始下标按
+ * 当前这张算）；长按走父级传进来的操作菜单（对这一张回复/转发/删除）。
+ */
+@Composable
+fun AlbumPhotoCell(
+    message: ChatMessage,
+    client: TdLibClient,
+    settings: SettingsStore? = null,
+    modifier: Modifier = Modifier,
+    /** 同一对话里的全部图片消息（0.2.7，全屏看图翻页用；空时只看当前这一张）。 */
+    photoMessages: List<ChatMessage> = emptyList(),
+    onLongPress: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val repository = remember(client, settings) {
+        MediaRepository(client, settings, context.applicationContext)
+    }
+    var bitmap by remember(message.photoFileId) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var failed by remember(message.photoFileId) { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) }
+    var manualDownload by remember(message.photoFileId) { mutableStateOf(false) }
+    var retryTick by remember(message.photoFileId) { mutableStateOf(0) }
+    val progress by repository.downloadProgress.collectAsState()
+    val myProgress = progress?.takeIf { it.fileId == message.photoFileId }
+
+    val autoAllowed = repository.isAutoDownloadAllowed(MediaRepository.MediaKind.PHOTO)
+    val blocked = !autoAllowed && !manualDownload
+
+    LaunchedEffect(message.photoFileId, manualDownload, retryTick) {
+        bitmap = null
+        failed = false
+        if (message.photoFileId == 0) {
+            failed = true
+            return@LaunchedEffect
+        }
+        if (blocked) return@LaunchedEffect
+        val file = repository.localPhotoFile(
+            message.photoFileId,
+            MediaRepository.MediaKind.PHOTO,
+            forceDownload = manualDownload,
+        )
+        val decoded = withContext(Dispatchers.IO) {
+            file?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        }
+        if (decoded != null) {
+            bitmap = decoded
+        } else {
+            failed = true
+        }
+    }
+
+    val shownBitmap = bitmap
+    when {
+        shownBitmap != null -> {
+            Image(
+                bitmap = shownBitmap.asImageBitmap(),
+                contentDescription = "图片",
+                modifier = modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .combinedClickable(
+                        onClick = { fullscreen = true },
+                        onLongClick = onLongPress,
+                    ),
+                contentScale = ContentScale.Crop,
+            )
+            if (fullscreen) {
+                val photos = photoMessages.ifEmpty { listOf(message) }
+                val startIndex = photos.indexOfFirst { it.id == message.id }
+                    .takeIf { it >= 0 } ?: 0
+                FullscreenPhotoViewer(
+                    photos = photos,
+                    startIndex = startIndex,
+                    repository = repository,
+                    onDismiss = { fullscreen = false },
+                )
+            }
+        }
+        blocked -> {
+            Box(
+                modifier = modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Button(onClick = { manualDownload = true }) {
+                    Text("点按下载", fontSize = 12.sp)
+                }
+            }
+        }
+        failed -> {
+            Box(
+                modifier = modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Button(onClick = {
+                    failed = false
+                    manualDownload = true
+                    retryTick++
+                }) {
+                    Text("重试", fontSize = 12.sp)
+                }
+            }
+        }
+        else -> {
+            Box(
+                modifier = modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                val currentProgress = myProgress
+                if (currentProgress != null && currentProgress.totalBytes > 0) {
+                    val percent = (currentProgress.downloadedBytes * 100 /
+                        currentProgress.totalBytes).toInt()
+                    Text(
+                        text = "$percent%",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -1656,6 +1656,8 @@ class ChatRepository(
             time = msg.date.toLong(),
             isOutgoing = msg.isOutgoing,
             photoFileId = photoFileId,
+            // 0.2.46：相册分组 id（msg.mediaAlbumId）——显示端按它把同相册的图拼成一个气泡。
+            mediaAlbumId = msg.mediaAlbumId,
             // 1.8.71 的 TdApi.Message 没有赞助标记字段（javap 全字段核对过）；
             // 本版不做去广告过滤，该字段恒为 false，留给以后扩展。
             isSponsored = false,
