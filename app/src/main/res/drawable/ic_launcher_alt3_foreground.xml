@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 0.2.35：启动图标换新图——前景层是抠出来的电路徽标（透明底，rembg u2net
-     抠图；徽标包围盒落在 66dp 安全区内、居中；背景层透明，图标上只有徽标）。
+<!-- 0.2.38：启动图标换新图——前景层是抠出来的绿色电路纸飞机（透明底，rembg u2net
+     抠图；纸飞机包围盒落在 66dp 安全区内、居中；背景层透明，图标上只有纸飞机）。
      前景位图按密度放在 mipmap-*/ic_launcher_alt3_foreground.png（108dp）。 -->
 <bitmap xmlns:android="http://schemas.android.com/apk/res/android"
     android:src="@mipmap/ic_launcher_alt3_foreground"
