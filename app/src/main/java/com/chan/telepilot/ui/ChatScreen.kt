@@ -393,6 +393,14 @@ fun ChatScreen(
             }
         }
     }
+    // 0.2.42：“验证没来”时的重新申请冷却（60 秒），每秒减一、到点重组开按钮。
+    var reapplyCooldownSec by remember(chatId) { mutableStateOf(0) }
+    LaunchedEffect(reapplyCooldownSec) {
+        if (reapplyCooldownSec > 0) {
+            delay(1000)
+            reapplyCooldownSec--
+        }
+    }
     // 守卫机器人验证：验证页 URL + 本次验证的 queryId（UpdateChatJoinResult
     // 按 queryId 对上才处理；验证页打开期间一直收 update，收到就关页）。
     var guardBotUrl by remember(chatId) { mutableStateOf<String?>(null) }
@@ -1274,46 +1282,80 @@ fun ChatScreen(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Default.VerifiedUser,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (foundBot != null) {
-                                            "${text.guardBotArrived}（${foundBot.title}）"
-                                        } else {
-                                            text.guardBotWaiting
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = text.guardBotExpiry,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
-                                if (foundBot != null) {
-                                    TextButton(onClick = { onOpenChat(foundBot.chatId, foundBot.title) }) {
-                                        Text(text.guardBotGoVerify)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (foundBot != null) {
+                                                "${text.guardBotArrived}（${foundBot.title}）"
+                                            } else {
+                                                text.guardBotWaiting
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = if (foundBot != null) {
+                                                text.guardBotExpiry
+                                            } else {
+                                                text.guardBotNoVerifyHint
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
                                     }
-                                } else if (guardBotSearching) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else {
-                                    TextButton(onClick = { refreshGuardBot() }) {
-                                        Text(text.guardBotRefresh)
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (foundBot != null) {
+                                        TextButton(onClick = { onOpenChat(foundBot.chatId, foundBot.title) }) {
+                                            Text(text.guardBotGoVerify)
+                                        }
+                                    } else {
+                                        if (guardBotSearching) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                strokeWidth = 2.dp,
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                        } else {
+                                            TextButton(onClick = { refreshGuardBot() }) {
+                                                Text(text.guardBotRefresh)
+                                            }
+                                        }
+                                        // 0.2.42：“验证没来”也是正常状态——给明确的下一步：
+                                        // 重新申请（再调一次 JoinChat，服务端重发验证或给明确
+                                        // 错误），60 秒冷却防连点（封禁期内再点也是服务端
+                                        // 报错，别刷屏）。
+                                        val cooling = reapplyCooldownSec > 0
+                                        TextButton(
+                                            onClick = {
+                                                if (joining || cooling) return@TextButton
+                                                reapplyCooldownSec = 60
+                                                onJoinClick()
+                                            },
+                                            enabled = !joining && !cooling,
+                                        ) {
+                                            Text(
+                                                if (cooling) {
+                                                    "${text.guardBotReapply}（${reapplyCooldownSec}s）"
+                                                } else {
+                                                    text.guardBotReapply
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }

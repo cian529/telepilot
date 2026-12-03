@@ -201,6 +201,9 @@ data class AppText(
     val guardBotExpiry: String,
     val guardBotGoVerify: String,
     val guardBotRefresh: String,
+    // 0.2.42：“验证没来”也是正常状态——等待态给下一步。
+    val guardBotNoVerifyHint: String,
+    val guardBotReapply: String,
 )
 
 private val ZH = AppText(
@@ -357,6 +360,9 @@ private val ZH = AppText(
     guardBotExpiry = "验证码约 120 秒后过期，过期后 120 秒内不能重新申请",
     guardBotGoVerify = "前往验证",
     guardBotRefresh = "刷新",
+    // 0.2.42：“验证没来”也是正常状态——等待态给下一步。
+    guardBotNoVerifyHint = "验证会发到守卫机器人私聊；若一直没有，可能是直接等待管理员审批",
+    guardBotReapply = "重新申请",
 )
 
 private val EN = AppText(
@@ -513,6 +519,9 @@ private val EN = AppText(
     guardBotExpiry = "The code expires in about 120 seconds; after expiry you can't re-apply for 120 seconds",
     guardBotGoVerify = "Go verify",
     guardBotRefresh = "Refresh",
+    // 0.2.42: "no verification arrived" is a normal state — waiting state offers a next step.
+    guardBotNoVerifyHint = "Verification arrives in the guard bot's DM; if nothing comes, your request may be waiting for admin approval directly",
+    guardBotReapply = "Re-apply",
 )
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */

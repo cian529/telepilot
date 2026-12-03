@@ -1271,12 +1271,17 @@ class ChatRepository(
                 // 0.2.42：诊断日志——下次真机复测直接看诊断页就知道群走哪条验证链路：
                 // GuardBotApprovalRequired（WebApp，带 botUserId/queryId）还是
                 // RequestSent（管理员通过制 + 守卫机器人私聊发验证码）。别凭猜做决定。
+                // 账号也记上：同一个群，不同账号可能走不同链路（服务端对号有不同
+                // 处理），下次复测按账号对得上。
                 val extra = if (joined is TdApi.ChatJoinResultGuardBotApprovalRequired) {
                     " botUserId=${joined.botUserId} queryId=${joined.queryId}"
                 } else {
                     ""
                 }
-                CrashLogger.log("JoinChat chat=$targetId result=${joined.javaClass.simpleName}$extra")
+                CrashLogger.log(
+                    "JoinChat account=${myUserId()} chat=$targetId " +
+                        "result=${joined.javaClass.simpleName}$extra",
+                )
                 JoinOutcome.Done(joined)
             } else {
                 val error = result as? TdApi.Error
