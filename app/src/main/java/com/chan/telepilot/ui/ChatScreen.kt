@@ -80,6 +80,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -217,6 +218,9 @@ fun ChatScreen(
     // 0.2.41：加群——从 t.me/+xxx 邀请链接进来时带上原始链接，
     // 加入时走 JoinChatByInviteLink（公开群/频道走 JoinChat）。
     inviteLink: String? = null,
+    // 0.2.42：申请页验证横条——点开守卫机器人私聊（MainActivity 里压栈进该对话，
+    // 打开就跳未读、落在验证消息上）。
+    onOpenChat: (chatId: Long, title: String) -> Unit = { _, _ -> },
 ) {
     // 0.2.41：context 提前声明——VoiceRecorder 在 repository 块后就声明，
     // 要用到它（原来在下面的 context 声明移到这里，删掉后面那行）。
@@ -372,6 +376,23 @@ fun ChatScreen(
     // 0.2.42：退群——⋮ 菜单里的退出入口（只对群组/频道成员显示），点后二次确认。
     var showLeaveConfirm by remember(chatId) { mutableStateOf(false) }
     var leaving by remember(chatId) { mutableStateOf(false) }
+    // 0.2.42：申请页验证横条——REQUEST_SENT 期间找守卫机器人私聊。
+    // requestSentAtSec：申请发出的时间（秒）；重进页面时按“近 10 分钟”回溯找。
+    // 找到就常驻横条（点开即机器人私聊），找不到显示等待态 + 刷新。
+    var requestSentAtSec by remember(chatId) { mutableStateOf(0L) }
+    var guardBotChat by remember(chatId) { mutableStateOf<ChatRepository.GuardBotChat?>(null) }
+    var guardBotSearching by remember(chatId) { mutableStateOf(false) }
+    val refreshGuardBot: () -> Unit = {
+        // 已找到就不用再找（机器人又发消息也还是同一个对话）；申请时间没记就别找，
+        // 否则 since=0 会把任何旧机器人私聊都当成验证消息。
+        if (!guardBotSearching && guardBotChat == null && requestSentAtSec > 0) {
+            guardBotSearching = true
+            scope.launch {
+                guardBotChat = repository.findGuardBotChat(requestSentAtSec)
+                guardBotSearching = false
+            }
+        }
+    }
     // 守卫机器人验证：验证页 URL + 本次验证的 queryId（UpdateChatJoinResult
     // 按 queryId 对上才处理；验证页打开期间一直收 update，收到就关页）。
     var guardBotUrl by remember(chatId) { mutableStateOf<String?>(null) }
@@ -415,6 +436,10 @@ fun ChatScreen(
                     is TdApi.ChatJoinResultRequestSent -> {
                         joinState = ChatRepository.JoinState.REQUEST_SENT
                         Toast.makeText(context, text.joinRequestSent, Toast.LENGTH_SHORT).show()
+                        // 0.2.42：申请已发——记下时间，立刻找守卫机器人私聊
+                        // （验证消息几秒内就到，横条要马上从等待态变成可点）。
+                        requestSentAtSec = System.currentTimeMillis() / 1000
+                        refreshGuardBot()
                     }
                     is TdApi.ChatJoinResultDeclined -> {
                         Toast.makeText(context, text.joinDeclined, Toast.LENGTH_SHORT).show()
@@ -431,7 +456,10 @@ fun ChatScreen(
                 }
                 is ChatRepository.JoinOutcome.Failed -> {
                     // 服务端返回的错误原文（比如被封禁、链接过期），别静默。
+                    // 0.2.42：失败后重查加入态——封禁 120 秒期间再点就是这个
+                    // 分支，状态要立刻反映出来，别让用户连点触发“不要频繁请求”。
                     Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                    joinState = repository.getJoinState(chatId)
                 }
             }
             joining = false
@@ -524,6 +552,12 @@ fun ChatScreen(
         // 0.2.41：加群——headerItem 已取好（isChannel 已知），再查成员状态，
         // 非成员时底部换成加入栏；查不到（UNKNOWN）时保持原样（输入框），不挡路。
         joinState = repository.getJoinState(chatId)
+        // 0.2.42：重进已申请的群——申请页直接找守卫机器人私聊（近 10 分钟内的），
+        // 横条不用等新消息，自己先找一遍。
+        if (joinState == ChatRepository.JoinState.REQUEST_SENT) {
+            requestSentAtSec = System.currentTimeMillis() / 1000 - 600
+            refreshGuardBot()
+        }
         // 0.2.8：进对话读云草稿填入输入框（没有草稿返回 ""）。
         input = repository.loadDraft(chatId)
         draftLoaded = true
@@ -531,24 +565,55 @@ fun ChatScreen(
     // 0.2.41：守卫机器人验证结果（UpdateChatJoinResult）——对话页打开期间
     // 一直收着（验证页打开前收到的不算：按本次 queryId 对上才处理）。
     // update 明确要求：验证页还开着就必须关掉，所以先关页再按结果处理。
+    // 0.2.42：同一个 collector 顺带盯两件事——新消息到了重找守卫机器人私聊
+    // （验证消息一到，横条立刻可点）；本群成员变了重查加入态（机器人通过
+    // 申请后，输入框要自己出来，不用退出重进）。
     LaunchedEffect(chatId) {
         client.updates.collect { update ->
-            val result = update as? TdApi.UpdateChatJoinResult ?: return@collect
-            if (result.chatId != chatId || result.queryId != guardBotQueryId) return@collect
-            guardBotUrl = null
-            when (result.result) {
-                is TdApi.ChatJoinRequestResultApproved -> {
-                    Toast.makeText(context, text.guardBotApproved, Toast.LENGTH_SHORT).show()
+            when (update) {
+                is TdApi.UpdateChatJoinResult -> {
+                    val result = update
+                    if (result.chatId != chatId || result.queryId != guardBotQueryId) return@collect
+                    guardBotUrl = null
+                    when (result.result) {
+                        is TdApi.ChatJoinRequestResultApproved -> {
+                            Toast.makeText(context, text.guardBotApproved, Toast.LENGTH_SHORT).show()
+                            joinState = repository.getJoinState(chatId)
+                            repository.loadHistory(chatId)
+                        }
+                        is TdApi.ChatJoinRequestResultDeclined -> {
+                            Toast.makeText(context, text.guardBotDeclined, Toast.LENGTH_SHORT).show()
+                        }
+                        is TdApi.ChatJoinRequestResultQueued -> {
+                            joinState = ChatRepository.JoinState.REQUEST_SENT
+                            Toast.makeText(context, text.guardBotQueued, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                is TdApi.UpdateNewMessage -> {
+                    if (joinState != ChatRepository.JoinState.REQUEST_SENT) return@collect
+                    val msg = update.message
+                    if (msg.chatId == chatId) {
+                        // 本群有新消息：可能是“已加入”的服务消息，重查加入态。
+                        joinState = repository.getJoinState(chatId)
+                        if (joinState == ChatRepository.JoinState.MEMBER) {
+                            repository.loadHistory(chatId)
+                        }
+                    } else {
+                        // 别的对话有新消息：可能是守卫机器人发来验证，重找私聊。
+                        refreshGuardBot()
+                    }
+                }
+                is TdApi.UpdateChatMember -> {
+                    if (update.chatId != chatId) return@collect
+                    if (joinState != ChatRepository.JoinState.REQUEST_SENT) return@collect
+                    // 成员变了（机器人通过/拒绝申请都走这里）：重查加入态。
                     joinState = repository.getJoinState(chatId)
-                    repository.loadHistory(chatId)
+                    if (joinState == ChatRepository.JoinState.MEMBER) {
+                        repository.loadHistory(chatId)
+                    }
                 }
-                is TdApi.ChatJoinRequestResultDeclined -> {
-                    Toast.makeText(context, text.guardBotDeclined, Toast.LENGTH_SHORT).show()
-                }
-                is TdApi.ChatJoinRequestResultQueued -> {
-                    joinState = ChatRepository.JoinState.REQUEST_SENT
-                    Toast.makeText(context, text.guardBotQueued, Toast.LENGTH_SHORT).show()
-                }
+                else -> {}
             }
         }
     }
@@ -1189,11 +1254,75 @@ fun ChatScreen(
                     else -> if (isChannel) text.joinChannel else text.joinGroup
                 }
                 val joinEnabled = joinState != ChatRepository.JoinState.REQUEST_SENT && !joining
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    // 0.2.42：申请页验证横条——REQUEST_SENT 期间常驻在加入栏上方。
+                    // 验证在守卫机器人私聊里（验证码图片，约 120 秒过期）：横条要显眼，
+                    // 找到就点开进机器人私聊（打开跳未读、落在验证消息上），没找到显示
+                    // 等待态 + 刷新。
+                    if (joinState == ChatRepository.JoinState.REQUEST_SENT) {
+                        val foundBot = guardBotChat
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                                .clickable(enabled = foundBot != null) {
+                                    val bot = foundBot ?: return@clickable
+                                    onOpenChat(bot.chatId, bot.title)
+                                },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Default.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (foundBot != null) {
+                                            "${text.guardBotArrived}（${foundBot.title}）"
+                                        } else {
+                                            text.guardBotWaiting
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = text.guardBotExpiry,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                                if (foundBot != null) {
+                                    TextButton(onClick = { onOpenChat(foundBot.chatId, foundBot.title) }) {
+                                        Text(text.guardBotGoVerify)
+                                    }
+                                } else if (guardBotSearching) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    TextButton(onClick = { refreshGuardBot() }) {
+                                        Text(text.guardBotRefresh)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
                     Button(
                         onClick = onJoinClick,
                         enabled = joinEnabled,
@@ -1212,6 +1341,7 @@ fun ChatScreen(
                             text = if (joining) text.joining else joinLabel,
                             style = ChatBodyStyle,
                         )
+                    }
                     }
                 }
             } else if (isChannel) {

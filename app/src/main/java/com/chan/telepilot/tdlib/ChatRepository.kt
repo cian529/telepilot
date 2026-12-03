@@ -1268,6 +1268,15 @@ class ChatRepository(
             }
             val joined = result as? TdApi.ChatJoinResult
             if (joined != null) {
+                // 0.2.42：诊断日志——下次真机复测直接看诊断页就知道群走哪条验证链路：
+                // GuardBotApprovalRequired（WebApp，带 botUserId/queryId）还是
+                // RequestSent（管理员通过制 + 守卫机器人私聊发验证码）。别凭猜做决定。
+                val extra = if (joined is TdApi.ChatJoinResultGuardBotApprovalRequired) {
+                    " botUserId=${joined.botUserId} queryId=${joined.queryId}"
+                } else {
+                    ""
+                }
+                CrashLogger.log("JoinChat chat=$targetId result=${joined.javaClass.simpleName}$extra")
                 JoinOutcome.Done(joined)
             } else {
                 val error = result as? TdApi.Error
@@ -1308,6 +1317,39 @@ class ChatRepository(
             CrashLogger.log("LeaveChat chat=$targetId exception: ${e.message}")
             LeaveOutcome.Failed(e.message ?: "退出失败")
         }
+    }
+
+    /** 0.2.42：守卫机器人私聊（申请页验证横条点开的目标对话）。 */
+    data class GuardBotChat(val chatId: Long, val title: String)
+
+    /**
+     * 0.2.42：找守卫机器人发来的验证私聊。链路判定（用户 2026-12-03 22:03 实测
+     * CloudCone中文网）：这类群 JoinChat 回 RequestSent（管理员通过制），验证
+     * 不走 WebApp——守卫机器人在私聊里发验证码图片，约 120 秒过期、过期后
+     * 120 秒内不能重新申请。找法：最近 20 个对话里，最后一条消息是机器人
+     * 本人发来的（senderId == 私聊对方）、且时间在 sinceEpochSec 之后的
+     * 机器人私聊；第一条命中的就是验证消息所在的对话。找不到返回 null
+     * （验证还没发来，横条显示等待态 + 刷新）。
+     */
+    suspend fun findGuardBotChat(sinceEpochSec: Long): GuardBotChat? {
+        val result = sendAwait(TdApi.GetChats(TdApi.ChatListMain(), 20))
+        val chatIds = (result as? TdApi.Chats)?.chatIds ?: return null
+        for (id in chatIds) {
+            val chat = fetchChat(id) ?: continue
+            val private = chat.type as? TdApi.ChatTypePrivate ?: continue
+            val last = chat.lastMessage ?: continue
+            if (last.date < sinceEpochSec) continue
+            val senderId = (last.senderId as? TdApi.MessageSenderUser)?.userId ?: continue
+            if (senderId != private.userId) continue
+            if (!isBotUser(private.userId)) continue
+            val userResult = sendAwait(TdApi.GetUser().apply { this.userId = private.userId })
+            val user = userResult as? TdApi.User ?: continue
+            val title = listOf(user.firstName ?: "", user.lastName ?: "")
+                .filter { it.isNotEmpty() }.joinToString(" ")
+                .ifEmpty { user.phoneNumber ?: "" }
+            return GuardBotChat(id, title.ifEmpty { "守卫机器人" })
+        }
+        return null
     }
 
     /**

@@ -195,6 +195,12 @@ data class AppText(
     val leaveChannelBody: String,
     val leaveConfirm: String,
     val leaveSuccess: String,
+    // 0.2.42：申请页验证横条（守卫机器人私聊验证码）。
+    val guardBotWaiting: String,
+    val guardBotArrived: String,
+    val guardBotExpiry: String,
+    val guardBotGoVerify: String,
+    val guardBotRefresh: String,
 )
 
 private val ZH = AppText(
@@ -345,6 +351,12 @@ private val ZH = AppText(
     leaveChannelBody = "退出后将不再收到该频道的消息。",
     leaveConfirm = "退出",
     leaveSuccess = "已退出",
+    // 0.2.42：申请页验证横条（守卫机器人私聊验证码）。
+    guardBotWaiting = "已申请加入，等待守卫机器人发送验证…",
+    guardBotArrived = "验证已发送到机器人私聊，点击前往验证",
+    guardBotExpiry = "验证码约 120 秒后过期，过期后 120 秒内不能重新申请",
+    guardBotGoVerify = "前往验证",
+    guardBotRefresh = "刷新",
 )
 
 private val EN = AppText(
@@ -495,6 +507,12 @@ private val EN = AppText(
     leaveChannelBody = "You will stop receiving messages from this channel.",
     leaveConfirm = "Leave",
     leaveSuccess = "Left",
+    // 0.2.42: verification banner on the join-request page (guard-bot DM captcha).
+    guardBotWaiting = "Request sent, waiting for the guard bot to send verification…",
+    guardBotArrived = "Verification sent to the guard bot, tap to verify",
+    guardBotExpiry = "The code expires in about 120 seconds; after expiry you can't re-apply for 120 seconds",
+    guardBotGoVerify = "Go verify",
+    guardBotRefresh = "Refresh",
 )
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */

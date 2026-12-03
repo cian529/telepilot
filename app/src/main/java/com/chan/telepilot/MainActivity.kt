@@ -602,6 +602,8 @@ private fun MainContent(app: TelePilotApp) {
                 translator = translator,
                 onBack = { backStack.removeLast() },
                 inviteLink = target.inviteLink,
+                // 0.2.42：申请页验证横条——点开守卫机器人私聊，压栈进该对话。
+                onOpenChat = { id, t -> backStack.add(Screen.Chat(id, t)) },
             )
             "settings" -> SettingsScreen(
                 manager = manager,
