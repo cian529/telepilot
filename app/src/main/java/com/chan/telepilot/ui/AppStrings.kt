@@ -158,6 +158,7 @@ data class AppText(
     val aiErrParse: String,
     val aiErrNetwork: String,
     val aiCopied: String,
+    val aiAskPrefix: String,
 )
 
 private val ZH = AppText(
@@ -165,7 +166,7 @@ private val ZH = AppText(
     chats = "聊天",
     contacts = "联系人",
     profile = "个人资料",
-    searchChats = "搜索聊天",
+    searchChats = "搜索聊天或问 AI",
     noChats = "暂无对话",
     noMatchingChats = "没有匹配的对话",
     newMessage = "新建消息",
@@ -271,6 +272,7 @@ private val ZH = AppText(
     aiErrParse = "返回解析失败",
     aiErrNetwork = "网络出错，再试一次",
     aiCopied = "已复制",
+    aiAskPrefix = "问 AI：",
 )
 
 private val EN = AppText(
@@ -278,7 +280,7 @@ private val EN = AppText(
     chats = "Chats",
     contacts = "Contacts",
     profile = "Profile",
-    searchChats = "Search chats",
+    searchChats = "Search chats or ask AI",
     noChats = "No chats yet",
     noMatchingChats = "No matching chats",
     newMessage = "New message",
@@ -384,6 +386,7 @@ private val EN = AppText(
     aiErrParse = "Failed to parse the response",
     aiErrNetwork = "Network error, try again",
     aiCopied = "Copied",
+    aiAskPrefix = "Ask AI: ",
 )
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */

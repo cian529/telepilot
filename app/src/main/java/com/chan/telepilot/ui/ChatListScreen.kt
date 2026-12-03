@@ -152,6 +152,9 @@ fun ChatListScreen(
     onOpenAccounts: () -> Unit = {},
     // 0.2.40：顶栏 AI 图标 / + 号菜单“AI 助手”——都进同一个 AI 对话。
     onOpenAiAssistant: () -> Unit = {},
+    // 0.2.40：搜索 + AI 二合一——搜索框里“问 AI：<输入>”那行点的回调，
+    // 打开 AI 助手对话并把这句作为第一条消息发给 AI。
+    onAskAi: (String) -> Unit = {},
 ) {
     val repository = remember(client) { ChatRepository(client) }
     DisposableEffect(repository) { onDispose { repository.close() } }
@@ -525,8 +528,10 @@ fun ChatListScreen(
                     unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                 ),
                 textStyle = MaterialTheme.typography.bodyLarge,
-                // 0.2.40：搜索框收窄——横向边距 12dp → 32dp（用户反馈几乎顶满全宽）。
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp),
+                // 0.2.40：搜索 + AI 二合一——收窄不做了，宽度保持原样（用户改定二合一）；
+                // 提示文字改成“搜索聊天或问 AI”（AppStrings.searchChats），有输入时
+                // 搜索结果顶部出“问 AI：<输入>”一行（见下面全局搜索块之前）。
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             )
             // 0.2.4：分类标签装进大圆角胶囊容器（官方样式）：整条深色胶囊，
             // 选中项是蓝色胶囊底 + 白字；有未读的标签带角标（选中项角标融在蓝胶囊里，
@@ -644,6 +649,33 @@ fun ChatListScreen(
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+            }
+            // 0.2.40：搜索 + AI 二合一——有输入时在搜索结果顶部加一行“问 AI：<输入>”
+            //（带 AI 星星图标），点开 AI 助手对话并把这句作为第一条消息发给 AI；
+            // 没输入时不显示，就是现在的样子。
+            val trimmedQuery = query.trim()
+            if (trimmedQuery.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable { onAskAi(trimmedQuery) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = "${text.aiAskPrefix}$trimmedQuery",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             // 0.2.8：全局搜索结果（搜标题 + 公开用户名），在本地结果上面。
             val global = globalResults

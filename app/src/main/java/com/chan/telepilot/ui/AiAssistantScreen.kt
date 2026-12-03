@@ -92,6 +92,8 @@ fun AiAssistantScreen(
     settings: SettingsStore,
     onBack: () -> Unit,
     onOpenAiSettings: () -> Unit,
+    // 0.2.40：搜索框“问 AI”带进来的第一条消息，进页就发给 AI；平时为空。
+    initialPrompt: String? = null,
 ) {
     val text = rememberAppText(settings)
     val context = LocalContext.current
@@ -102,6 +104,7 @@ fun AiAssistantScreen(
     val provider = AiProvider.fromId(providerId)
 
     var messages by remember { mutableStateOf<List<AiChatMessage>>(emptyList()) }
+    var historyLoaded by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -111,6 +114,7 @@ fun AiAssistantScreen(
 
     LaunchedEffect(historyStore) {
         messages = withContext(Dispatchers.IO) { historyStore.load() }
+        historyLoaded = true
     }
     LaunchedEffect(provider) {
         keyPresent = withContext(Dispatchers.IO) { keyStore.get(provider) != null }
@@ -123,45 +127,62 @@ fun AiAssistantScreen(
         scope.launch(Dispatchers.IO) { historyStore.save(next) }
     }
 
+    // 发一条用户消息给 AI（输入框发送和“问 AI”首条消息共用）。
+    fun sendMessage(body: String) {
+        if (body.isBlank() || sending) return
+        errorMessage = null
+        val userMsg = AiChatMessage("user", body, System.currentTimeMillis())
+        val withUser = messages + userMsg
+        messages = withUser
+        saveMessages(withUser)
+        sending = true
+        scope.launch {
+            val key = withContext(Dispatchers.IO) { keyStore.get(provider) }
+            if (key == null) {
+                // 没填 Key：明确提示去设置，别静默失败。
+                sending = false
+                errorMessage = text.aiNoKeyHint
+                CrashLogger.log("AI assistant blocked provider=${provider.id} reason=no_key")
+                return@launch
+            }
+            val outcome = AiChatClient.chat(
+                provider = provider,
+                apiKey = key,
+                systemPrompt = AiChatClient.SYSTEM_PROMPT_ASSISTANT,
+                history = withUser,
+                userText = body,
+            )
+            sending = false
+            when (outcome) {
+                is AiOutcome.Ok -> {
+                    val reply = AiChatMessage("assistant", outcome.text, System.currentTimeMillis())
+                    val next = withUser + reply
+                    messages = next
+                    saveMessages(next)
+                }
+                is AiOutcome.Err -> {
+                    errorMessage = aiErrorText(text, outcome)
+                }
+            }
+        }
+    }
+
     val send: () -> Unit = {
         val body = input.trim()
         if (body.isNotEmpty() && !sending) {
             input = ""
-            errorMessage = null
-            val userMsg = AiChatMessage("user", body, System.currentTimeMillis())
-            val withUser = messages + userMsg
-            messages = withUser
-            saveMessages(withUser)
-            sending = true
-            scope.launch {
-                val key = withContext(Dispatchers.IO) { keyStore.get(provider) }
-                if (key == null) {
-                    // 没填 Key：明确提示去设置，别静默失败。
-                    sending = false
-                    errorMessage = text.aiNoKeyHint
-                    CrashLogger.log("AI assistant blocked provider=${provider.id} reason=no_key")
-                    return@launch
-                }
-                val outcome = AiChatClient.chat(
-                    provider = provider,
-                    apiKey = key,
-                    systemPrompt = AiChatClient.SYSTEM_PROMPT_ASSISTANT,
-                    history = withUser,
-                    userText = body,
-                )
-                sending = false
-                when (outcome) {
-                    is AiOutcome.Ok -> {
-                        val reply = AiChatMessage("assistant", outcome.text, System.currentTimeMillis())
-                        val next = withUser + reply
-                        messages = next
-                        saveMessages(next)
-                    }
-                    is AiOutcome.Err -> {
-                        errorMessage = aiErrorText(text, outcome)
-                    }
-                }
-            }
+            sendMessage(body)
+        }
+    }
+
+    // 0.2.40：搜索框“问 AI”带进来的第一条消息——等历史读完再发，
+    // 避免发出去的消息被随后加载的旧历史覆盖掉。
+    var initialSent by remember { mutableStateOf(false) }
+    LaunchedEffect(historyLoaded, initialPrompt) {
+        val prompt = initialPrompt?.trim()
+        if (historyLoaded && !prompt.isNullOrBlank() && !initialSent) {
+            initialSent = true
+            sendMessage(prompt)
         }
     }
 

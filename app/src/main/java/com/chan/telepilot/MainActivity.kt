@@ -128,7 +128,8 @@ sealed class Screen {
     data class Settings(val initialSubPage: SettingsSubPage? = null) : Screen()
     object Accounts : Screen()
     // 0.2.40：AI 助手对话页（独立 backStack 页，历史存本地、按账号分开）。
-    object AiAssistant : Screen()
+    // initialPrompt：搜索框“问 AI”带进来的第一条消息，进页就发给 AI；平时为空。
+    data class AiAssistant(val initialPrompt: String? = null) : Screen()
 }
 
 /** 底部导航四项（0.2.1）：聊天 / 联系人 / 设置 / 个人资料。 */
@@ -148,6 +149,8 @@ private data class ScreenTarget(
     val loginKind: String = "",
     // 0.2.8：Settings 子页直达（ProfileScreen“编辑信息”用）。
     val settingsSubPage: SettingsSubPage? = null,
+    // 0.2.40：AI 助手首条消息（搜索框“问 AI”带进来）。
+    val aiPrompt: String? = null,
 )
 
 class MainActivity : ComponentActivity() {
@@ -474,7 +477,7 @@ private fun MainContent(app: TelePilotApp) {
         top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title)
         top is Screen.Settings -> ScreenTarget("settings", settingsSubPage = top.initialSubPage)
         top is Screen.Accounts -> ScreenTarget("accounts")
-        top is Screen.AiAssistant -> ScreenTarget("ai")
+        top is Screen.AiAssistant -> ScreenTarget("ai", aiPrompt = top.initialPrompt)
         // 0.2.18：登录页打开的账号列表（未登录也能进，任选一个已登录账号
         // 切回去，或添加新账号；不进 backStack，见 showLoginAccounts 注释）。
         showLoginAccounts && authState !is AuthState.Ready -> ScreenTarget("loginAccounts")
@@ -553,6 +556,7 @@ private fun MainContent(app: TelePilotApp) {
                 settings = settings,
                 onBack = { backStack.removeLast() },
                 onOpenAiSettings = { backStack.add(Screen.Settings(SettingsSubPage.Ai)) },
+                initialPrompt = target.aiPrompt,
             )
             // 0.2.18：登录页的账号列表——点一行切账号（onBack 关掉本页，
             // 新账号的屏由它的 authState 派生：已登录回主页，未登录进登录页）。
@@ -607,7 +611,9 @@ private fun MainContent(app: TelePilotApp) {
                             // 0.2.11：⋮ 菜单——切换账号进账号管理页。
                             onOpenAccounts = { backStack.add(Screen.Accounts) },
                             // 0.2.40：顶栏 AI 图标 / + 号菜单“AI 助手”都进同一个 AI 对话。
-                            onOpenAiAssistant = { backStack.add(Screen.AiAssistant) },
+                            onOpenAiAssistant = { backStack.add(Screen.AiAssistant()) },
+                            // 0.2.40：搜索框“问 AI”——带问题进 AI 对话，进页就发。
+                            onAskAi = { prompt -> backStack.add(Screen.AiAssistant(prompt)) },
                         )
                         MainTab.Contacts -> ContactsScreen(
                             client = client,
