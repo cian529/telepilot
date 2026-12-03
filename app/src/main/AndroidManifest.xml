@@ -51,6 +51,17 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
+            <!-- 0.2.41：t.me 链接入口（公开群/频道/邀请链接），点链接可选 CianGram 打开。
+                 不加 autoVerify（t.me 的 assetlinks 不归我们管），走系统选择器。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="t.me" />
+                <data android:scheme="http" android:host="t.me" />
+                <data android:scheme="https" android:host="telegram.me" />
+                <data android:scheme="http" android:host="telegram.me" />
+            </intent-filter>
         </activity>
         <!-- 0.2.7：应用图标切换（activity-alias，默认不启用，选中才开）。 -->
         <activity-alias

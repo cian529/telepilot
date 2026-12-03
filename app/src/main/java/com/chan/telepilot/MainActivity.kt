@@ -84,6 +84,7 @@ import com.chan.telepilot.ui.LoginCodeScreen
 import com.chan.telepilot.ui.LoginPasswordScreen
 import com.chan.telepilot.ui.LoginPhoneScreen
 import com.chan.telepilot.ui.NotificationHelper
+import com.chan.telepilot.ui.openLink
 import com.chan.telepilot.ui.PasscodeLockScreen
 import com.chan.telepilot.ui.ProfileScreen
 import com.chan.telepilot.ui.SettingsScreen
@@ -123,7 +124,13 @@ sealed class Screen {
     object LoginCode : Screen()
     object LoginPassword : Screen()
     object ChatList : Screen()
-    data class Chat(val chatId: Long, val title: String) : Screen()
+    data class Chat(
+        val chatId: Long,
+        val title: String,
+        // 0.2.41：加群——从 t.me/+xxx 邀请链接进来时带原始链接，
+        // 对话页加入时走 JoinChatByInviteLink。
+        val inviteLink: String? = null,
+    ) : Screen()
     // 0.2.8：Settings 可带初始子页（ProfileScreen“编辑信息”直进账号页）。
     data class Settings(val initialSubPage: SettingsSubPage? = null) : Screen()
     object Accounts : Screen()
@@ -151,6 +158,8 @@ private data class ScreenTarget(
     val settingsSubPage: SettingsSubPage? = null,
     // 0.2.40：AI 助手首条消息（搜索框“问 AI”带进来）。
     val aiPrompt: String? = null,
+    // 0.2.41：加群——t.me/+xxx 邀请链接的原始链接（对话页加入时用）。
+    val inviteLink: String? = null,
 )
 
 class MainActivity : ComponentActivity() {
@@ -167,6 +176,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // 0.2.7：冷启动也可能带着分享进来（别的应用点分享 → TelePilot）。
         handleShareIntent(intent)
+        // 0.2.41：冷启动也可能带着 t.me 链接进来（浏览器点链接 → 选 CianGram）。
+        handleViewIntent(intent)
         enableEdgeToEdge()
         setContent {
             val app = LocalContext.current.applicationContext as TelePilotApp
@@ -225,6 +236,8 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShareIntent(intent)
+        // 0.2.41：singleTop 下 App 已在运行时点 t.me 链接走这里。
+        handleViewIntent(intent)
     }
 
     /**
@@ -239,6 +252,23 @@ class MainActivity : ComponentActivity() {
         val directChatId = intent.getLongExtra(DirectShareHelper.EXTRA_SHARE_CHAT_ID, 0L)
         val app = application as TelePilotApp
         app.pendingShare.value = PendingShare(text, imageUri, directChatId)
+    }
+
+    /**
+     * t.me 链接入口（0.2.41）：浏览器/别的 App 里点 t.me 链接、选 CianGram 打开时
+     * 走这里（Manifest 里 MainActivity 的 VIEW intent-filter，singleTop 下
+     * App 已在运行时走 onNewIntent）。
+     * 只收下链接存到 TelePilotApp.pendingLink，解析与导航由 MainContent
+     * 在登录就绪后做（解析要走 TDLib，冷启动时 client 还没好）。
+     * 不是 t.me/telegram.me 的链接直接忽略，让系统按原样处理。
+     */
+    private fun handleViewIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        val host = uri.host ?: return
+        if (host != "t.me" && host != "telegram.me") return
+        val app = application as TelePilotApp
+        app.pendingLink.value = uri.toString()
     }
 }
 
@@ -388,6 +418,49 @@ private fun MainContent(app: TelePilotApp) {
         Toast.makeText(appContext, "已分享", Toast.LENGTH_SHORT).show()
     }
 
+    // 0.2.41：t.me 链接入口——登录就绪后解析并打开对话页（带原始链接进对话，
+    // 加入栏点加入时按链接类型走 JoinChat 或 JoinChatByInviteLink）。
+    // - t.me/+xxx / t.me/joinchat/xxx：邀请链接 → CheckChatInviteLink；
+    // - t.me/<用户名> / t.me/s/<用户名>：公开群/频道/用户 → SearchPublicChat；
+    // - 解不开的：Toast + 回落应用内浏览器（openLink），不静默吞掉。
+    val pendingLink by app.pendingLink.collectAsState()
+    LaunchedEffect(pendingLink, authState, client) {
+        val link = pendingLink ?: return@LaunchedEffect
+        if (authState !is AuthState.Ready) return@LaunchedEffect
+        val currentClient = client ?: return@LaunchedEffect
+        // 先消费掉，避免解析失败/重组时反复进同一条链接。
+        app.pendingLink.value = null
+        val repo = ChatRepository(currentClient)
+        try {
+            val uri = Uri.parse(link)
+            val segments = (uri.path ?: "").trim('/').split("/").filter { it.isNotEmpty() }
+            if (segments.isEmpty()) return@LaunchedEffect
+            val first = segments[0]
+            if (first.startsWith("+") || first == "joinchat") {
+                val info = repo.checkInviteLink(link)
+                if (info != null && info.chatId != 0L) {
+                    selectedTab = MainTab.Chats
+                    backStack.add(Screen.Chat(info.chatId, info.title ?: "", inviteLink = link))
+                } else {
+                    Toast.makeText(appContext, "打不开这个邀请链接", Toast.LENGTH_SHORT).show()
+                    openLink(appContext, link, true)
+                }
+            } else {
+                val username = if (first == "s" && segments.size > 1) segments[1] else first
+                val chat = repo.searchPublicChat(username)
+                if (chat != null) {
+                    selectedTab = MainTab.Chats
+                    backStack.add(Screen.Chat(chat.id, chat.title ?: username))
+                } else {
+                    Toast.makeText(appContext, "找不到这个群组或用户", Toast.LENGTH_SHORT).show()
+                    openLink(appContext, link, true)
+                }
+            }
+        } finally {
+            repo.close()
+        }
+    }
+
     LaunchedEffect(authState) {
         if (authState !is AuthState.Ready) {
             backStack.clear()
@@ -474,7 +547,7 @@ private fun MainContent(app: TelePilotApp) {
     // 0.2.8：平滑过渡开关也参与（动画开 + 省电没生效 + 平滑过渡开才有转场）。
     val animEnabled = animationsOn && !powerSaver && smoothTransitions
     val screenTarget = when {
-        top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title)
+        top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title, inviteLink = top.inviteLink)
         top is Screen.Settings -> ScreenTarget("settings", settingsSubPage = top.initialSubPage)
         top is Screen.Accounts -> ScreenTarget("accounts")
         top is Screen.AiAssistant -> ScreenTarget("ai", aiPrompt = top.initialPrompt)
@@ -528,6 +601,7 @@ private fun MainContent(app: TelePilotApp) {
                 settings = settings,
                 translator = translator,
                 onBack = { backStack.removeLast() },
+                inviteLink = target.inviteLink,
             )
             "settings" -> SettingsScreen(
                 manager = manager,

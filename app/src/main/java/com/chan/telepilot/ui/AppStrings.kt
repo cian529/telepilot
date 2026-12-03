@@ -170,6 +170,22 @@ data class AppText(
     val voicePlayFailed: String,
     val photoNoSelection: String,
     val photoPickFailed: String,
+    // 0.2.41：加群（直接加入 / 申请加入 / 守卫机器人验证）。
+    val joinGroup: String,
+    val joinChannel: String,
+    val requestJoinGroup: String,
+    val requestJoinChannel: String,
+    val joinRequested: String,
+    val joinRequestSent: String,
+    val joinDeclined: String,
+    val joinSuccess: String,
+    val joining: String,
+    val guardBotTitle: String,
+    val guardBotOpenFailed: String,
+    val guardBotApproved: String,
+    val guardBotDeclined: String,
+    val guardBotQueued: String,
+    val loadingHistory: String,
 )
 
 private val ZH = AppText(
@@ -295,6 +311,22 @@ private val ZH = AppText(
     voicePlayFailed = "语音播放失败",
     photoNoSelection = "没有选择图片",
     photoPickFailed = "选图失败",
+    // 0.2.41：加群（直接加入 / 申请加入 / 守卫机器人验证）。
+    joinGroup = "加入群组",
+    joinChannel = "加入频道",
+    requestJoinGroup = "申请加入群组",
+    requestJoinChannel = "申请加入频道",
+    joinRequested = "已申请加入，等待管理员通过",
+    joinRequestSent = "申请已发送，等待管理员通过",
+    joinDeclined = "加入申请被拒绝",
+    joinSuccess = "已加入",
+    joining = "加入中…",
+    guardBotTitle = "验证",
+    guardBotOpenFailed = "打不开验证页，请稍后再试",
+    guardBotApproved = "验证通过，已加入",
+    guardBotDeclined = "验证未通过",
+    guardBotQueued = "验证已提交，等待管理员审核",
+    loadingHistory = "加载中…",
 )
 
 private val EN = AppText(
@@ -420,6 +452,22 @@ private val EN = AppText(
     voicePlayFailed = "Failed to play the voice message",
     photoNoSelection = "No photos selected",
     photoPickFailed = "Failed to pick photos",
+    // 0.2.41: join group/channel (direct join / request to join / guard-bot verification).
+    joinGroup = "Join group",
+    joinChannel = "Join channel",
+    requestJoinGroup = "Request to join group",
+    requestJoinChannel = "Request to join channel",
+    joinRequested = "Join requested, waiting for admin approval",
+    joinRequestSent = "Request sent, waiting for admin approval",
+    joinDeclined = "Join request declined",
+    joinSuccess = "Joined",
+    joining = "Joining…",
+    guardBotTitle = "Verification",
+    guardBotOpenFailed = "Couldn't open the verification page, try again later",
+    guardBotApproved = "Verified, joined",
+    guardBotDeclined = "Verification failed",
+    guardBotQueued = "Verification submitted, waiting for review",
+    loadingHistory = "Loading…",
 )
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */

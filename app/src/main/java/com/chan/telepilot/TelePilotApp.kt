@@ -35,6 +35,13 @@ class TelePilotApp : Application() {
      */
     val pendingShare = MutableStateFlow<PendingShare?>(null)
 
+    /**
+     * 待打开的 t.me 链接（0.2.41，链接入口）：浏览器/别的 App 点 t.me 链接、
+     * 选 CianGram 打开时，MainActivity 把原始链接存在这里；MainContent
+     * 在登录就绪后解析（CheckChatInviteLink / SearchPublicChat）并打开对话页。
+     */
+    val pendingLink = MutableStateFlow<String?>(null)
+
     @Volatile
     private var startedActivities = 0
 

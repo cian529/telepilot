@@ -8,6 +8,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,8 +27,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitPointerEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -120,12 +120,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.input.pointer.awaitFirstDown
+import androidx.compose.ui.input.pointer.awaitPointerEvent
+import androidx.compose.ui.input.pointer.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -136,6 +140,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import org.drinkless.tdlib.TdApi
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -206,6 +214,9 @@ fun ChatScreen(
     settings: SettingsStore,
     translator: Translator,
     onBack: () -> Unit,
+    // 0.2.41：加群——从 t.me/+xxx 邀请链接进来时带上原始链接，
+    // 加入时走 JoinChatByInviteLink（公开群/频道走 JoinChat）。
+    inviteLink: String? = null,
 ) {
     // 0.2.41：context 提前声明——VoiceRecorder 在 repository 块后就声明，
     // 要用到它（原来在下面的 context 声明移到这里，删掉后面那行）。
@@ -353,6 +364,77 @@ fun ChatScreen(
         }
     }
 
+    // 0.2.41：加群——打开对话时查自己是不是成员（GetChatMember + actionBar），
+    // 非成员时底部不显示输入框、改显示加入栏（直接加 / 申请加入 / 已申请三态）。
+    // JoinState 在 ChatRepository 里（UNKNOWN=查不到，放行显示输入框）。
+    var joinState by remember(chatId) { mutableStateOf(ChatRepository.JoinState.UNKNOWN) }
+    var joining by remember(chatId) { mutableStateOf(false) }
+    // 守卫机器人验证：验证页 URL + 本次验证的 queryId（UpdateChatJoinResult
+    // 按 queryId 对上才处理；验证页打开期间一直收 update，收到就关页）。
+    var guardBotUrl by remember(chatId) { mutableStateOf<String?>(null) }
+    var guardBotQueryId by remember(chatId) { mutableStateOf(0L) }
+    // 守卫机器人验证页的主题色（WebAppOpenParameters 要 15 个 ARGB 颜色，
+    // 从当前 Material 配色取；lambda 创建时读的 colorScheme 是组合期的值，
+    // 点按时再调用不触 CompositionLocal，安全）。
+    val colorScheme = MaterialTheme.colorScheme
+    val guardBotThemeParams: () -> TdApi.ThemeParameters = {
+        TdApi.ThemeParameters(
+            colorScheme.surface.toArgb(),
+            colorScheme.surfaceContainer.toArgb(),
+            colorScheme.surface.toArgb(),
+            colorScheme.surface.toArgb(),
+            colorScheme.surfaceContainerHigh.toArgb(),
+            colorScheme.outlineVariant.toArgb(),
+            colorScheme.onSurface.toArgb(),
+            colorScheme.primary.toArgb(),
+            colorScheme.primary.toArgb(),
+            colorScheme.onSurfaceVariant.toArgb(),
+            colorScheme.error.toArgb(),
+            colorScheme.onSurfaceVariant.toArgb(),
+            colorScheme.primary.toArgb(),
+            colorScheme.primary.toArgb(),
+            colorScheme.onPrimary.toArgb(),
+        )
+    }
+    // 0.2.41：加群——点加入栏按钮。inviteLink 非空时走 JoinChatByInviteLink，
+    // 否则 JoinChat；四种结果各有反馈（成功进群 / 申请已发 / 被拒 / 机器人验证）。
+    val onJoinClick: () -> Unit = joinClick@{
+        if (joining) return@joinClick
+        joining = true
+        scope.launch {
+            when (val outcome = repository.joinChat(chatId, inviteLink)) {
+                is ChatRepository.JoinOutcome.Done -> when (val r = outcome.result) {
+                    is TdApi.ChatJoinResultSuccess -> {
+                        Toast.makeText(context, text.joinSuccess, Toast.LENGTH_SHORT).show()
+                        joinState = repository.getJoinState(chatId)
+                        repository.loadHistory(chatId)
+                    }
+                    is TdApi.ChatJoinResultRequestSent -> {
+                        joinState = ChatRepository.JoinState.REQUEST_SENT
+                        Toast.makeText(context, text.joinRequestSent, Toast.LENGTH_SHORT).show()
+                    }
+                    is TdApi.ChatJoinResultDeclined -> {
+                        Toast.makeText(context, text.joinDeclined, Toast.LENGTH_SHORT).show()
+                    }
+                    is TdApi.ChatJoinResultGuardBotApprovalRequired -> {
+                        guardBotQueryId = r.queryId
+                        val url = repository.getGuardBotWebAppUrl(r.queryId, guardBotThemeParams())
+                        if (url != null) {
+                            guardBotUrl = url
+                        } else {
+                            Toast.makeText(context, text.guardBotOpenFailed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                is ChatRepository.JoinOutcome.Failed -> {
+                    // 服务端返回的错误原文（比如被封禁、链接过期），别静默。
+                    Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                }
+            }
+            joining = false
+        }
+    }
+
     // 0.2.41：录音权限 + 切后台停录音（VoiceRecorder/VoicePlayer 在上面已声明）。
     val density = LocalDensity.current
     val recordPermissionLauncher = rememberLauncherForActivityResult(
@@ -436,9 +518,36 @@ fun ChatScreen(
         memberCount = repository.loadGroupMemberCount(chatId)
         pinned = repository.loadPinnedMessage(chatId)
         muted = repository.isChatMuted(chatId)
+        // 0.2.41：加群——headerItem 已取好（isChannel 已知），再查成员状态，
+        // 非成员时底部换成加入栏；查不到（UNKNOWN）时保持原样（输入框），不挡路。
+        joinState = repository.getJoinState(chatId)
         // 0.2.8：进对话读云草稿填入输入框（没有草稿返回 ""）。
         input = repository.loadDraft(chatId)
         draftLoaded = true
+    }
+    // 0.2.41：守卫机器人验证结果（UpdateChatJoinResult）——对话页打开期间
+    // 一直收着（验证页打开前收到的不算：按本次 queryId 对上才处理）。
+    // update 明确要求：验证页还开着就必须关掉，所以先关页再按结果处理。
+    LaunchedEffect(chatId) {
+        client.updates.collect { update ->
+            val result = update as? TdApi.UpdateChatJoinResult ?: return@collect
+            if (result.chatId != chatId || result.queryId != guardBotQueryId) return@collect
+            guardBotUrl = null
+            when (result.result) {
+                is TdApi.ChatJoinRequestResultApproved -> {
+                    Toast.makeText(context, text.guardBotApproved, Toast.LENGTH_SHORT).show()
+                    joinState = repository.getJoinState(chatId)
+                    repository.loadHistory(chatId)
+                }
+                is TdApi.ChatJoinRequestResultDeclined -> {
+                    Toast.makeText(context, text.guardBotDeclined, Toast.LENGTH_SHORT).show()
+                }
+                is TdApi.ChatJoinRequestResultQueued -> {
+                    joinState = ChatRepository.JoinState.REQUEST_SENT
+                    Toast.makeText(context, text.guardBotQueued, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
     // 0.2.8：输入变化防抖 500ms 保存草稿（draftLoaded 守卫：初始空输入
     // 不保存，避免还没读到云草稿就把云端草稿清掉）。
@@ -1037,7 +1146,45 @@ fun ChatScreen(
             )
         },
         bottomBar = {
-            if (isChannel) {
+            if (joinState == ChatRepository.JoinState.JOINABLE ||
+                joinState == ChatRepository.JoinState.REQUEST_NEEDED ||
+                joinState == ChatRepository.JoinState.REQUEST_SENT
+            ) {
+                // 0.2.41：非成员群组/频道——底部加入栏（官方样式：蓝色满宽按钮），
+                // 代替输入框（群组）与静音行（频道）。已申请时按钮禁用，防重复点。
+                val joinLabel = when (joinState) {
+                    ChatRepository.JoinState.REQUEST_SENT -> text.joinRequested
+                    ChatRepository.JoinState.REQUEST_NEEDED ->
+                        if (isChannel) text.requestJoinChannel else text.requestJoinGroup
+                    else -> if (isChannel) text.joinChannel else text.joinGroup
+                }
+                val joinEnabled = joinState != ChatRepository.JoinState.REQUEST_SENT && !joining
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Button(
+                        onClick = onJoinClick,
+                        enabled = joinEnabled,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(24.dp),
+                    ) {
+                        if (joining) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = if (joining) text.joining else joinLabel,
+                            style = ChatBodyStyle,
+                        )
+                    }
+                }
+            } else if (isChannel) {
                 // 0.2.7：频道底部是静音开关（官方样式，广播频道不能直接发消息）。
                 // 群组仍走输入框；静音开关也在 ⋮ 菜单里。
                 Row(
@@ -1586,6 +1733,23 @@ fun ChatScreen(
                 displayItems.isNotEmpty() && lastVisible >= displayItems.size - 2
             }
         }
+        // 0.2.41：非成员群/频道首载历史时消息区还是空的——居中显示“加载中…”
+        // （官方截图里骨架占位 + 顶部“加载中...”的意思），别一片空白卡死；
+        // 首载放弃/取完后 loadingHistoryIds 里没这个对话，提示自动消失。
+        if (messages.isEmpty() && chatId in loadingHistoryIds) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = text.loadingHistory,
+                    style = ChatBodyStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         val jumpButtonVisible by remember(displayItems) {
             derivedStateOf { listState.canScrollForward && !isAtBottom }
         }
@@ -1792,6 +1956,58 @@ fun ChatScreen(
                 TextButton(onClick = { aiSummary = null }) { Text(text.cancel) }
             },
         )
+    }
+
+    // 0.2.41：守卫机器人验证页——GetGuardBotWebAppUrl 取到的地址，WebView
+    // 在应用内全屏打开（官方版跳出来的那个验证页）；用户在页里完成验证后，
+    // 结果经 UpdateChatJoinResult 回来（上面那个 collector 收），收到就关页。
+    // 关掉对话框 = 放弃本次验证（加入状态不变，可再点加入栏重新走一遍）。
+    val guardUrl = guardBotUrl
+    if (guardUrl != null) {
+        Dialog(
+            onDismissRequest = { guardBotUrl = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { guardBotUrl = null }) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = text.cancel,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            text = text.guardBotTitle,
+                            style = ChatBodyStyle,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    AndroidView(
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                // 链接留在页里打开，不跳系统浏览器。
+                                webViewClient = WebViewClient()
+                                loadUrl(guardUrl)
+                            }
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        // 对话框关掉时销毁 WebView，省得漏 native 资源。
+                        onRelease = { it.destroy() },
+                    )
+                }
+            }
+        }
     }
 
     // 0.2.25：发图配文字预览。

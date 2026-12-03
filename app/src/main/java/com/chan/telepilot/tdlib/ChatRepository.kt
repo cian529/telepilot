@@ -1196,6 +1196,129 @@ class ChatRepository(
         return false
     }
 
+    // ============================================================ 0.2.41：加群
+    /**
+     * 非成员打开对话时的加入栏状态（GetChatMember + Chat.actionBar 判定）：
+     * - MEMBER：已是成员（Member/Creator/Administrator/Restricted），显示输入框；
+     * - JOINABLE：不是成员、可直接加（JoinChat 即进群）；
+     * - REQUEST_NEEDED：不是成员、要管理员通过（JoinChat 即发申请）；
+     * - REQUEST_SENT：申请已发、等管理员通过（actionBar.requestDate != 0）；
+     * - UNKNOWN：查不到（GetChatMember 报错等），失败时放行、显示输入框，不挡路。
+     * ChatActionBarJoinRequest 是 TDLib 给“要申请的群/频道”的 actionBar：
+     * requestDate == 0 还没申请，!= 0 已申请（日期即申请时间）。
+     */
+    enum class JoinState { UNKNOWN, MEMBER, JOINABLE, REQUEST_NEEDED, REQUEST_SENT }
+
+    /** JoinChat 的返回：Done（ChatJoinResult 四种结果）或 Failed（服务端错误原文）。 */
+    sealed interface JoinOutcome {
+        data class Done(val result: TdApi.ChatJoinResult) : JoinOutcome
+        data class Failed(val message: String) : JoinOutcome
+    }
+
+    suspend fun getJoinState(chatId: Long): JoinState {
+        val targetId = chatId
+        val myId = myUserId()
+        if (myId == 0L) {
+            CrashLogger.log("JoinState chat=$targetId: myUserId=0")
+            return JoinState.UNKNOWN
+        }
+        val memberResult = sendAwait(
+            TdApi.GetChatMember().apply {
+                this.chatId = targetId
+                memberId = TdApi.MessageSenderUser(myId)
+            },
+        )
+        val member = memberResult as? TdApi.ChatMember
+        if (member == null) {
+            val error = memberResult as? TdApi.Error
+            CrashLogger.log(
+                "JoinState chat=$targetId: GetChatMember failed " +
+                    (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+            )
+            return JoinState.UNKNOWN
+        }
+        // Left/Banned = 不是成员；其余（Member/Creator/Administrator/Restricted）= 成员。
+        if (member.status !is TdApi.ChatMemberStatusLeft &&
+            member.status !is TdApi.ChatMemberStatusBanned
+        ) {
+            return JoinState.MEMBER
+        }
+        val bar = fetchChat(targetId)?.actionBar as? TdApi.ChatActionBarJoinRequest
+        return if (bar != null) {
+            if (bar.requestDate != 0) JoinState.REQUEST_SENT else JoinState.REQUEST_NEEDED
+        } else {
+            JoinState.JOINABLE
+        }
+    }
+
+    /**
+     * 加入群组/频道。inviteLink 非空（从 t.me/+xxx 邀请链接进来）时走
+     * JoinChatByInviteLink，否则走 JoinChat。两个调用都返回 ChatJoinResult：
+     * Success（直接进群）、RequestSent（申请已发）、Declined（被拒）、
+     * GuardBotApprovalRequired（要守卫机器人验证，带 botUserId + queryId）。
+     * 注意：AnswerChatJoinRequestQuery 是守卫机器人审批那侧用的，用户侧不要调。
+     */
+    suspend fun joinChat(chatId: Long, inviteLink: String?): JoinOutcome {
+        val targetId = chatId
+        return try {
+            val result = if (inviteLink != null) {
+                sendAwait(TdApi.JoinChatByInviteLink(inviteLink))
+            } else {
+                sendAwait(TdApi.JoinChat(targetId))
+            }
+            val joined = result as? TdApi.ChatJoinResult
+            if (joined != null) {
+                JoinOutcome.Done(joined)
+            } else {
+                val error = result as? TdApi.Error
+                val msg = error?.message ?: "加入失败"
+                CrashLogger.log("JoinChat chat=$targetId failed: $msg")
+                JoinOutcome.Failed(msg)
+            }
+        } catch (e: Exception) {
+            CrashLogger.log("JoinChat chat=$targetId exception: ${e.message}")
+            JoinOutcome.Failed(e.message ?: "加入失败")
+        }
+    }
+
+    /**
+     * 守卫机器人验证页地址（GetGuardBotWebAppUrl，WebAppOpenParameters 全屏打开）。
+     * 失败返回 null（调用方 Toast，不静默）。
+     */
+    suspend fun getGuardBotWebAppUrl(queryId: Long, theme: TdApi.ThemeParameters): String? {
+        val result = sendAwait(
+            TdApi.GetGuardBotWebAppUrl().apply {
+                this.queryId = queryId
+                parameters = TdApi.WebAppOpenParameters().apply {
+                    this.theme = theme
+                    applicationName = "CianGram"
+                    mode = TdApi.WebAppOpenModeFullSize()
+                }
+            },
+        )
+        val webAppUrl = result as? TdApi.WebAppUrl
+        if (webAppUrl == null) {
+            val error = result as? TdApi.Error
+            CrashLogger.log(
+                "GuardBotWebApp query=$queryId failed " +
+                    (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+            )
+        }
+        return webAppUrl?.url
+    }
+
+    /** 邀请链接解析（CheckChatInviteLink），供 t.me/+xxx 入口用；解不开返回 null。 */
+    suspend fun checkInviteLink(inviteLink: String): TdApi.ChatInviteLinkInfo? {
+        val result = sendAwait(TdApi.CheckChatInviteLink(inviteLink))
+        return result as? TdApi.ChatInviteLinkInfo
+    }
+
+    /** 公开用户名解析（SearchPublicChat），供 t.me/<用户名> 入口用；找不到返回 null。 */
+    suspend fun searchPublicChat(username: String): TdApi.Chat? {
+        val result = sendAwait(TdApi.SearchPublicChat(username))
+        return result as? TdApi.Chat
+    }
+
     /**
      * 标已读（入口 / 新消息到达 / 列表操作三处调）。
      *
