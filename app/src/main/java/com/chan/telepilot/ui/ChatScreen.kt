@@ -3175,7 +3175,7 @@ private fun AlbumBubble(
     val quotePreviewStyle = remember(messageFontSize) { chatQuotePreviewStyle(messageFontSize) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val maxBubbleWidth = maxWidth * 0.85f
+        val maxBubbleWidth = maxWidth * 0.92f
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
             horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
@@ -3337,8 +3337,10 @@ private fun MessageBubble(
     // 0.2.6：又放宽到 85%（照官方——官方的长消息气泡几乎占满宽），
     // 让 https://github.com/2dust/v2rayNG/releases/tag/2.2.0 这类链接消息排两行而不是三行；
     // 短消息按内容收紧，不受影响。气泡里仍不留满宽元素（翻译按钮在气泡下方）。
+    // 0.2.49：85% 对照官方还是窄（频道欢迎帖的链接在官方排 3 行、在 CianGram 排 5~6 行），
+    // 放宽到 92%，长消息更接近官方的通栏效果；短消息仍按内容收紧。
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val maxBubbleWidth = maxWidth * 0.85f
+        val maxBubbleWidth = maxWidth * 0.92f
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
             horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
