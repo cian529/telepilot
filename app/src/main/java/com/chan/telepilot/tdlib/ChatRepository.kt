@@ -1282,6 +1282,54 @@ class ChatRepository(
     }
 
     /**
+     * 频道发帖权（0.2.47）：自己能不能在这个频道发消息（以频道身份发帖）。
+     * - 创建者（ChatMemberStatusCreator）→ 能；
+     * - 管理员（ChatMemberStatusAdministrator）且 rights.canPostMessages → 能；
+     * - 其余（普通成员/受限/已离开/被封禁）→ 不能。
+     * 查不到（GetChatMember 报错/超时）→ 不能：频道场景失败时关掉输入框，
+     * 不回退到显示输入框（订阅者点了发送才报错更糟）；同时写诊断日志。
+     * javap 核对过 TDLib 1.8.71：ChatMemberStatusAdministrator.rights 是
+     * ChatAdministratorRights，含 canPostMessages 字段；ChatMemberStatusCreator
+     * 只有 isAnonymous/isMember 两个字段。
+     */
+    suspend fun canPostToChannel(chatId: Long): Boolean {
+        val targetId = chatId
+        val myId = myUserId()
+        if (myId == 0L) {
+            CrashLogger.log("CanPost chat=$targetId: myUserId=0")
+            return false
+        }
+        val memberResult = sendAwait(
+            TdApi.GetChatMember().apply {
+                this.chatId = targetId
+                memberId = TdApi.MessageSenderUser(myId)
+            },
+        )
+        val member = memberResult as? TdApi.ChatMember
+        if (member == null) {
+            val error = memberResult as? TdApi.Error
+            CrashLogger.log(
+                "CanPost chat=$targetId: GetChatMember failed " +
+                    (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+            )
+            return false
+        }
+        val canPost = when (val status = member.status) {
+            is TdApi.ChatMemberStatusCreator -> true
+            is TdApi.ChatMemberStatusAdministrator -> status.rights.canPostMessages
+            else -> false
+        }
+        CrashLogger.log(
+            "CanPost chat=$targetId status=${member.status.javaClass.simpleName} " +
+                "canPost=$canPost",
+        )
+        return canPost
+    }
+
+    /** 当前账号的 userId（GetMe），UI 层判断“这次成员变化是不是自己”用。 */
+    suspend fun myId(): Long = myUserId()
+
+    /**
      * 加入群组/频道。inviteLink 非空（从 t.me/+xxx 邀请链接进来）时走
      * JoinChatByInviteLink，否则走 JoinChat。两个调用都返回 ChatJoinResult：
      * Success（直接进群）、RequestSent（申请已发）、Declined（被拒）、

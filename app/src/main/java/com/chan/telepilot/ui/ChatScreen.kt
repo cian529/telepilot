@@ -414,6 +414,9 @@ fun ChatScreen(
     // 非成员时底部不显示输入框、改显示加入栏（直接加 / 申请加入 / 已申请三态）。
     // JoinState 在 ChatRepository 里（UNKNOWN=查不到，放行显示输入框）。
     var joinState by remember(chatId) { mutableStateOf(ChatRepository.JoinState.UNKNOWN) }
+    // 0.2.47：频道发帖权——创建者/有发帖权的管理员才显示输入框，纯订阅者
+    // 只显示静音开关。默认 false（没查到也不放行，见 canPostToChannel）。
+    var canPostToChannel by remember(chatId) { mutableStateOf(false) }
     var joining by remember(chatId) { mutableStateOf(false) }
     // 0.2.42：退群——⋮ 菜单里的退出入口（只对群组/频道成员显示），点后二次确认。
     var showLeaveConfirm by remember(chatId) { mutableStateOf(false) }
@@ -617,6 +620,14 @@ fun ChatScreen(
         // 0.2.41：加群——headerItem 已取好（isChannel 已知），再查成员状态，
         // 非成员时底部换成加入栏；查不到（UNKNOWN）时保持原样（输入框），不挡路。
         joinState = repository.getJoinState(chatId)
+        // 0.2.47：频道——查自己有没有发帖权（创建者/有发帖权的管理员），有就
+        // 显示输入框，没有（纯订阅者）才显示静音开关。headerItem 刚取好，这里
+        // 读的是当前值（isChannel 是组合时快照，不能用）。非频道不查。
+        canPostToChannel = if (headerItem?.type == ChatType.Channel) {
+            repository.canPostToChannel(chatId)
+        } else {
+            false
+        }
         // 0.2.42：重进已申请的群——申请页直接找守卫机器人私聊（近 10 分钟内的），
         // 横条不用等新消息，自己先找一遍；只摆横条不自动跳（回来的人是看状态的）。
         if (joinState == ChatRepository.JoinState.REQUEST_SENT) {
@@ -672,11 +683,24 @@ fun ChatScreen(
                 }
                 is TdApi.UpdateChatMember -> {
                     if (update.chatId != chatId) return@collect
-                    if (joinState != ChatRepository.JoinState.REQUEST_SENT) return@collect
-                    // 成员变了（机器人通过/拒绝申请都走这里）：重查加入态。
-                    joinState = repository.getJoinState(chatId)
-                    if (joinState == ChatRepository.JoinState.MEMBER) {
-                        repository.loadHistory(chatId)
+                    if (joinState == ChatRepository.JoinState.REQUEST_SENT) {
+                        // 成员变了（机器人通过/拒绝申请都走这里）：重查加入态。
+                        joinState = repository.getJoinState(chatId)
+                        if (joinState == ChatRepository.JoinState.MEMBER) {
+                            repository.loadHistory(chatId)
+                        }
+                    }
+                    // 0.2.47：频道——自己被提拔成管理员（或被降级）后，发帖权要
+                    // 自己更新，输入框出现/消失不用退出重进。只关心自己的变化
+                    // （update.newChatMember 的 memberId 是自己），别人的加入/
+                    // 退出不用重查。headerItem 是 state，这里读的是当前值
+                    // （isChannel 是组合时快照，进 collector 闭包会是旧值）。
+                    val changed = update.newChatMember.memberId as? TdApi.MessageSenderUser
+                    if (changed != null && changed.userId == repository.myId() &&
+                        headerItem?.type == ChatType.Channel &&
+                        joinState == ChatRepository.JoinState.MEMBER
+                    ) {
+                        canPostToChannel = repository.canPostToChannel(chatId)
                     }
                 }
                 else -> {}
@@ -1469,9 +1493,11 @@ fun ChatScreen(
                     }
                     }
                 }
-            } else if (isChannel) {
-                // 0.2.7：频道底部是静音开关（官方样式，广播频道不能直接发消息）。
-                // 群组仍走输入框；静音开关也在 ⋮ 菜单里。
+            } else if (isChannel && !canPostToChannel) {
+                // 0.2.47：频道底部是静音开关——只针对纯订阅者（官方样式）。
+                // 自己管理的频道（创建者/有发帖权的管理员）走正常输入框
+                // （canPostToChannel）：管理员发消息就是以频道身份发帖。
+                // 0.2.7 的“一律不能发消息”是错的。
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
