@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -180,6 +181,7 @@ import com.chan.telepilot.ui.theme.ChatTimeStyle
 import com.chan.telepilot.ui.theme.SenderNameColors
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.zip.GZIPInputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -288,6 +290,8 @@ fun ChatScreen(
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var forwardMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var deleteMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    // 0.2.48：删除整个相册的目标（同 mediaAlbumId 的一组消息，确认框里一次删完）。
+    var deleteAlbumTarget by remember { mutableStateOf<List<ChatMessage>?>(null) }
     // 0.2.8：草稿——进对话读云草稿填入输入框；输入变化防抖保存；发出去/返回时清掉。
     var draftLoaded by remember { mutableStateOf(false) }
     var showEmoji by remember { mutableStateOf(false) }
@@ -399,6 +403,24 @@ fun ChatScreen(
     var photosToSend by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var photoCaption by remember { mutableStateOf("") }
     var sendingPhoto by remember { mutableStateOf(false) }
+
+    // 0.2.48：发图前编辑——正在编辑的图（Uri + 解出来的 Bitmap），
+    // 编辑器确认后把改好的图存临时文件、替换 photosToSend 里的原 Uri 再发。
+    var editingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var editingPhotoBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val openPhotoEditor: (Uri) -> Unit = { uri ->
+        scope.launch(Dispatchers.IO) {
+            val bmp = decodeSampledBitmap(context, uri, 2048)
+            withContext(Dispatchers.Main) {
+                if (bmp != null) {
+                    editingPhotoUri = uri
+                    editingPhotoBitmap = bmp
+                } else {
+                    Toast.makeText(context, text.editLoadFailed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isEmpty()) {
@@ -2021,6 +2043,8 @@ fun ChatScreen(
                                             voicePlaying = voicePlayer.isPlaying(message.id),
                                             voicePositionSec = if (voicePlayer.isPlaying(message.id)) voicePlayer.positionSec else 0,
                                             onVoicePlayToggle = { toggleVoicePlay(message) },
+                                            // 0.2.48：单张图的长按回调（图上点按吃手势，不传就没菜单）。
+                                            onLongPressMessage = { longPressMessage = it },
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -2065,6 +2089,8 @@ fun ChatScreen(
                                             voicePlaying = voicePlayer.isPlaying(message.id),
                                             voicePositionSec = if (voicePlayer.isPlaying(message.id)) voicePlayer.positionSec else 0,
                                             onVoicePlayToggle = { toggleVoicePlay(message) },
+                                            // 0.2.48：单张图的长按回调（图上点按吃手势，不传就没菜单）。
+                                            onLongPressMessage = { longPressMessage = it },
                                         )
                                     }
                                 }
@@ -2106,6 +2132,8 @@ fun ChatScreen(
                                 voicePlaying = voicePlayer.isPlaying(message.id),
                                 voicePositionSec = if (voicePlayer.isPlaying(message.id)) voicePlayer.positionSec else 0,
                                 onVoicePlayToggle = { toggleVoicePlay(message) },
+                                // 0.2.48：单张图的长按回调（图上点按吃手势，不传就没菜单）。
+                                onLongPressMessage = { longPressMessage = it },
                             )
                         }
                         } // Column（0.2.8 长按包装）
@@ -2264,8 +2292,15 @@ fun ChatScreen(
     }
 
     // 0.2.8：长按消息的操作菜单（回复/复制/转发/删除/编辑/置顶）。
+    // 0.2.48：相册整删——长按的图属于一个相册（同 mediaAlbumId 且本对话
+    // 里不止一张）时，菜单多一行「删除整个相册」，确认后整组一起删。
     val pressed = longPressMessage
     if (pressed != null) {
+        val pressedAlbum = if (pressed.mediaAlbumId != 0L) {
+            messages.filter { it.mediaAlbumId == pressed.mediaAlbumId }
+        } else {
+            emptyList()
+        }
         MessageLongPressMenu(
             message = pressed,
             isPinned = pinned?.id == pressed.id,
@@ -2285,6 +2320,19 @@ fun ChatScreen(
             onDelete = {
                 deleteMessageTarget = pressed
                 longPressMessage = null
+            },
+            deleteAlbumLabel = if (pressedAlbum.size > 1) {
+                text.deleteAlbum + "（${pressedAlbum.size} 张）"
+            } else {
+                null
+            },
+            onDeleteAlbum = if (pressedAlbum.size > 1) {
+                {
+                    deleteAlbumTarget = pressedAlbum
+                    longPressMessage = null
+                }
+            } else {
+                null
             },
             onAiDraft = {
                 aiDraftTarget = pressed
@@ -2470,7 +2518,50 @@ fun ChatScreen(
                 photosToSend = emptyList()
                 photoCaption = ""
             },
+            // 0.2.48：发图前编辑入口（单张/多张都能逐张编辑）。
+            onEditUri = openPhotoEditor,
             text = text,
+        )
+    }
+
+    // 0.2.48：发图前编辑器——全屏页，确认后把改好的图存临时文件、
+    // 替换 photosToSend 里的原 Uri（原图不动）；取消发原图。
+    val editUri = editingPhotoUri
+    val editBitmap = editingPhotoBitmap
+    if (editUri != null && editBitmap != null) {
+        PhotoEditorScreen(
+            bitmap = editBitmap,
+            text = text,
+            onConfirm = { edited ->
+                scope.launch(Dispatchers.IO) {
+                    val file = File(
+                        context.filesDir,
+                        "edited_${System.currentTimeMillis()}_${(0..9999).random()}.jpg",
+                    )
+                    var saved: Uri? = null
+                    try {
+                        FileOutputStream(file).use { out ->
+                            edited.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                        }
+                        saved = Uri.fromFile(file)
+                    } catch (_: Exception) {
+                        file.delete()
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (saved != null) {
+                            photosToSend = photosToSend.map { if (it == editUri) saved else it }
+                        } else {
+                            Toast.makeText(context, text.sendFailed, Toast.LENGTH_SHORT).show()
+                        }
+                        editingPhotoUri = null
+                        editingPhotoBitmap = null
+                    }
+                }
+            },
+            onCancel = {
+                editingPhotoUri = null
+                editingPhotoBitmap = null
+            },
         )
     }
 
@@ -2579,6 +2670,57 @@ fun ChatScreen(
         )
     }
 
+    // 0.2.48：删除整个相册二次确认——沿用单条的框（标题带张数 +「为所有人
+    // 删除」勾选），确认后 DeleteMessages 传整组 id，一次删完。
+    val toDeleteAlbum = deleteAlbumTarget
+    if (toDeleteAlbum != null) {
+        var revokeAlbum by remember(toDeleteAlbum) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { deleteAlbumTarget = null },
+            title = { Text(String.format(text.deleteAlbumTitle, toDeleteAlbum.size)) },
+            text = {
+                Column {
+                    Text(
+                        text = "[图片] × ${toDeleteAlbum.size}",
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(
+                            checked = revokeAlbum,
+                            onCheckedChange = { revokeAlbum = it },
+                        )
+                        Text(
+                            text = "为所有人删除（撤回）",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteAlbumTarget = null
+                    scope.launch {
+                        val ok = repository.deleteMessages(
+                            chatId,
+                            toDeleteAlbum.map { it.id }.toLongArray(),
+                            revokeAlbum,
+                        )
+                        Toast.makeText(
+                            context,
+                            if (ok) "已删除" else "删除失败",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteAlbumTarget = null }) { Text("取消") }
+            },
+        )
+    }
+
     // 0.2.42：退群二次确认（LeaveChat；群主退群会被服务端拒绝，Toast 透传错误原文）。
     if (showLeaveConfirm) {
         AlertDialog(
@@ -2634,6 +2776,9 @@ private fun MessageLongPressMenu(
     onTogglePin: () -> Unit,
     onAiDraft: () -> Unit,
     onTranscribe: () -> Unit,
+    // 0.2.48：相册整删——长按的是相册里的图时传整组标签 + 回调，菜单多一行。
+    deleteAlbumLabel: String? = null,
+    onDeleteAlbum: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -2686,6 +2831,10 @@ private fun MessageLongPressMenu(
                     onClick = onTogglePin,
                 )
                 ChatMenuRow(label = "删除", danger = true, onClick = onDelete)
+                // 0.2.48：相册整删（只对相册里的图显示）。
+                if (deleteAlbumLabel != null && onDeleteAlbum != null) {
+                    ChatMenuRow(label = deleteAlbumLabel, danger = true, onClick = onDeleteAlbum)
+                }
             }
         },
         confirmButton = {},
@@ -3134,6 +3283,10 @@ private fun MessageBubble(
     voicePlaying: Boolean = false,
     voicePositionSec: Int = 0,
     onVoicePlayToggle: (() -> Unit)? = null,
+    // 0.2.48：长按回调——传给单张图的 PhotoMessageContent（图里的点按全屏
+    // 会吃掉外层气泡的长按，不传进去图上就长按不出菜单）。主列表三处传，
+    // 讨论串里不传（默认 null，那里没有菜单态，不回退）。
+    onLongPressMessage: ((ChatMessage) -> Unit)? = null,
 ) {
     val own = message.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -3219,12 +3372,19 @@ private fun MessageBubble(
                     }
                     if (message.photoFileId != 0) {
                         // 图片消息（含说明文字）由 C 的 PhotoMessageContent 全权渲染。
+                        // 0.2.48：把长按回调传进去（图上点按全屏吃手势，外层气泡
+                        // 的 combinedClickable 在图区收不到长按，不传就没菜单）。
                         PhotoMessageContent(
                             message = message,
                             client = client,
                             settings = settings,
                             photoMessages = photoMessages,
                             messageFontSize = messageFontSize,
+                            onLongPress = if (onLongPressMessage != null) {
+                                { onLongPressMessage(message) }
+                            } else {
+                                null
+                            },
                         )
                         // 图片消息：时间戳仍在气泡内右下角单独一行——图片宽度固定，
                         // 这行不撑宽气泡；只有纯文本才用 inline 时间戳。
@@ -3699,6 +3859,8 @@ private fun PhotoCaptionDialog(
     sending: Boolean,
     onSend: () -> Unit,
     onDismiss: () -> Unit,
+    // 0.2.48：发图前编辑入口（单张/多张都能逐张编辑），不传就不显示编辑按钮。
+    onEditUri: ((Uri) -> Unit)? = null,
     text: AppText,
 ) {
     val context = LocalContext.current
@@ -3731,6 +3893,17 @@ private fun PhotoCaptionDialog(
                             modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                             contentScale = ContentScale.Fit,
                         )
+                        // 0.2.48：单张图的编辑入口（马赛克/涂黑遮挡）。
+                        if (onEditUri != null && !sending) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                TextButton(onClick = { onEditUri(uris[0]) }) {
+                                    Text(text.editPhoto)
+                                }
+                            }
+                        }
                     } else {
                         PhotoLoadingPlaceholder()
                     }
@@ -3779,6 +3952,24 @@ private fun PhotoCaptionDialog(
                                         Icon(
                                             Icons.Default.Close,
                                             contentDescription = "去掉这张",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                                // 0.2.48：左上角铅笔：打开编辑器改这张。
+                                if (onEditUri != null && !sending) {
+                                    Box(
+                                        modifier = Modifier.align(Alignment.TopStart)
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                            .clickable { onEditUri(uri) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "编辑这张",
                                             tint = Color.White,
                                             modifier = Modifier.size(14.dp),
                                         )

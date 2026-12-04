@@ -66,8 +66,13 @@ import com.chan.telepilot.ui.theme.chatBodyStyle
  * 自动下载开关拦住了（省电模式 / 该网络下照片自动下载关了）显示“点按下载”，
  * 点了手动下载（绕过开关）；失败显示“图片加载失败”，点它重试。
  * 点图打开全屏看图。
+ * 0.2.48：跟 AlbumPhotoCell 同一套——点按进全屏、长按出操作菜单
+ * （combinedClickable）。之前这里是 plain .clickable，点按把手势吃掉了，
+ * 气泡外层的 combinedClickable 收不到长按：相册剩一张变回单张气泡后，
+ * 长按这张图不出菜单、没有删除入口。
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun PhotoMessageContent(
     message: ChatMessage,
     client: TdLibClient,
@@ -77,6 +82,8 @@ fun PhotoMessageContent(
     messageFontSize: Int = 19,
     /** 同一对话里的全部图片消息（0.2.7，全屏看图翻页用；空时只看当前这一张）。 */
     photoMessages: List<ChatMessage> = emptyList(),
+    /** 0.2.48：长按回调（父级 MessageBubble 传气泡的长按菜单入口）。 */
+    onLongPress: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val repository = remember(client, settings) {
@@ -128,7 +135,10 @@ fun PhotoMessageContent(
                     contentDescription = "图片",
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { fullscreen = true },
+                        .combinedClickable(
+                            onClick = { fullscreen = true },
+                            onLongClick = onLongPress,
+                        ),
                     contentScale = ContentScale.FillWidth,
                 )
                 // 图片的说明文字（caption 存在 ChatMessage.text 里）。
@@ -156,12 +166,14 @@ fun PhotoMessageContent(
         }
         blocked -> {
             // 自动下载开关拦住了：显示“点按下载”，点了手动下（绕过开关）。
+            // 0.2.48：占位块也接长按（按钮外的区域），图没出来也能出菜单删掉。
             Box(
                 modifier = modifier
                     .width(240.dp)
                     .height(120.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .combinedClickable(onClick = {}, onLongClick = onLongPress),
                 contentAlignment = Alignment.Center,
             ) {
                 Button(onClick = { manualDownload = true }) {
@@ -175,7 +187,8 @@ fun PhotoMessageContent(
                     .width(240.dp)
                     .height(120.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .combinedClickable(onClick = {}, onLongClick = onLongPress),
                 contentAlignment = Alignment.Center,
             ) {
                 Button(onClick = {
@@ -195,7 +208,8 @@ fun PhotoMessageContent(
                     .width(240.dp)
                     .height(180.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .combinedClickable(onClick = {}, onLongClick = onLongPress),
                 contentAlignment = Alignment.Center,
             ) {
                 if (currentProgress != null && currentProgress.totalBytes > 0) {
