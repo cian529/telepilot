@@ -26,6 +26,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.SettingsStore
@@ -331,29 +332,40 @@ fun MessageTextWithTranslation(
     textStyle: TextStyle = ChatBodyStyle,
     /** 链接颜色（0.2.7）：气泡里不用主题 primary（己方蓝紫底上看不清），由气泡方给。 */
     linkColor: Color = MaterialTheme.colorScheme.primary,
+    /** 0.2.50：时间戳预留宽（只占末行）：正文按气泡整宽排版，末行尾部用不换行空格留出时间戳/浏览数的位置，不再整段右缩进。 */
+    timeReserve: Dp = 0.dp,
 ) {
     val message = state.message
     val translatedTextColor = secondaryColor ?: MaterialTheme.colorScheme.onSurfaceVariant
+
+    // 0.2.15：translated 取本地 val 再判空，不用 !!（state 是 var，编译器
+    // 不知道上一行的 null 检查还成立）。
+    val translated = state.translated
+    val showTranslated = state.showTranslation && translated != null
+    // 0.2.50：末行预留——把时间戳宽度折成不换行空格，追加到最后一段可见文字的末尾（只占末行，不挤整段）。
+    // 空格宽约 0.25em；按 0.2em 偏保守估算，多留一点防时间戳压字。
+    val reserveText = if (timeReserve > 0.dp) {
+        val spaceWidth = textStyle.fontSize.value * 0.2f
+        val count = (timeReserve.value / spaceWidth).toInt().coerceAtLeast(0)
+        if (count > 0) "\u00A0".repeat(count) else ""
+    } else ""
 
     Column(modifier = modifier) {
         Text(
             // 0.2.7：正文里的裸链接可点（LinkAnnotation.Url），点开走
             // LocalUriHandler（对话页按“应用内浏览器”开关提供实现）；
             // 只有链接 span 响应点击，气泡本身没有点按，不冲突。
-            text = linkifyText(message.text, linkColor),
+            text = linkifyText(message.text + if (showTranslated) "" else reserveText, linkColor),
             style = textStyle,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        // 0.2.15：translated 取本地 val 再判空，不用 !!（state 是 var，编译器
-        // 不知道上一行的 null 检查还成立）。
-        val translated = state.translated
         if (state.showTranslation && translated != null) {
             Spacer(modifier = Modifier.height(4.dp))
             // 点译文切回只看原文（再点气泡下的“翻译”按钮可重新展开缓存的译文）。
             // 0.2.7：译文里带链接时不挂整行点击——链接点击和收回点击会抢手势，
             // 有链接的译文用气泡下的“收起译文”按钮收回。
             Text(
-                text = linkifyText(translated, linkColor),
+                text = linkifyText(translated + reserveText, linkColor),
                 style = textStyle,
                 color = translatedTextColor,
                 modifier = if (UrlRegex.containsMatchIn(translated)) {

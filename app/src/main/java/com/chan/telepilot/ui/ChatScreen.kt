@@ -3502,13 +3502,13 @@ private fun MessageBubble(
                                 } else {
                                     MaterialTheme.colorScheme.primary
                                 },
-                                modifier = Modifier.padding(
-                                    end = if (largePreview) {
-                                        0.dp
-                                    } else {
-                                        timeReserveWidth(own, message.viewCount > 0)
-                                    },
-                                ),
+                                modifier = Modifier,
+                                // 0.2.50：正文不再整段右缩进留时间戳位（那是文字不铺开的根因）；时间戳位只占末行，见 timeReserve。
+                                timeReserve = if (largePreview) {
+                                    0.dp
+                                } else {
+                                    timeReserveWidth(own, message.viewCount > 0)
+                                },
                             )
                             if (!largePreview) {
                                 Row(
