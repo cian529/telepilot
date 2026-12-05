@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import com.chan.telepilot.TelePilotApp
 import com.chan.telepilot.data.SettingsStore
 
 /**
@@ -44,9 +45,30 @@ fun openLink(context: Context, url: String, inApp: Boolean) {
 }
 
 /**
+ * 能应用内打开的 Telegram 链接（0.2.53）：邀请链接（t.me/+xxx /
+ * t.me/joinchat/xxx）、公开用户名（t.me/<用户名>）、s 预览（t.me/s/<用户名>）。
+ * t.me/c/...（私聊消息链接）等不拦截，继续走浏览器。
+ */
+private fun isOpenableTelegramLink(uri: String): Boolean {
+    val noScheme = uri.trim().removePrefix("https://").removePrefix("http://")
+    val host = noScheme.substringBefore("/", "")
+    if (host != "t.me" && host != "telegram.me" && host != "www.t.me") return false
+    val path = noScheme.substringAfter("/", "")
+        .substringBefore("?").substringBefore("#").trim('/')
+    val first = path.substringBefore("/")
+    if (first.isEmpty()) return false
+    if (first.startsWith("+") || first == "joinchat" || first == "s") return true
+    // 公开用户名：字母数字下划线（t.me/c/... 之类已排除）。
+    return first != "c" && first.all { it.isLetterOrDigit() || it == '_' }
+}
+
+/**
  * 给一块 UI 提供按“应用内浏览器”开关走的 UriHandler（0.2.7）：
  * 气泡里的链接（LinkAnnotation.Url）与预览卡片都走 LocalUriHandler，
  * 包上这一层，点链接就按开关走应用内/系统浏览器。
+ * 0.2.53：t.me / telegram.me 链接不再走浏览器，改走应用内解析
+ * （pendingLink → CheckChatInviteLink / SearchPublicChat），打开对话页、
+ * 非成员时底部显示加入栏，跟官方 Telegram 一样。
  */
 @Composable
 fun LinkUriHandlerProvider(settings: SettingsStore, content: @Composable () -> Unit) {
@@ -55,6 +77,13 @@ fun LinkUriHandlerProvider(settings: SettingsStore, content: @Composable () -> U
     val handler = remember(inAppBrowser, context) {
         object : UriHandler {
             override fun openUri(uri: String) {
+                if (isOpenableTelegramLink(uri)) {
+                    val app = context.applicationContext as? TelePilotApp
+                    if (app != null) {
+                        app.pendingLink.value = uri
+                        return
+                    }
+                }
                 openLink(context, uri, inAppBrowser)
             }
         }

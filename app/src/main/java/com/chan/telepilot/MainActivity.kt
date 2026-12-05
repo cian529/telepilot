@@ -890,6 +890,12 @@ private fun MainContent(app: TelePilotApp) {
                                 selectedTab = MainTab.Chats
                                 backStack.add(Screen.Chat(chat.id, chat.title))
                             },
+                            // 0.2.53：搜索框解析出的 t.me 链接——带邀请链接进对话页，
+                            // 非成员时底部显示加入栏（邀请链接走 JoinChatByInviteLink）。
+                            onOpenInviteLink = { chatId, title, inviteLink ->
+                                selectedTab = MainTab.Chats
+                                backStack.add(Screen.Chat(chatId, title, inviteLink = inviteLink))
+                            },
                             // 0.2.11：⋮ 菜单——切换账号进账号管理页。
                             onOpenAccounts = { backStack.add(Screen.Accounts) },
                             // 0.2.40：顶栏 AI 图标 / + 号菜单“AI 助手”都进同一个 AI 对话。

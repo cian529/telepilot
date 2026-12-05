@@ -1,5 +1,6 @@
 package com.chan.telepilot.ui
 
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -142,6 +143,87 @@ private fun ChatFilter.matches(chat: ChatItem): Boolean = when (this) {
     ChatFilter.Strangers -> (chat.type == ChatType.Private || chat.type == ChatType.Bot) && !chat.isContact
 }
 
+/** 搜索框解析出的 t.me 链接（0.2.53）：频道/群组预览，点开带加入栏。 */
+private data class LinkSearchResult(
+    val chatId: Long,
+    val title: String,
+    /** 预览副标题：邀请链接是“ N 位成员”或简介，公开用户名为空。 */
+    val subtitle: String,
+    /** 邀请链接才有（进对话页点加入时走 JoinChatByInviteLink）；公开用户名为 null。 */
+    val inviteLink: String?,
+    val isChannel: Boolean,
+    val type: ChatType,
+)
+
+/**
+ * 搜索框里是不是 t.me / telegram.me 链接，返回可解析的完整链接，否则 null。
+ * 收：https://t.me/+xxx、t.me/+xxx、t.me/joinchat/xxx、t.me/<用户名>、
+ * t.me/s/<用户名>（带不带 https:// 都行，末尾 ?# 参数去掉）。
+ */
+private fun extractTelegramLink(query: String): String? {
+    val noScheme = query.trim().removePrefix("https://").removePrefix("http://")
+    val host = noScheme.substringBefore("/", "")
+    if (host != "t.me" && host != "telegram.me" && host != "www.t.me") return null
+    val path = noScheme.substringAfter("/", "")
+        .substringBefore("?").substringBefore("#").trim('/')
+    if (path.isEmpty()) return null
+    val first = path.substringBefore("/")
+    if (first.isEmpty()) return null
+    return "https://t.me/$path"
+}
+
+/**
+ * 解析搜索框里的 t.me 链接（0.2.53）：邀请链接走 CheckChatInviteLink，
+ * 公开用户名走 SearchPublicChat；解不开返回 null。TDLib 口径 javap 核过
+ * 1.8.71：CheckChatInviteLink(inviteLink) / ChatInviteLinkInfo{chatId,
+ * title, memberCount, description, type} / SearchPublicChat(username)。
+ */
+private suspend fun resolveTelegramLink(
+    repository: ChatRepository,
+    link: String,
+): LinkSearchResult? {
+    val uri = Uri.parse(link)
+    val segments = (uri.path ?: "").trim('/').split("/").filter { it.isNotEmpty() }
+    if (segments.isEmpty()) return null
+    val first = segments[0]
+    return if (first.startsWith("+") || first == "joinchat") {
+        val info = repository.checkInviteLink(link) ?: return null
+        if (info.chatId == 0L) return null
+        val subtitle = when {
+            info.memberCount > 0 -> "${info.memberCount} 位成员"
+            !info.description.isNullOrBlank() -> info.description ?: ""
+            else -> ""
+        }
+        val isChannel = info.type is TdApi.InviteLinkChatTypeChannel
+        LinkSearchResult(
+            chatId = info.chatId,
+            title = info.title ?: "",
+            subtitle = subtitle,
+            inviteLink = link,
+            isChannel = isChannel,
+            type = if (isChannel) ChatType.Channel else ChatType.Group,
+        )
+    } else {
+        val username = if (first == "s" && segments.size > 1) segments[1] else first
+        val chat = repository.searchPublicChat(username) ?: return null
+        val type = when (val chatType = chat.type) {
+            is TdApi.ChatTypeSupergroup ->
+                if (chatType.isChannel) ChatType.Channel else ChatType.Group
+            is TdApi.ChatTypeBasicGroup -> ChatType.Group
+            is TdApi.ChatTypePrivate -> ChatType.Private
+            else -> ChatType.Unknown
+        }
+        LinkSearchResult(
+            chatId = chat.id,
+            title = chat.title ?: username,
+            subtitle = "",
+            inviteLink = null,
+            isChannel = type == ChatType.Channel,
+            type = type,
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatListScreen(
@@ -155,6 +237,9 @@ fun ChatListScreen(
     // 0.2.40：搜索 + AI 二合一——搜索框里“问 AI：<输入>”那行点的回调，
     // 打开 AI 助手对话并把这句作为第一条消息发给 AI。
     onAskAi: (String) -> Unit = {},
+    // 0.2.53：搜索框解析出的 t.me 链接结果——点开带邀请链接进对话页
+    // （非成员时底部显示加入栏，点加入走 JoinChatByInviteLink）。
+    onOpenInviteLink: (chatId: Long, title: String, inviteLink: String?) -> Unit = { _, _, _ -> },
 ) {
     val repository = remember(client) { ChatRepository(client) }
     DisposableEffect(repository) { onDispose { repository.close() } }
@@ -199,14 +284,26 @@ fun ChatListScreen(
     }
     // 全局搜索结果（SearchChats + SearchPublicChats，防抖 300ms）。
     var globalResults by remember { mutableStateOf<List<ChatItem>?>(null) }
+    // 0.2.53：搜索框里的 t.me 链接解析结果（邀请链接 / 公开用户名）。
+    // 私密频道没有公开用户名，普通全局搜索永远搜不到，只能走这条路。
+    var linkResult by remember { mutableStateOf<LinkSearchResult?>(null) }
     LaunchedEffect(query) {
         val q = query.trim()
         if (q.isEmpty()) {
             globalResults = null
+            linkResult = null
             return@LaunchedEffect
         }
         delay(300)
-        globalResults = repository.searchChatsGlobal(q)
+        val link = extractTelegramLink(q)
+        if (link != null) {
+            // 是链接就只解析链接，不跑普通全局搜索（免得多余结果干扰）。
+            linkResult = resolveTelegramLink(repository, link)
+            globalResults = emptyList()
+        } else {
+            linkResult = null
+            globalResults = repository.searchChatsGlobal(q)
+        }
     }
 
     // 0.2.5：聊天文件夹 chips（UpdateChatFolders 推来的列表）。
@@ -678,6 +775,35 @@ fun ChatListScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            // 0.2.53：搜索框解析出的 t.me 链接（频道/群组预览），在全局搜索上面。
+            // 点开进对话页，非成员时底部显示加入栏（邀请链接走 JoinChatByInviteLink）。
+            val link = linkResult
+            if (query.trim().isNotEmpty() && link != null) {
+                Text(
+                    text = "链接",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                ChatRow(
+                    chat = ChatItem(
+                        id = link.chatId,
+                        title = link.title,
+                        lastMessageText = link.subtitle,
+                        lastMessageTime = 0L,
+                        unreadCount = 0,
+                        avatarFileId = 0,
+                        isChannel = link.isChannel,
+                        type = link.type,
+                    ),
+                    repository = repository,
+                    showUnreadBadge = showUnreadBadge,
+                    previewLines = previewLines,
+                    text = text,
+                    onClick = { onOpenInviteLink(link.chatId, link.title, link.inviteLink) },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
             }
             // 0.2.8：全局搜索结果（搜标题 + 公开用户名），在本地结果上面。
             val global = globalResults
