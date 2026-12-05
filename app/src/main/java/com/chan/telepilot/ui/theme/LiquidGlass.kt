@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
+import com.chan.telepilot.diagnostics.CrashLogger
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -60,6 +61,16 @@ import dev.chrisbanes.haze.hazeChild
  * - 折射目前只在 FAB 与聊天顶栏（壁纸是照片、有纹理）上看得出来；渐变底上
  *   折射本身就没东西可扭。FAB 是最能看出 Liquid Glass 效果的地方（列表
  *   从它下面滑过，又有头像/文字纹理可折射）。
+ *
+ * 0.2.57 闪退根因（红米 K70 真机：开关一开就闪退，已定位、已修）：
+ * Haze 1.1.0 的 HazeChildNode.drawEffectWithGraphicsLayer() 里有
+ * require(bg.isSpecified) { "backgroundColor not specified..." }，bg 从
+ * scope → style → LocalHazeStyle 依次取；0.2.56 给 HazeStyle 传了
+ * backgroundColor = Color.Unspecified，开关一开（blurEnabled=true）走到
+ * 模糊绘制就直接抛 IllegalArgumentException。修法：底色给已指定的不透明色
+ *（深色 SolidSurface、浅色白），它只画在模糊内容下面再叠 tint，玻璃观感不变。
+ * 另外 0.2.57 把 AGSL 折射与弹窗窗口模糊也都包了 try/catch——开玻璃失败只
+ * 降级（留模糊+高光或半透明底），绝不能再闪退；关键步骤记 CrashLogger 诊断日志。
  */
 object LiquidGlassColors {
     /** 玻璃主色：CianGram 钢蓝。 */
@@ -141,15 +152,24 @@ private fun rememberRefractionShader(): RuntimeShader? {
     return remember {
         try {
             RuntimeShader(REFRACTION_AGSL)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // 0.2.57：着色器在真机 GPU 上编译失败也只跳过折射；记一笔，方便定位。
+            CrashLogger.log("LiquidGlass shader compile failed: ${e.message}")
             null
         }
     }
 }
 
+// 0.2.57：backgroundColor 必须给一个已指定的不透明色——这是 0.2.56 闪退的根因。
+// Haze 1.1.0 的 HazeChildNode.drawEffectWithGraphicsLayer() 里有
+// require(bg.isSpecified) { "backgroundColor not specified..." }，bg 从 scope →
+// style → LocalHazeStyle 依次取；0.2.56 传 Color.Unspecified，开关一开
+//（blurEnabled=true）走到模糊绘制就直接抛 IllegalArgumentException。
+// 这层底色画在模糊内容下面（再叠 tint），深色用 SolidSurface、浅色用白，
+// 玻璃观感不变。千万别再传 Unspecified。
 private fun liquidGlassHazeStyle(isDark: Boolean, blurRadius: Dp): HazeStyle =
     HazeStyle(
-        backgroundColor = Color.Unspecified,
+        backgroundColor = if (isDark) TelePilotColors.SolidSurface else Color.White,
         tint = HazeTint(LiquidGlassColors.hazeTint(isDark)),
         blurRadius = blurRadius,
         noiseFactor = 0.08f,
@@ -193,6 +213,21 @@ fun LiquidGlassBox(
     // 注意：hazeChild 的 block receiver 也有 blurEnabled 属性，直接写
     // blurEnabled = blurEnabled 会变成自赋值；先取出来再传。
     val wantBlur = blurEnabled
+    // 0.2.57：折射一旦在真机上抛过一次就永久停用（只留模糊+高光）。
+    // createRuntimeShaderEffect 是在 graphicsLayer 的绘制闭包里调的，构造时
+    // 编译通过不等于驱动层建 effect 也通过；这里的 try/catch 是第二道防线，
+    // 失败只降级、绝不闪退。booleanArrayOf 是普通 remembered 对象，不触发重组。
+    val refractionBroken = remember { booleanArrayOf(false) }
+    // 0.2.57：诊断日志（每个玻璃面只记一次）——下次再闪退，诊断页能看到当时
+    // 是哪个环节出的事（api 级别、模糊开没开、着色器有没有）。
+    val logged = remember { booleanArrayOf(false) }
+    if (!logged[0]) {
+        logged[0] = true
+        CrashLogger.log(
+            "LiquidGlass on: api=${Build.VERSION.SDK_INT} blur=$wantBlur " +
+                "shader=${shader != null} radius=$blurRadius",
+        )
+    }
     Box(modifier = modifier.clip(shape)) {
         // 1) 背景层：Haze 模糊 + AGSL 折射（无子项，只扭曲背景）
         Box(
@@ -201,13 +236,26 @@ fun LiquidGlassBox(
                 .then(
                     if (shader != null && refractionStrength > 0f) {
                         Modifier.graphicsLayer {
-                            shader.setFloatUniform("size", size.width, size.height)
-                            shader.setFloatUniform("strength", refractionStrength)
-                            renderEffect =
-                                android.graphics.RenderEffect.createRuntimeShaderEffect(
-                                    shader,
-                                    "composable",
-                                ).asComposeRenderEffect()
+                            if (refractionBroken[0]) {
+                                renderEffect = null
+                            } else {
+                                try {
+                                    shader.setFloatUniform("size", size.width, size.height)
+                                    shader.setFloatUniform("strength", refractionStrength)
+                                    renderEffect =
+                                        android.graphics.RenderEffect.createRuntimeShaderEffect(
+                                            shader,
+                                            "composable",
+                                        ).asComposeRenderEffect()
+                                } catch (e: Exception) {
+                                    // 0.2.57：驱动层建 effect 失败——停用折射，只留模糊+高光。
+                                    refractionBroken[0] = true
+                                    renderEffect = null
+                                    CrashLogger.log(
+                                        "LiquidGlass refraction effect failed, disabled: ${e.message}",
+                                    )
+                                }
+                            }
                         }
                     } else {
                         Modifier
@@ -263,12 +311,18 @@ fun Modifier.liquidGlassRow(
 fun DialogBlurBehindEffect(blurRadius: Int = 48) {
     val view = LocalView.current
     SideEffect {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-            window.addFlags(FLAG_BLUR_BEHIND)
-            val attrs = window.attributes
-            attrs.blurBehindRadius = blurRadius
-            window.attributes = attrs
+        // 0.2.57：窗口属性操作包一层 try/catch——个别 ROM 上 attributes 赋值
+        // 可能抛，失败只跳过窗口模糊、绝不能闪退。
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+                window.addFlags(FLAG_BLUR_BEHIND)
+                val attrs = window.attributes
+                attrs.blurBehindRadius = blurRadius
+                window.attributes = attrs
+            }
+        } catch (e: Exception) {
+            CrashLogger.log("LiquidGlass dialog blur failed: ${e.message}")
         }
     }
 }
