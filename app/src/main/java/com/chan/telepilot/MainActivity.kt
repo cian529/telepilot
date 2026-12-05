@@ -310,7 +310,7 @@ class MainActivity : ComponentActivity() {
     private fun handleNotificationIntent(intent: Intent?) {
         val chatId = intent?.getLongExtra(NotificationHelper.EXTRA_OPEN_CHAT_ID, 0L) ?: 0L
         if (chatId == 0L) return
-        val title = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_CHAT_TITLE) ?: ""
+        val title = intent?.getStringExtra(NotificationHelper.EXTRA_OPEN_CHAT_TITLE) ?: ""
         val app = application as TelePilotApp
         app.pendingOpenChat.value = chatId to title
     }
