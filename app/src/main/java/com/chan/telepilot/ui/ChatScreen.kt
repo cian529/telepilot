@@ -166,8 +166,8 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
-import com.chan.telepilot.tdlib.MemberRole
-import com.chan.telepilot.tdlib.SupergroupMember
+import com.chan.telepilot.tdlib.ChatRepository.MemberRole
+import com.chan.telepilot.tdlib.ChatRepository.SupergroupMember
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.ui.theme.BubbleColors
@@ -5689,6 +5689,7 @@ private fun ChannelInfoScreen(
  * 0.2.54：频道 / 群组成员列表（GetSupergroupMembers 分页，50 条一页，滑到底自动加载）。
  * 只显示 TDLib 返回的成员；身份按 status 显示创建者 / 管理员 / 订阅者（群组叫“成员”）。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SubscribersScreen(
     item: ChatItem,
