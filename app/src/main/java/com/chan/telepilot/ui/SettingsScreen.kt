@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,8 +56,10 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibManager
 import com.chan.telepilot.tdlib.Translator
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.SectionLabelStyle
 import com.chan.telepilot.ui.theme.appBackground
+import dev.chrisbanes.haze.haze
 
 /**
  * 设置页（0.2.5，官方 Telegram 样式 + 9 项全真功能）。
@@ -116,6 +119,8 @@ fun SettingsScreen(
     val activeId by manager.activeAccountId.collectAsState()
     val account = accounts.firstOrNull { it.id == activeId } ?: accounts.firstOrNull()
     val text = rememberAppText(settings)
+    // 0.2.61：本页的玻璃状态（hooks，子页早退分支之前无条件调用）。
+    val glass = rememberSettingsGlass(settings)
 
     // 账号头数据：loadMe 取名字/电话/@用户名/头像，GetUserFullInfo 取简介。
     val profileRepository = remember(client) { client?.let { ChatRepository(it) } }
@@ -151,10 +156,12 @@ fun SettingsScreen(
             SettingsSubPage.NameColor -> NameColorPage(
                 manager = manager,
                 client = client,
+                settings = settings,
                 onBack = { subPage = SettingsSubPage.ChatSettings },
             )
             SettingsSubPage.Stickers -> StickerSetsPage(
                 client = client,
+                settings = settings,
                 onBack = { subPage = SettingsSubPage.ChatSettings },
             )
             SettingsSubPage.Privacy -> PrivacyPage(
@@ -167,10 +174,12 @@ fun SettingsScreen(
             )
             SettingsSubPage.TwoStep -> TwoStepVerificationPage(
                 client = client,
+                settings = settings,
                 onBack = { subPage = SettingsSubPage.Privacy },
             )
             SettingsSubPage.Blocked -> BlockedUsersPage(
                 client = client,
+                settings = settings,
                 onBack = { subPage = SettingsSubPage.Privacy },
             )
             SettingsSubPage.Devices -> DevicesPage(
@@ -191,10 +200,12 @@ fun SettingsScreen(
             )
             SettingsSubPage.Proxy -> ProxyPage(
                 client = client,
+                settings = settings,
                 onBack = { subPage = SettingsSubPage.Storage },
             )
             SettingsSubPage.Folders -> FoldersPage(
                 client = client,
+                settings = settings,
                 onBack = { subPage = null },
             )
             SettingsSubPage.PowerSaver -> PowerSaverPage(
@@ -210,9 +221,11 @@ fun SettingsScreen(
                 onBack = { subPage = null },
             )
             SettingsSubPage.About -> AboutPage(
+                settings = settings,
                 onBack = { subPage = null },
             )
             SettingsSubPage.Diagnostics -> DiagnosticsPage(
+                settings = settings,
                 onBack = { subPage = null },
             )
         }
@@ -246,37 +259,51 @@ fun SettingsScreen(
         else -> "跟随系统"
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .appBackground()
-            .statusBarsPadding(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = text.back,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Text(
-                text = text.settings,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+    // 0.2.61：主设置页也铺玻璃——顶栏变通宽玻璃带、滚动内容是模糊源、
+    // 账号卡与两个 SettingsGroup（分组卡片自动变玻璃，见 SettingsGroup）。
+    // 关着时：顶栏 LiquidGlassBox 只剩透明 Box、滚动列不挂 haze、账号卡
+    // Surface 恢复原底色，全部与原来一模一样。
+    CompositionLocalProvider(LocalSettingsGlass provides glass) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .appBackground()
+                .statusBarsPadding(),
         ) {
+            LiquidGlassBox(
+                hazeState = glass.hazeState,
+                enabled = glass.enabled,
+                blurEnabled = !glass.powerSaver,
+                shape = RoundedCornerShape(0.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = text.back,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Text(
+                        text = text.settings,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .then(if (glass.enabled) Modifier.haze(glass.hazeState) else Modifier)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
             // 账号卡：头像 + 名字 + 电话 + @用户名 + 简介，点进账号页（可改资料）。
             Text(
                 text = text.account,
@@ -284,18 +311,28 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(8.dp))
+            // 0.2.61：账号卡变玻璃——Surface 只留透明壳（关着时恢复原底色），
+            // 玻璃层在里面；关着时 LiquidGlassBox 只剩透明 Box，布局与原来一样。
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                color = if (glass.enabled) Color.Transparent
+                else MaterialTheme.colorScheme.surfaceContainer,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { subPage = SettingsSubPage.Account }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                LiquidGlassBox(
+                    hazeState = glass.hazeState,
+                    enabled = glass.enabled,
+                    blurEnabled = !glass.powerSaver,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { subPage = SettingsSubPage.Account }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                     if (profileRepository != null && avatarChat != null) {
                         AvatarImage(
                             chat = avatarChat,
@@ -344,6 +381,7 @@ fun SettingsScreen(
                         contentDescription = text.account,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    }
                 }
             }
 
@@ -458,6 +496,7 @@ fun SettingsScreen(
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(modifier = Modifier.height(24.dp))
+        }
         }
     }
 }

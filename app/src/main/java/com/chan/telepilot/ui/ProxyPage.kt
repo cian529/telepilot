@@ -31,6 +31,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.ProxyItem
+import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import kotlinx.coroutines.launch
@@ -43,6 +46,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProxyPage(
     client: TdLibClient?,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val repository = remember(client) { client?.let { ChatRepository(it) } }
@@ -60,6 +64,9 @@ fun ProxyPage(
 
     LaunchedEffect(repository) { reload() }
 
+    // 0.2.61：玻璃壳用的状态（分组卡片 + 弹窗自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "代理设置", onBack = onBack) {
         if (repository == null) {
             Text(
@@ -175,8 +182,12 @@ fun ProxyPage(
     if (toDelete != null) {
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("删除代理？") },
-            text = { Text("删除 ${toDelete.server}:${toDelete.port}？") },
+            text = {
+                if (glass.enabled) DialogBlurBehindEffect()
+                Text("删除 ${toDelete.server}:${toDelete.port}？")
+            },
             confirmButton = {
                 Button(onClick = {
                     pendingDelete = null
@@ -193,6 +204,7 @@ fun ProxyPage(
             },
         )
     }
+    }
 }
 
 @Composable
@@ -204,6 +216,8 @@ private fun AddProxyDialog(
         enable: Boolean, comment: String,
     ) -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     var server by remember { mutableStateOf("") }
     var portText by remember { mutableStateOf("") }
     var type by remember { mutableStateOf("socks5") }
@@ -216,8 +230,10 @@ private fun AddProxyDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("添加代理") },
         text = {
+            if (glass.enabled) DialogBlurBehindEffect()
             Column {
                 OutlinedTextField(
                     value = server,

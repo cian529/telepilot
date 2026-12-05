@@ -886,6 +886,7 @@ private fun MainContent(app: TelePilotApp) {
             )
             "accounts" -> AccountsScreen(
                 manager = manager,
+                settings = settings,
                 onBack = { backStack.removeLast() },
                 onAddAccount = onAddAccount,
             )
@@ -901,6 +902,7 @@ private fun MainContent(app: TelePilotApp) {
             // 新账号的屏由它的 authState 派生：已登录回主页，未登录进登录页）。
             "loginAccounts" -> AccountsScreen(
                 manager = manager,
+                settings = settings,
                 onBack = { showLoginAccounts = false },
                 onAddAccount = onAddAccount,
             )
@@ -911,6 +913,7 @@ private fun MainContent(app: TelePilotApp) {
                     ShareTargetScreen(
                         chats = navChats,
                         repository = navRepository,
+                        settings = settings,
                         pendingShare = share,
                         onPick = { chatId ->
                             shareScope.launch {
@@ -983,6 +986,7 @@ private fun MainContent(app: TelePilotApp) {
                         )
                         MainTab.Contacts -> ContactsScreen(
                             client = client,
+                            settings = settings,
                             onOpenChat = { chat ->
                                 selectedTab = MainTab.Chats
                                 backStack.add(Screen.Chat(chat.id, chat.title))
@@ -1003,6 +1007,7 @@ private fun MainContent(app: TelePilotApp) {
                         )
                         MainTab.Profile -> ProfileScreen(
                             manager = manager,
+                            settings = settings,
                             // 0.2.8：编辑信息直进设置 → 账号页；设置进设置 tab。
                             onOpenAccountEdit = {
                                 backStack.add(Screen.Settings(SettingsSubPage.Account))
@@ -1016,14 +1021,17 @@ private fun MainContent(app: TelePilotApp) {
             "login" -> when (target.loginKind) {
                 "code" -> LoginCodeScreen(
                     client = client,
+                    settings = settings,
                     onBack = { loginOverride = Screen.LoginPhone },
                 )
                 "password" -> LoginPasswordScreen(
                     client = client,
+                    settings = settings,
                     onBack = { loginOverride = Screen.LoginCode },
                 )
                 else -> LoginPhoneScreen(
                     client = client,
+                    settings = settings,
                     onPhoneSent = { loginOverride = null },
                     // 0.2.18：登录页回退——有已登录账号可回才给返回键（回旧账号，
                     // 删掉这个没登上的空账号）；有其他账号才给“切换账号”入口。

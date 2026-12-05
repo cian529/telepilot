@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,15 +42,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.chan.telepilot.data.AuthState
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.appBackground
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
+import dev.chrisbanes.haze.HazeState
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * 登录三屏：手机号 → 验证码 → 两步验证密码。
@@ -57,6 +66,54 @@ import java.util.Locale
  * （错误来自 client.authState 里的 AuthState.Error）。
  * 导航由 MainActivity 按 authState 决定，这里只负责发请求与展示。
  */
+
+// 0.2.61：登录三屏共用的玻璃开关。settings 由调用方（MainActivity）传下来，
+// 没传时玻璃全关、登录页与原来一模一样（输入框/按钮/流程一个都不动）。
+private data class LoginGlassState(
+    val liquidGlass: Boolean,
+    val powerSaver: Boolean,
+    val isDark: Boolean,
+    val hazeState: HazeState,
+)
+
+@Composable
+private fun rememberLoginGlassState(settings: SettingsStore?): LoginGlassState {
+    val liquidGlass by (settings?.liquidGlassEnabled ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val powerSaver by (settings?.powerSaver ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val hazeState = remember { HazeState() }
+    return LoginGlassState(liquidGlass, powerSaver, isDark, hazeState)
+}
+
+/** 玻璃输入框的描边色：开着时描边透明（玻璃胶囊自己带高光边）、关着时默认描边。 */
+@Composable
+private fun loginFieldColors(liquidGlass: Boolean) = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = if (liquidGlass) Color.Transparent
+    else MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = if (liquidGlass) Color.Transparent
+    else MaterialTheme.colorScheme.outline,
+    focusedContainerColor = Color.Transparent,
+    unfocusedContainerColor = Color.Transparent,
+)
+
+/** 玻璃输入框：开着时包 LiquidGlassBox 胶囊、描边透明；关着时只剩普通输入框。 */
+@Composable
+private fun LoginGlassField(
+    glass: LoginGlassState,
+    content: @Composable () -> Unit,
+) {
+    LiquidGlassBox(
+        hazeState = glass.hazeState,
+        enabled = glass.liquidGlass,
+        blurEnabled = !glass.powerSaver,
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        content()
+    }
+}
 
 /** 手机号屏：国家/地区选择 + 手机号输入 + 发送。发完调 onPhoneSent（清掉返回覆盖）。
  * 0.2.18：区号不再是 +86/+1 两个固定 chip，改成国家行点开完整国家列表
@@ -70,8 +127,11 @@ fun LoginPhoneScreen(
     onPhoneSent: () -> Unit,
     onCancel: (() -> Unit)? = null,
     onSwitchAccounts: (() -> Unit)? = null,
+    // 0.2.61：玻璃开关由调用方（MainActivity）把 SettingsStore 传下来；没传时全关。
+    settings: SettingsStore? = null,
 ) {
     val context = LocalContext.current
+    val glass = rememberLoginGlassState(settings)
     var country by remember { mutableStateOf(defaultCountry(context)) }
     var showCountryPicker by remember { mutableStateOf(false) }
     var phone by remember { mutableStateOf("") }
@@ -95,6 +155,7 @@ fun LoginPhoneScreen(
         subtitle = "输入手机号，Telegram 会把验证码发到该号码",
         onCancel = onCancel,
         onSwitchAccounts = onSwitchAccounts,
+        glass = glass,
     ) {
         Text(
             text = "国家/地区",
@@ -102,51 +163,69 @@ fun LoginPhoneScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(4.dp),
-                )
-                .clickable { showCountryPicker = true }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 0.2.61：国家行变玻璃胶囊（开着时包 LiquidGlassBox、描边去掉；
+        // 关着时描边与原来一样）。
+        LiquidGlassBox(
+            hazeState = glass.hazeState,
+            enabled = glass.liquidGlass,
+            blurEnabled = !glass.powerSaver,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(
-                text = flagEmoji(country.iso),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Spacer(modifier = Modifier.size(12.dp))
-            Text(
-                text = country.displayName(),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = country.dialCode,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.size(8.dp))
-            Icon(
-                imageVector = Icons.Default.ArrowDropDown,
-                contentDescription = "选择国家/地区",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (glass.liquidGlass) Modifier
+                        else Modifier.border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outline,
+                            shape = RoundedCornerShape(4.dp),
+                        ),
+                    )
+                    .clickable { showCountryPicker = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = flagEmoji(country.iso),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(modifier = Modifier.size(12.dp))
+                Text(
+                    text = country.displayName(),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = country.dialCode,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = "选择国家/地区",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Spacer(modifier = Modifier.height(16.dp))
-        OutlinedTextField(
-            value = phone,
-            onValueChange = { phone = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("手机号") },
-            placeholder = { Text(if (country.dialCode == "+86") "13800000000" else "4155550000") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-        )
+        // 0.2.61：手机号输入框变玻璃胶囊（开着时包 LoginGlassField、描边透明；
+        // 关着时只剩普通 OutlinedTextField，输入逻辑一个字不动）。
+        LoginGlassField(glass = glass) {
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("手机号") },
+                placeholder = { Text(if (country.dialCode == "+86") "13800000000" else "4155550000") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                colors = loginFieldColors(glass.liquidGlass),
+            )
+        }
         Spacer(modifier = Modifier.height(16.dp))
         Button(
             onClick = {
@@ -188,6 +267,9 @@ fun LoginPhoneScreen(
                 showCountryPicker = false
             },
             onDismiss = { showCountryPicker = false },
+            // 0.2.61：国家选择弹窗铺玻璃（容器半透明 + 窗口背后模糊，只在开关开着时）。
+            liquidGlass = glass.liquidGlass,
+            isDark = glass.isDark,
         )
     }
 }
@@ -198,6 +280,9 @@ private fun CountryPickerDialog(
     current: CountryInfo,
     onPick: (CountryInfo) -> Unit,
     onDismiss: () -> Unit,
+    // 0.2.61：玻璃开关 + 深浅（LoginPhoneScreen 传下来；默认关）。
+    liquidGlass: Boolean = false,
+    isDark: Boolean = true,
 ) {
     var query by remember { mutableStateOf("") }
     val isZh = Locale.getDefault().language == "zh"
@@ -216,9 +301,13 @@ private fun CountryPickerDialog(
         }
     }
     Dialog(onDismissRequest = onDismiss) {
+        if (liquidGlass) DialogBlurBehindEffect()
+        // 对话框内没有滚动内容，搜索框的玻璃只走 fallbackTint 半透明底。
+        val dialogHazeState = remember { HazeState() }
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = if (liquidGlass) glassDialogContainerColor(isDark)
+            else MaterialTheme.colorScheme.surface,
         ) {
             Column(
                 modifier = Modifier
@@ -232,20 +321,31 @@ private fun CountryPickerDialog(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
+                // 0.2.61：搜索框变玻璃胶囊（开着时包 LiquidGlassBox、描边透明；
+                // 关着时只剩普通 OutlinedTextField）。
+                LiquidGlassBox(
+                    hazeState = dialogHazeState,
+                    enabled = liquidGlass,
+                    blurEnabled = true,
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("搜索") },
-                    placeholder = { Text("国家名或区号，如 中国 / +86") },
-                    singleLine = true,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "搜索",
-                        )
-                    },
-                )
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("搜索") },
+                        placeholder = { Text("国家名或区号，如 中国 / +86") },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "搜索",
+                            )
+                        },
+                        colors = loginFieldColors(liquidGlass),
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     items(filtered, key = { it.iso }) { c ->
@@ -304,7 +404,13 @@ private fun CountryInfo.displayName(): String =
 
 /** 验证码屏：Telegram 登录验证码是 5 位数字（个别情况 6 位）。 */
 @Composable
-fun LoginCodeScreen(client: TdLibClient, onBack: () -> Unit) {
+fun LoginCodeScreen(
+    client: TdLibClient,
+    onBack: () -> Unit,
+    // 0.2.61：玻璃开关由调用方（MainActivity）把 SettingsStore 传下来；没传时全关。
+    settings: SettingsStore? = null,
+) {
+    val glass = rememberLoginGlassState(settings)
     var code by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -323,16 +429,22 @@ fun LoginCodeScreen(client: TdLibClient, onBack: () -> Unit) {
     LoginScaffold(
         title = "输入验证码",
         subtitle = "验证码已发送，请查看 Telegram 或短信",
+        glass = glass,
     ) {
-        OutlinedTextField(
-            value = code,
-            onValueChange = { if (it.length <= 6 && it.all { c -> c.isDigit() }) code = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("验证码") },
-            placeholder = { Text("12345") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        )
+        // 0.2.61：验证码输入框变玻璃胶囊（开着时包 LoginGlassField、描边透明；
+        // 关着时只剩普通 OutlinedTextField，输入校验一个字不动）。
+        LoginGlassField(glass = glass) {
+            OutlinedTextField(
+                value = code,
+                onValueChange = { if (it.length <= 6 && it.all { c -> c.isDigit() }) code = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("验证码") },
+                placeholder = { Text("12345") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                colors = loginFieldColors(glass.liquidGlass),
+            )
+        }
         Spacer(modifier = Modifier.height(16.dp))
         Button(
             onClick = {
@@ -366,7 +478,13 @@ fun LoginCodeScreen(client: TdLibClient, onBack: () -> Unit) {
 
 /** 两步验证密码屏。 */
 @Composable
-fun LoginPasswordScreen(client: TdLibClient, onBack: () -> Unit) {
+fun LoginPasswordScreen(
+    client: TdLibClient,
+    onBack: () -> Unit,
+    // 0.2.61：玻璃开关由调用方（MainActivity）把 SettingsStore 传下来；没传时全关。
+    settings: SettingsStore? = null,
+) {
+    val glass = rememberLoginGlassState(settings)
     var password by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -384,16 +502,22 @@ fun LoginPasswordScreen(client: TdLibClient, onBack: () -> Unit) {
     LoginScaffold(
         title = "两步验证",
         subtitle = "该账号开启了两步验证，请输入密码",
+        glass = glass,
     ) {
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("两步验证密码") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        )
+        // 0.2.61：密码输入框变玻璃胶囊（开着时包 LoginGlassField、描边透明；
+        // 关着时只剩普通 OutlinedTextField，密码遮罩与输入逻辑不动）。
+        LoginGlassField(glass = glass) {
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("两步验证密码") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                colors = loginFieldColors(glass.liquidGlass),
+            )
+        }
         Spacer(modifier = Modifier.height(16.dp))
         Button(
             onClick = {
@@ -431,6 +555,8 @@ private fun LoginScaffold(
     subtitle: String,
     onCancel: (() -> Unit)? = null,
     onSwitchAccounts: (() -> Unit)? = null,
+    // 0.2.61：玻璃状态（三个登录屏传下来）；顶栏操作行变玻璃胶囊。
+    glass: LoginGlassState,
     content: @Composable () -> Unit,
 ) {
     Column(
@@ -443,24 +569,42 @@ private fun LoginScaffold(
         // 0.2.18：登录页顶栏操作——有可回的账号时才出现返回键（回旧账号），
         // 有其他账号时才出现“切换账号”（打开账号列表任选）；首登时两者
         // 都没有，系统返回直接退出应用（不再是无路可走的死页）。
+        // 0.2.61：开玻璃时操作行变通栏胶囊（56dp 高、28dp 圆角；关着时
+        // LiquidGlassBox 只剩普通 Box，里面的 Row 与原来一模一样）。
         if (onCancel != null || onSwitchAccounts != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+            LiquidGlassBox(
+                hazeState = glass.hazeState,
+                enabled = glass.liquidGlass,
+                blurEnabled = !glass.powerSaver,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .then(
+                        if (glass.liquidGlass) Modifier.padding(vertical = 8.dp)
+                        else Modifier,
+                    ),
             ) {
-                if (onCancel != null) {
-                    IconButton(onClick = onCancel) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .then(
+                            if (glass.liquidGlass) Modifier.height(56.dp).padding(horizontal = 8.dp)
+                            else Modifier,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onCancel != null) {
+                        IconButton(onClick = onCancel) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "返回",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                if (onSwitchAccounts != null) {
-                    TextButton(onClick = onSwitchAccounts) {
-                        Text("切换账号")
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (onSwitchAccounts != null) {
+                        TextButton(onClick = onSwitchAccounts) {
+                            Text("切换账号")
+                        }
                     }
                 }
             }

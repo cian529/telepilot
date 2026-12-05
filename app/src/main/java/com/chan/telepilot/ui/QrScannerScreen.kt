@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +47,11 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.appBackground
+import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * 扫码加设备（0.2.8，设备页 → 扫码连桌面版/网页版）。
@@ -58,9 +64,19 @@ import com.chan.telepilot.ui.theme.appBackground
 fun QrScannerScreen(
     onResult: (String) -> Unit,
     onBack: () -> Unit,
+    // 0.2.61：玻璃开关由调用方（DevicesPage）把 SettingsStore 传下来；
+    // 没传时玻璃全关、界面与原来一模一样。
+    settings: SettingsStore? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    // 0.2.61：Liquid Glass——顶栏变玻璃胶囊。相机预览是 SurfaceView，
+    // Haze 采不到它，底栏提示文字不铺玻璃，只铺顶栏（走 fallbackTint 半透明底）。
+    val liquidGlass by (settings?.liquidGlassEnabled ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val powerSaver by (settings?.powerSaver ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val hazeState = remember { HazeState() }
     var hasPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -86,22 +102,40 @@ fun QrScannerScreen(
     Column(
         modifier = Modifier.fillMaxSize().appBackground().statusBarsPadding(),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 0.2.61：顶栏变玻璃胶囊（56dp 高、28dp 圆角、左右各 12dp 边距，
+        // 与主页顶栏胶囊同款）；关着时 LiquidGlassBox 只剩普通 Box，Row 与原来一样。
+        LiquidGlassBox(
+            hazeState = hazeState,
+            enabled = liquidGlass,
+            blurEnabled = !powerSaver,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth()
+                .then(
+                    if (liquidGlass) Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    else Modifier,
+                ),
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .then(
+                        if (liquidGlass) Modifier.height(56.dp).padding(horizontal = 8.dp)
+                        else Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Text(
+                    text = "扫码登录",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            Text(
-                text = "扫码登录",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
         }
         if (!hasPermission) {
             Column(

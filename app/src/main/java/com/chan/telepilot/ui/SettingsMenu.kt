@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,7 +35,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.appBackground
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 
 /**
  * 设置菜单行（0.2.2，官方 Telegram 样式）：
@@ -113,6 +117,12 @@ fun SettingsMenuRow(
 /**
  * 设置子页面脚手架（0.2.2）：顶部返回箭头 + 标题，下面是可滚动内容
  * （页边距 16dp）。子页面里的返回由调用方接（SettingsScreen 的 subPage 状态）。
+ *
+ * 0.2.61：子页顶栏铺玻璃——从 LocalSettingsGlass 取本页的玻璃状态（各子页
+ * 顶层已包 SettingsGlassScope，不用改 28 个调用点；没包壳的调用点（如主
+ * 页已归档）取到默认值全关，原样）。开着时顶栏是通栏玻璃胶囊（56dp 高、
+ * 28dp 圆角、左右 12dp 边距，与主页顶栏同款），滚动内容挂 haze 作背景层；
+ * 关着时恢复原来顶栏（48dp 行、左右 4dp 边距），一点残留没有。
  */
 @Composable
 fun SettingsSubPageScaffold(
@@ -120,34 +130,60 @@ fun SettingsSubPageScaffold(
     onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val glass = LocalSettingsGlass.current
+    val scaffoldHazeState = remember { HazeState() }
+    // 顶栏内容（返回键 + 标题），开/关两分支共用，Row 的 modifier 各用各的。
+    val headerContent: @Composable () -> Unit = {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "返回",
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .appBackground()
             .statusBarsPadding(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
+        if (glass.enabled) {
+            LiquidGlassBox(
+                hazeState = scaffoldHazeState,
+                enabled = true,
+                blurEnabled = !glass.powerSaver,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                        .padding(start = 8.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    headerContent()
+                }
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                headerContent()
+            }
         }
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (glass.enabled) Modifier.haze(scaffoldHazeState) else Modifier)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             content = content,

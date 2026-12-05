@@ -66,6 +66,8 @@ fun ChatSettingsPage(
     val themeMode by settings.themeMode.collectAsState()
     val animationsEnabled by settings.animationsEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
+    // 0.2.61：本页的玻璃状态（下面的脚手架 + 主题/背景/翻译三个 section 共用）。
+    val glass = rememberSettingsGlass(settings)
     // 0.2.8：纯黑也算夜间模式（深色/纯黑都算开；关 → 跟随系统；开 → 深色）。
     val nightMode = themeMode == "dark" || themeMode == "pureblack"
 
@@ -78,6 +80,9 @@ fun ChatSettingsPage(
         sensitiveVisible = repository?.isSensitiveContentVisible() ?: false
     }
 
+    // 0.2.61：整页包玻璃壳——各 SettingsGroup 自动变玻璃卡片；
+    // Liquid Glass 开关行本身也在里面，关掉后整页恢复原样。
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "聊天设置", onBack = onBack) {
         SettingsGroup(title = "外观") {
             SettingsRow(
@@ -130,9 +135,9 @@ fun ChatSettingsPage(
                 subtitle = if (powerSaver) {
                     "省电模式已开启，模糊已暂停（只留玻璃底色）"
                 } else if (liquidGlass) {
-                    "顶栏、底栏、悬浮按钮已变玻璃"
+                    "顶栏、底栏、悬浮按钮、设置页已变玻璃"
                 } else {
-                    "顶栏、底栏、悬浮按钮变玻璃（实验功能）"
+                    "顶栏、底栏、悬浮按钮、设置页变玻璃（实验功能）"
                 },
                 onClick = { settings.setLiquidGlassEnabled(!liquidGlass) },
                 trailing = {
@@ -425,5 +430,6 @@ fun ChatSettingsPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }

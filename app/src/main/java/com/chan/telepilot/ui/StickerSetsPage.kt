@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.data.StickerSetItem
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
@@ -34,6 +35,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun StickerSetsPage(
     client: TdLibClient?,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val repository = remember(client) { client?.let { ChatRepository(it) } }
@@ -50,6 +52,9 @@ fun StickerSetsPage(
     }
     LaunchedEffect(repository) { reload() }
 
+    // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "贴纸与表情", onBack = onBack) {
         if (installed == null) {
             Text(
@@ -132,6 +137,7 @@ fun StickerSetsPage(
             modifier = Modifier.padding(horizontal = 16.dp),
         )
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }
 

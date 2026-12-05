@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import kotlinx.coroutines.launch
@@ -83,6 +85,9 @@ fun NotificationsPage(
     val eventContactJoined by settings.notifEventContactJoined.collectAsState()
     val callVibrate by settings.callVibrate.collectAsState()
     val callRingtone by settings.callRingtone.collectAsState()
+
+    // 0.2.61：玻璃壳用的状态（分组卡片 + 弹窗自动变玻璃；子页早退分支各有自己的壳）。
+    val glass = rememberSettingsGlass(settings)
 
     var sub by remember { mutableStateOf<NotifSub?>(null) }
     var bgNetworkSoon by remember { mutableStateOf(false) }
@@ -180,6 +185,7 @@ fun NotificationsPage(
             )
             NotifSub.Stories -> StoryNotificationsPage(
                 repository = repository,
+                settings = settings,
                 onBack = { sub = null; loadSummaries() },
             )
             NotifSub.Reactions -> ReactionNotificationsPage(
@@ -215,6 +221,7 @@ fun NotificationsPage(
         }
     }
 
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "通知和声音", onBack = onBack) {
         if (repository == null) {
             return@SettingsSubPageScaffold
@@ -461,8 +468,10 @@ fun NotificationsPage(
     if (vibrateDialog) {
         AlertDialog(
             onDismissRequest = { vibrateDialog = false },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("来电振动") },
             text = {
+                if (glass.enabled) DialogBlurBehindEffect()
                 SettingsGroup(title = "") {
                     for ((value, label) in listOf(
                         "default" to "默认",
@@ -498,8 +507,10 @@ fun NotificationsPage(
     if (repeatDialog) {
         AlertDialog(
             onDismissRequest = { repeatDialog = false },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("重复通知") },
             text = {
+                if (glass.enabled) DialogBlurBehindEffect()
                 SettingsGroup(title = "") {
                     for ((minutes, label) in listOf(
                         0 to "关闭",
@@ -538,8 +549,12 @@ fun NotificationsPage(
     if (resetConfirm && repository != null) {
         AlertDialog(
             onDismissRequest = { resetConfirm = false },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("重置所有通知策略？") },
-            text = { Text("全部通知设置（私聊/群组/频道/动态/回应）恢复默认，本地偏好也一起重置。") },
+            text = {
+                if (glass.enabled) DialogBlurBehindEffect()
+                Text("全部通知设置（私聊/群组/频道/动态/回应）恢复默认，本地偏好也一起重置。")
+            },
             confirmButton = {
                 Button(onClick = {
                     resetConfirm = false
@@ -560,6 +575,7 @@ fun NotificationsPage(
                 TextButton(onClick = { resetConfirm = false }) { Text("取消") }
             },
         )
+    }
     }
 }
 
@@ -629,6 +645,9 @@ private fun ScopeSubPage(
         }
     }
 
+    // 0.2.61：玻璃壳（本子页是早退分支换上来的，自己包一个）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = title, onBack = onBack) {
         SettingsGroup(title = title) {
             SettingsRow(
@@ -767,12 +786,14 @@ private fun ScopeSubPage(
         )
         Spacer(modifier = Modifier.height(24.dp))
     }
+    }
 }
 
 /** 动态通知子页：每范围的动态静音开关 + 动态例外数。 */
 @Composable
 private fun StoryNotificationsPage(
     repository: ChatRepository,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -802,6 +823,9 @@ private fun StoryNotificationsPage(
         exceptions = repository.loadStoryNotificationExceptions()
     }
 
+    // 0.2.61：玻璃壳（本子页是早退分支换上来的，自己包一个）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "动态通知", onBack = onBack) {
         SettingsGroup(title = "动态通知") {
             scopes.forEachIndexed { index, (key, obj) ->
@@ -835,6 +859,7 @@ private fun StoryNotificationsPage(
         )
         Spacer(modifier = Modifier.height(24.dp))
     }
+    }
 }
 
 /** 回应通知子页（SetReactionNotificationSettings；无 getter，显示值以本地偏好为准）。 */
@@ -866,6 +891,9 @@ private fun ReactionNotificationsPage(
         }
     }
 
+    // 0.2.61：玻璃壳（本子页是早退分支换上来的，自己包一个）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "回应通知", onBack = onBack) {
         SettingsGroup(title = "谁回应时提醒我") {
             ReactionSourceRow(
@@ -911,6 +939,7 @@ private fun ReactionNotificationsPage(
         }
         Spacer(modifier = Modifier.height(24.dp))
     }
+    }
 }
 
 @Composable
@@ -919,6 +948,8 @@ private fun ReactionSourceRow(
     current: String,
     onSelect: (String) -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     var dialog by remember { mutableStateOf(false) }
     SettingsRow(
         title = title,
@@ -932,8 +963,10 @@ private fun ReactionSourceRow(
     if (dialog) {
         AlertDialog(
             onDismissRequest = { dialog = false },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(title) },
             text = {
+                if (glass.enabled) DialogBlurBehindEffect()
                 SettingsGroup(title = "") {
                     for ((value, label) in listOf(
                         "all" to "所有人",
@@ -993,6 +1026,9 @@ private fun PinnedEventsPage(
         enabled = map
     }
 
+    // 0.2.61：玻璃壳（本子页是早退分支换上来的，自己包一个）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "置顶消息提醒", onBack = onBack) {
         SettingsGroup(title = "置顶消息") {
             scopes.forEachIndexed { index, (key, obj) ->
@@ -1025,6 +1061,7 @@ private fun PinnedEventsPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }
 

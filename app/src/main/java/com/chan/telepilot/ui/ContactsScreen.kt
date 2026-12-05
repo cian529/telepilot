@@ -25,6 +25,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,19 +33,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.data.ContactItem
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.ui.theme.HomeBadgeStyle
 import com.chan.telepilot.ui.theme.HomeChatNameStyle
 import com.chan.telepilot.ui.theme.HomePreviewStyle
 import com.chan.telepilot.ui.theme.HomeTimeStyle
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.appBackground
+import com.chan.telepilot.ui.theme.liquidGlassRow
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -56,6 +65,9 @@ import kotlinx.coroutines.launch
 fun ContactsScreen(
     client: TdLibClient,
     onOpenChat: (ChatItem) -> Unit,
+    // 0.2.61：玻璃开关由调用方（MainActivity）把 SettingsStore 传下来；
+    // 没传时玻璃全关、界面与原来一模一样。
+    settings: SettingsStore? = null,
 ) {
     val repository = remember(client) { ChatRepository(client) }
     DisposableEffect(repository) { onDispose { repository.close() } }
@@ -63,6 +75,14 @@ fun ContactsScreen(
     val scope = rememberCoroutineScope()
     var contacts by remember { mutableStateOf<List<ContactItem>?>(null) }
     var query by remember { mutableStateOf("") }
+    // 0.2.61：Liquid Glass——搜索框变玻璃胶囊、联系人行变轻量玻璃行；
+    // 列表是 Haze 的背景层（搜索胶囊的 hazeChild 采它）。
+    val liquidGlass by (settings?.liquidGlassEnabled ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val powerSaver by (settings?.powerSaver ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val hazeState = remember { HazeState() }
 
     LaunchedEffect(repository) {
         contacts = repository.loadContacts()
@@ -78,39 +98,52 @@ fun ContactsScreen(
     }
     Box(modifier = Modifier.fillMaxSize().appBackground()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = {
-                    Text(
-                        text = "搜索联系人",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                singleLine = true,
+            // 0.2.61：搜索框变玻璃胶囊（开着时包 LiquidGlassBox、容器色透明；
+            // 关着时 LiquidGlassBox 只剩一个普通 Box，TextField 与原来一样）。
+            LiquidGlassBox(
+                hazeState = hazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
                 shape = RoundedCornerShape(24.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    cursorColor = MaterialTheme.colorScheme.primary,
-                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                textStyle = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            )
+            ) {
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = {
+                        Text(
+                            text = "搜索联系人",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContainerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                        unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                        disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                        cursorColor = MaterialTheme.colorScheme.primary,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             when {
                 filtered == null -> Box(
                     modifier = Modifier.fillMaxSize(),
@@ -127,11 +160,17 @@ fun ContactsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxSize().then(
+                        if (liquidGlass) Modifier.haze(hazeState) else Modifier,
+                    ),
+                ) {
                     items(filtered, key = { it.userId }) { contact ->
                         ContactRow(
                             contact = contact,
                             repository = repository,
+                            liquidGlass = liquidGlass,
+                            isDark = isDark,
                             onClick = {
                                 scope.launch {
                                     val chatId = repository.openPrivateChat(contact.userId)
@@ -154,12 +193,23 @@ fun ContactsScreen(
 private fun ContactRow(
     contact: ContactItem,
     repository: ChatRepository,
+    liquidGlass: Boolean,
+    isDark: Boolean,
     onClick: () -> Unit,
 ) {
     // 0.2.2：行与行之间没有分隔线（与聊天列表一致），只用纵向留白区分。
+    // 0.2.61：开玻璃时变轻量玻璃行（外 padding 12dp/4dp + 内 padding 12dp/8dp，
+    // 与主页聊天行同款口径）；关着时 modifier 与原来一模一样。
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+        modifier = if (liquidGlass) {
+            Modifier.fillMaxWidth().clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .liquidGlassRow(isDark, enabled = true)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        } else {
+            Modifier.fillMaxWidth().clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+        },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AvatarImage(

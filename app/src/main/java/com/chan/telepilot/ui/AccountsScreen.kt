@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -26,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,12 +37,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.data.TdLibAccount
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibManager
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.LiquidGlassBox
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
+import com.chan.telepilot.ui.theme.liquidGlassRow
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -65,10 +77,21 @@ fun AccountsScreen(
     manager: TdLibManager,
     onBack: () -> Unit,
     onAddAccount: () -> Unit,
+    // 0.2.61：玻璃开关由调用方（MainActivity）把 SettingsStore 传下来；
+    // 没传时玻璃全关、界面与原来一模一样。
+    settings: SettingsStore? = null,
 ) {
     val accounts by manager.accounts.collectAsState()
     val activeAccountId by manager.activeAccountId.collectAsState()
     var accountToDelete by remember { mutableStateOf<TdLibAccount?>(null) }
+    // 0.2.61：Liquid Glass——顶栏变玻璃胶囊、账号行变轻量玻璃行、
+    // 删除确认弹窗变玻璃弹窗；列表是 Haze 的背景层。
+    val liquidGlass by (settings?.liquidGlassEnabled ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val powerSaver by (settings?.powerSaver ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val hazeState = remember { HazeState() }
     // 0.2.8：每账号未读角标——进页时对每个已有 Client 的账号拉一次主列表
     // 求未读总数（loadChatListOnce 一次性拉取，不挂流；没启动过的账号
     // 没有 Client，角标不显示——切过去启动后才有数）。
@@ -114,24 +137,45 @@ fun AccountsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(text = "账号管理") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回",
-                        )
-                    }
-                },
-            )
+            // 0.2.61：顶栏变玻璃胶囊（56dp 高、28dp 圆角、左右各 12dp 边距，
+            // 与主页顶栏胶囊同款；TopAppBar 底色开玻璃时透明、关着时原来 surface 色）。
+            LiquidGlassBox(
+                hazeState = hazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .then(
+                        if (liquidGlass) Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        else Modifier,
+                    ),
+            ) {
+                TopAppBar(
+                    title = { Text(text = "账号管理") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "返回",
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surface,
+                    ),
+                )
+            }
         },
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .then(if (liquidGlass) Modifier.haze(hazeState) else Modifier),
         ) {
             if (accounts.isEmpty()) {
                 item {
@@ -148,15 +192,28 @@ fun AccountsScreen(
             }
             items(accounts, key = { it.id }) { account ->
                 val isActive = account.id == activeAccountId
+                // 0.2.61：账号行变轻量玻璃行（外 padding 12dp/4dp + 内 padding 12dp/8dp，
+                // 与主页聊天行同款口径）；关着时 modifier 与原来一模一样。
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            if (!isActive) manager.switchAccount(account.id)
-                            // 切换后回聊天列表（已是当前账号也直接回去）。
-                            onBack()
-                        }
-                        .padding(vertical = 12.dp),
+                    modifier = if (liquidGlass) {
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .liquidGlassRow(isDark, enabled = true)
+                            .clickable {
+                                if (!isActive) manager.switchAccount(account.id)
+                                // 切换后回聊天列表（已是当前账号也直接回去）。
+                                onBack()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    } else {
+                        Modifier.fillMaxWidth()
+                            .clickable {
+                                if (!isActive) manager.switchAccount(account.id)
+                                // 切换后回聊天列表（已是当前账号也直接回去）。
+                                onBack()
+                            }
+                            .padding(vertical = 12.dp)
+                    },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // 0.2.29：真实头像（有图显示图；没图/加载中/下载失败时
@@ -226,8 +283,12 @@ fun AccountsScreen(
     if (deleting != null) {
         AlertDialog(
             onDismissRequest = { accountToDelete = null },
+            // 0.2.61：删除确认弹窗铺玻璃（容器半透明 + 窗口背后模糊，只在开关开着时）。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark)
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(text = "删除账号") },
             text = {
+                if (liquidGlass) DialogBlurBehindEffect()
                 Text(
                     text = "确定删除 ${deleting.phone} 吗？该账号的本地聊天数据也会一并删除。",
                 )

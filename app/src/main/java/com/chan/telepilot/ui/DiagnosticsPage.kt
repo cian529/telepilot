@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 
 /**
@@ -31,12 +32,18 @@ import com.chan.telepilot.diagnostics.CrashLogger
  * 下次再闪退或隐私设置又不对，用户把这页分享过来，堆栈/规则直接说明原因。
  */
 @Composable
-fun DiagnosticsPage(onBack: () -> Unit) {
+fun DiagnosticsPage(
+    settings: SettingsStore,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
+    // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
     var tick by remember { mutableStateOf(0) }
     val crash = remember(tick) { CrashLogger.latestCrash() }
     val lines = remember(tick) { CrashLogger.recentDiagnostics() }
 
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "诊断日志", onBack = onBack) {
         SettingsGroup(title = "最近一次闪退") {
             if (crash == null) {
@@ -129,5 +136,6 @@ fun DiagnosticsPage(onBack: () -> Unit) {
             modifier = Modifier.padding(horizontal = 16.dp),
         )
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }

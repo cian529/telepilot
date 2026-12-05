@@ -44,6 +44,8 @@ import com.chan.telepilot.data.PersonalChatOption
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import java.io.File
 import kotlinx.coroutines.launch
 
@@ -127,11 +129,14 @@ fun AccountPage(
     // 换头像（0.2.22，与资料页同一套共用流程）。
     val photoPicker = rememberProfilePhotoPicker(repository) { reload() }
 
+    // 0.2.61：玻璃壳用的状态（分组卡片 + 弹窗自动变玻璃；子页早退分支各有自己的壳）。
+    val glass = rememberSettingsGlass(settings)
+
     BackHandler(enabled = personalChatPage) { personalChatPage = false }
     BackHandler(enabled = automationPage) { automationPage = false }
 
     if (personalChatPage && repository != null) {
-        PersonalChannelPage(repository = repository, onBack = {
+        PersonalChannelPage(repository = repository, settings = settings, onBack = {
             personalChatPage = false
             reload()
         })
@@ -146,6 +151,7 @@ fun AccountPage(
         return
     }
 
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "账号", onBack = onBack) {
         if (repository == null) {
             Text(
@@ -438,8 +444,12 @@ fun AccountPage(
     if (logoutConfirm && repository != null) {
         AlertDialog(
             onDismissRequest = { if (!loggingOut) logoutConfirm = false },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("登出当前账号？") },
-            text = { Text("登出后需要重新登录才能使用，本账号的本地数据会被清除。") },
+            text = {
+                if (glass.enabled) DialogBlurBehindEffect()
+                Text("登出后需要重新登录才能使用，本账号的本地数据会被清除。")
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -466,6 +476,7 @@ fun AccountPage(
             },
         )
     }
+    }
 }
 
 /** 换号弹窗：新手机号 → 发短信验证码 → 输码 → CheckPhoneNumberCode。 */
@@ -476,6 +487,8 @@ private fun ChangePhoneDialog(
     onDismiss: () -> Unit,
     onDone: () -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf(0) } // 0 = 填新号，1 = 输验证码
@@ -486,8 +499,10 @@ private fun ChangePhoneDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("更换手机号") },
         text = {
+            if (glass.enabled) DialogBlurBehindEffect()
             Column {
                 Text(
                     text = "当前号码：${currentPhone.ifBlank { "未显示" }}\n新号码会收到短信验证码；换号后用新号码登录。",
@@ -588,6 +603,8 @@ private fun UsernameDialog(
     onDismiss: () -> Unit,
     onDone: () -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     val scope = rememberCoroutineScope()
     var username by remember { mutableStateOf(currentUsername) }
     var error by remember { mutableStateOf("") }
@@ -595,8 +612,10 @@ private fun UsernameDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("用户名") },
         text = {
+            if (glass.enabled) DialogBlurBehindEffect()
             Column {
                 OutlinedTextField(
                     value = username,
@@ -651,6 +670,8 @@ private fun BirthdateDialog(
     onDismiss: () -> Unit,
     onDone: () -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     val scope = rememberCoroutineScope()
     var dayText by remember { mutableStateOf("") }
     var monthText by remember { mutableStateOf("") }
@@ -670,8 +691,10 @@ private fun BirthdateDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("生日") },
         text = {
+            if (glass.enabled) DialogBlurBehindEffect()
             Column {
                 if (!loaded) {
                     Text(text = "正在加载…", style = MaterialTheme.typography.bodyMedium)
@@ -758,6 +781,7 @@ private fun BirthdateDialog(
 @Composable
 private fun PersonalChannelPage(
     repository: ChatRepository,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -782,6 +806,9 @@ private fun PersonalChannelPage(
         }
     }
 
+    // 0.2.61：玻璃壳（本子页是早退分支换上来的，自己包一个）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "个人频道", onBack = onBack) {
         Text(
             text = "个人频道会显示在你的个人资料页，别人点进去就能看到你的频道。",
@@ -839,6 +866,7 @@ private fun PersonalChannelPage(
         }
         Spacer(modifier = Modifier.height(24.dp))
     }
+    }
 }
 
 /**
@@ -870,6 +898,9 @@ private fun BusinessAutomationPage(
 
     LaunchedEffect(repository) { reload() }
 
+    // 0.2.61：玻璃壳（本子页是早退分支换上来的，自己包一个）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "聊天自动化", onBack = onBack) {
         if (!loaded) {
             Text(
@@ -985,6 +1016,7 @@ private fun BusinessAutomationPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }
 

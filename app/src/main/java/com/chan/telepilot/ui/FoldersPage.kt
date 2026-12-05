@@ -47,6 +47,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.ChatItem
+import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import kotlinx.coroutines.launch
@@ -64,6 +67,7 @@ import org.drinkless.tdlib.TdApi
 @Composable
 fun FoldersPage(
     client: TdLibClient?,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val repository = remember(client) { client?.let { ChatRepository(it) } }
@@ -110,6 +114,9 @@ fun FoldersPage(
         }
     }
 
+    // 0.2.61：玻璃壳用的状态（分组卡片 + 弹窗自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "聊天文件夹", onBack = onBack) {
         if (repository == null) {
             Text(
@@ -288,8 +295,10 @@ fun FoldersPage(
     if (toDelete != null) {
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("删除文件夹") },
             text = {
+                if (glass.enabled) DialogBlurBehindEffect()
                 Text(
                     "删除“${toDelete.name?.text?.text}”？里面的对话会回到主列表，不会退群也不会删聊天记录。",
                 )
@@ -343,6 +352,7 @@ fun FoldersPage(
             onSaved = { editTarget = null },
         )
     }
+    }
 }
 
 /** 重命名文件夹对话框。 */
@@ -352,11 +362,15 @@ private fun RenameFolderDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     var name by remember { mutableStateOf(folder.name?.text?.text ?: "") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("重命名文件夹") },
         text = {
+            if (glass.enabled) DialogBlurBehindEffect()
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
@@ -383,6 +397,8 @@ private fun CreateFolderDialog(
     onDismiss: () -> Unit,
     onCreate: (String, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     var name by remember { mutableStateOf("") }
     var contacts by remember { mutableStateOf(true) }
     var nonContacts by remember { mutableStateOf(true) }
@@ -392,8 +408,10 @@ private fun CreateFolderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("新建文件夹") },
         text = {
+            if (glass.enabled) DialogBlurBehindEffect()
             androidx.compose.foundation.layout.Column {
                 OutlinedTextField(
                     value = name,
@@ -456,6 +474,8 @@ private fun EditFolderChatsDialog(
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val selected = remember { mutableStateMapOf<Long, Boolean>() }
@@ -472,8 +492,10 @@ private fun EditFolderChatsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("“${folder.name?.text?.text}”里的对话") },
         text = {
+            if (glass.enabled) DialogBlurBehindEffect()
             when {
                 loading -> Box(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),

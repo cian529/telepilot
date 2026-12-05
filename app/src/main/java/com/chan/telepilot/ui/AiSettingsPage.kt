@@ -68,6 +68,9 @@ fun AiSettingsPage(
         keyPresent = saved != null
     }
 
+    // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = text.aiAssistant, onBack = onBack) {
         SettingsGroup(title = text.aiProvider) {
             for (p in AiProvider.entries) {
@@ -147,5 +150,6 @@ fun AiSettingsPage(
                 }
             }
         }
+    }
     }
 }

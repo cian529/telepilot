@@ -86,6 +86,13 @@ import dev.chrisbanes.haze.hazeChild
  *   顶栏/筛选项/聊天行/底栏/悬浮按钮全吃同一套，别只改一处。
  *   底线：字清楚、滑动不卡——光只加在背景层/高光层，内容层不动。
  *
+ * 0.2.61（用户 15:10：0.2.60 玻璃太亮、晃眼，亮度往回调一档）：
+ * - 取 0.2.59 与 0.2.60 的中间值：边缘高光中间段/下沿、sheen 斜射反光、
+ *   三处光斑（主/副/底部）、聊天行光斑与行顶沿高光，全部往下降一档；
+ *   透明度（Haze 底色 alpha、tint、行底色）、折射 28、描边 3dp 都不动——
+ *   玻璃还是玻璃，只是不那么亮。集中改本文件一处，全 App（主页 + 本次
+ *   全面开铺的新页面）自动统一亮度，别各页面自己调。
+ *
  * 配色按 CianGram 自己的：主色 #5288C1（钢蓝，TelePilotColors.Primary），
  * 深色背景渐变 #17212B → #0E1621 → #0A0F16。别用 Telegram 官方蓝 #229ED9。
  *
@@ -134,19 +141,19 @@ object LiquidGlassColors {
         ),
     )
 
-    /** 边缘高光描边（纵向：上沿亮 → 中间弱 → 下沿稍亮）。0.2.60：中间段更亮，整圈更显。 */
+    /** 边缘高光描边（纵向：上沿亮 → 中间弱 → 下沿稍亮）。0.2.60：中间段更亮，整圈更显。0.2.61：亮度往回调一档（取 0.2.59 与 0.2.60 中间值）。 */
     val RimDark: Brush = Brush.verticalGradient(
         listOf(
             Color.White.copy(alpha = 1.0f),
-            Color.White.copy(alpha = 0.35f),
-            Color.White.copy(alpha = 0.75f),
+            Color.White.copy(alpha = 0.28f),
+            Color.White.copy(alpha = 0.68f),
         ),
     )
     val RimLight: Brush = Brush.verticalGradient(
         listOf(
             Color.White.copy(alpha = 1.0f),
-            Color.White.copy(alpha = 0.45f),
-            Color.White.copy(alpha = 0.80f),
+            Color.White.copy(alpha = 0.38f),
+            Color.White.copy(alpha = 0.74f),
         ),
     )
 
@@ -324,8 +331,8 @@ fun LiquidGlassBox(
             Modifier.matchParentSize().drawWithCache {
                 val sheen = Brush.linearGradient(
                     listOf(
-                        Color.White.copy(alpha = if (isDark) 0.38f else 0.48f),
-                        Color.White.copy(alpha = if (isDark) 0.16f else 0.20f),
+                        Color.White.copy(alpha = if (isDark) 0.32f else 0.43f),
+                        Color.White.copy(alpha = if (isDark) 0.13f else 0.17f),
                         Color.Transparent,
                     ),
                     start = Offset(0f, 0f),
@@ -342,7 +349,7 @@ fun LiquidGlassBox(
             Modifier.matchParentSize().drawWithCache {
                 val mainGlow = Brush.radialGradient(
                     listOf(
-                        Color.White.copy(alpha = if (isDark) 0.32f else 0.40f),
+                        Color.White.copy(alpha = if (isDark) 0.27f else 0.35f),
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.16f, -size.height * 0.20f),
@@ -350,7 +357,7 @@ fun LiquidGlassBox(
                 )
                 val sideGlow = Brush.radialGradient(
                     listOf(
-                        Color.White.copy(alpha = if (isDark) 0.22f else 0.28f),
+                        Color.White.copy(alpha = if (isDark) 0.18f else 0.24f),
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.88f, -size.height * 0.10f),
@@ -358,7 +365,7 @@ fun LiquidGlassBox(
                 )
                 val bottomGlow = Brush.radialGradient(
                     listOf(
-                        Color.White.copy(alpha = if (isDark) 0.12f else 0.18f),
+                        Color.White.copy(alpha = if (isDark) 0.08f else 0.14f),
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.50f, size.height * 1.10f),
@@ -384,14 +391,29 @@ fun LiquidGlassBox(
  * 不走 Haze——它嵌在胶囊的 LiquidGlassBox 里面，嵌套 hazeChild 会采到
  * 已经模糊过的背景，效果不对还可能触发 Haze 的内部检查；小圆钮只做
  * 半透明底 + 亮边高光，坐在已经是玻璃的胶囊上，玻璃味够了。
+ * 0.2.61：补 enabled 参数——开关关着时必须渲染成原来样子（普通可点圆钮，
+ * 不带玻璃底/描边），不能只在调用处靠 if 挡；新页面单独用它时也要传
+ * enabled = liquidGlass。默认 true，老调用点不用改。
  */
 @Composable
 fun GlassCircleButton(
     onClick: () -> Unit,
     isDark: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    if (!enabled) {
+        Box(
+            modifier = modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+            content = content,
+        )
+        return
+    }
     val rimBrush = if (isDark) LiquidGlassColors.RimDark else LiquidGlassColors.RimLight
     Box(
         modifier = modifier
@@ -437,13 +459,13 @@ fun Modifier.liquidGlassRow(
     val bg = Brush.linearGradient(
         if (isDark) {
             listOf(
-                Color.White.copy(alpha = 0.12f),
+                Color.White.copy(alpha = 0.10f),
                 Color.White.copy(alpha = 0.02f),
                 Color.White.copy(alpha = 0.01f),
             )
         } else {
             listOf(
-                Color.Black.copy(alpha = 0.12f),
+                Color.Black.copy(alpha = 0.10f),
                 Color.Black.copy(alpha = 0.02f),
                 Color.Black.copy(alpha = 0.01f),
             )
@@ -451,7 +473,7 @@ fun Modifier.liquidGlassRow(
     )
     val rim = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = 0.85f),
+            Color.White.copy(alpha = 0.75f),
             Color.White.copy(alpha = 0.30f),
         ),
     )
@@ -461,7 +483,7 @@ fun Modifier.liquidGlassRow(
         .drawWithCache {
             val glow = Brush.radialGradient(
                 listOf(
-                    Color.White.copy(alpha = if (isDark) 0.18f else 0.26f),
+                    Color.White.copy(alpha = if (isDark) 0.15f else 0.22f),
                     Color.Transparent,
                 ),
                 center = Offset(size.width * 0.18f, -size.height * 0.10f),

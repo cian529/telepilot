@@ -31,6 +31,8 @@ import com.chan.telepilot.data.NetworkUsageData
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
 
@@ -96,6 +98,9 @@ fun StoragePage(
 
     LaunchedEffect(repository) { reload() }
 
+    // 0.2.61：玻璃壳用的状态（分组卡片 + 弹窗自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "数据与存储", onBack = onBack) {
         if (repository == null) {
             Text(
@@ -464,8 +469,10 @@ fun StoragePage(
         }
         AlertDialog(
             onDismissRequest = { limitTarget = null },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(title) },
             text = {
+                if (glass.enabled) DialogBlurBehindEffect()
                 SettingsGroup(title = "") {
                     options.forEach { mb ->
                         SettingsRow(
@@ -492,8 +499,12 @@ fun StoragePage(
     if (clearDraftsConfirm && repository != null) {
         AlertDialog(
             onDismissRequest = { clearDraftsConfirm = false },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("删除所有的云草稿？") },
-            text = { Text("所有聊天里还没发出去的草稿都会删掉，云端同步的草稿也一起删。") },
+            text = {
+                if (glass.enabled) DialogBlurBehindEffect()
+                Text("所有聊天里还没发出去的草稿都会删掉，云端同步的草稿也一起删。")
+            },
             confirmButton = {
                 Button(onClick = {
                     clearDraftsConfirm = false
@@ -513,6 +524,7 @@ fun StoragePage(
                 TextButton(onClick = { clearDraftsConfirm = false }) { Text("取消") }
             },
         )
+    }
     }
 }
 

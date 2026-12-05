@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.MyAccentInfo
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.tdlib.TdLibManager
@@ -48,6 +49,7 @@ import org.drinkless.tdlib.TdApi
 fun NameColorPage(
     manager: TdLibManager,
     client: TdLibClient?,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val repository = remember(client) { client?.let { ChatRepository(it) } }
@@ -85,6 +87,9 @@ fun NameColorPage(
         return Color(argb)
     }
 
+    // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "名称颜色", onBack = onBack) {
         if (accentColors.isEmpty() && profileAccentColors.isEmpty()) {
             Text(
@@ -219,5 +224,6 @@ fun NameColorPage(
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }

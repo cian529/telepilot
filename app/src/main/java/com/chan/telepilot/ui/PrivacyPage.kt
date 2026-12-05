@@ -39,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import kotlinx.coroutines.launch
@@ -91,6 +93,8 @@ fun PrivacyPage(
 
     // 锁定码状态（设/改/关弹窗回来后刷新）。
     var passcodeState by remember { mutableStateOf(settings.hasPasscode()) }
+    // 0.2.61：玻璃壳用的状态（分组卡片 + 弹窗自动变玻璃；子页早退分支各有自己的壳）。
+    val glass = rememberSettingsGlass(settings)
 
     LaunchedEffect(repository, refreshTick) {
         if (repository == null) return@LaunchedEffect
@@ -136,6 +140,7 @@ fun PrivacyPage(
         PrivacySettingPage(
             def = editingDef,
             repository = repository,
+            settings = settings,
             initial = visibility[editingDef.key] ?: "",
             onBack = { editing = null },
             onSaved = { mode ->
@@ -152,6 +157,7 @@ fun PrivacyPage(
     if (autoDeleteOpen && repository != null) {
         AutoDeletePage(
             repository = repository,
+            settings = settings,
             currentSeconds = autoDeleteSeconds,
             onBack = { autoDeleteOpen = false },
             onSaved = { seconds -> autoDeleteSeconds = seconds },
@@ -161,11 +167,13 @@ fun PrivacyPage(
     if (archiveOpen && repository != null) {
         ArchiveSettingsPage(
             repository = repository,
+            settings = settings,
             onBack = { archiveOpen = false },
         )
         return
     }
 
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "隐私与安全", onBack = onBack) {
         if (repository == null) {
             return@SettingsSubPageScaffold
@@ -253,8 +261,12 @@ fun PrivacyPage(
     if (passcodeChoice) {
         AlertDialog(
             onDismissRequest = { passcodeChoice = false },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("锁定码") },
-            text = { Text("锁定码已开启。打开 CianGram 时需要输入 4 位锁定码。") },
+            text = {
+                if (glass.enabled) DialogBlurBehindEffect()
+                Text("锁定码已开启。打开 CianGram 时需要输入 4 位锁定码。")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     passcodeChoice = false
@@ -313,6 +325,7 @@ fun PrivacyPage(
                 Toast.makeText(context, "邮箱登录已设置", Toast.LENGTH_SHORT).show()
             },
         )
+    }
     }
 }
 
@@ -374,6 +387,7 @@ private fun autoDeleteLabel(seconds: Int): String = when (seconds) {
 private fun PrivacySettingPage(
     def: PrivacySettingDef,
     repository: ChatRepository,
+    settings: SettingsStore,
     initial: String,
     onBack: () -> Unit,
     onSaved: (String) -> Unit,
@@ -443,6 +457,9 @@ private fun PrivacySettingPage(
         }
     }
 
+    // 0.2.61：玻璃壳（本子页是早退分支换上来的，自己包一个）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = def.title, onBack = onBack) {
         SettingsGroup(title = "谁可以${privacyWhoSuffix(def.key)}") {
             SettingsRow(
@@ -500,6 +517,7 @@ private fun PrivacySettingPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    }
 }
 
 private fun privacyWhoSuffix(key: String): String = when (key) {
@@ -523,6 +541,7 @@ private fun privacyWhoSuffix(key: String): String = when (key) {
 @Composable
 private fun AutoDeletePage(
     repository: ChatRepository,
+    settings: SettingsStore,
     currentSeconds: Int,
     onBack: () -> Unit,
     onSaved: (Int) -> Unit,
@@ -544,6 +563,9 @@ private fun AutoDeletePage(
         }
     }
 
+    // 0.2.61：玻璃壳（本子页是早退分支换上来的，自己包一个）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "自动删除消息", onBack = onBack) {
         SettingsGroup(title = "新聊天默认") {
             val options = listOf(
@@ -576,12 +598,14 @@ private fun AutoDeletePage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    }
 }
 
 /** 新聊天自动归档子页（Get/SetArchiveChatListSettings）。 */
 @Composable
 private fun ArchiveSettingsPage(
     repository: ChatRepository,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -628,6 +652,9 @@ private fun ArchiveSettingsPage(
         }
     }
 
+    // 0.2.61：玻璃壳（本子页是早退分支换上来的，自己包一个）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "自动归档", onBack = onBack) {
         if (!loaded) {
             Text(
@@ -673,6 +700,7 @@ private fun ArchiveSettingsPage(
             )
         }
     }
+    }
 }
 
 /**
@@ -686,6 +714,8 @@ private fun EmailLoginDialog(
     onDismiss: () -> Unit,
     onDone: (String) -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf(0) } // 0 = 填邮箱，1 = 输验证码
@@ -697,8 +727,10 @@ private fun EmailLoginDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("邮箱登录") },
         text = {
+            if (glass.enabled) DialogBlurBehindEffect()
             Column {
                 if (currentPattern.isNotEmpty()) {
                     Text(

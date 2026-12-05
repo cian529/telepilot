@@ -37,12 +37,15 @@ fun PowerSaverPage(
     val autoplayVideo by settings.autoplayVideo.collectAsState()
     val autoplayGif by settings.autoplayGif.collectAsState()
     val battery = settings.batteryLevel()
+    // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
 
     fun setMode(newMode: String) {
         settings.setPowerSaverMode(newMode)
         settings.refreshPowerSaverState()
     }
 
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "省电", onBack = onBack) {
         SettingsGroup(title = "省电模式") {
             for ((value, label) in listOf(
@@ -184,5 +187,6 @@ fun PowerSaverPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }

@@ -96,6 +96,7 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
 import com.chan.telepilot.ui.theme.GlassCircleButton
 import com.chan.telepilot.ui.theme.HomeBadgeStyle
 import com.chan.telepilot.ui.theme.HomeChatNameStyle
@@ -106,6 +107,7 @@ import com.chan.telepilot.ui.theme.HomeTimeStyle
 import com.chan.telepilot.ui.theme.HomeTopTitleStyle
 import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.appBackground
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import com.chan.telepilot.ui.theme.liquidGlassRow
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
@@ -1091,6 +1093,9 @@ fun ChatListScreen(
                 showNewMessage = false
                 showNewContact = true
             },
+            // 0.2.61：新建弹窗铺玻璃（容器半透明 + 窗口背后模糊，只在开关开着时）。
+            liquidGlass = liquidGlass,
+            isDark = isDark,
         )
     }
 
@@ -1104,6 +1109,9 @@ fun ChatListScreen(
                 showNewGroup = false
                 onOpenChat(chat)
             },
+            // 0.2.61：新建弹窗铺玻璃（容器半透明 + 窗口背后模糊，只在开关开着时）。
+            liquidGlass = liquidGlass,
+            isDark = isDark,
         )
     }
 
@@ -1117,6 +1125,9 @@ fun ChatListScreen(
                 showNewChannel = false
                 onOpenChat(chat)
             },
+            // 0.2.61：新建弹窗铺玻璃（容器半透明 + 窗口背后模糊，只在开关开着时）。
+            liquidGlass = liquidGlass,
+            isDark = isDark,
         )
     }
 
@@ -1130,6 +1141,9 @@ fun ChatListScreen(
                 showNewContact = false
                 onOpenChat(chat)
             },
+            // 0.2.61：新建弹窗铺玻璃（容器半透明 + 窗口背后模糊，只在开关开着时）。
+            liquidGlass = liquidGlass,
+            isDark = isDark,
         )
     }
 
@@ -1513,6 +1527,9 @@ private fun NewMessageDialog(
     onOpenChat: (ChatItem) -> Unit,
     onNewChannel: () -> Unit,
     onNewContact: () -> Unit,
+    // 0.2.61：玻璃开关 + 深浅（调用方 ChatListScreen 传下来）。
+    liquidGlass: Boolean,
+    isDark: Boolean,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1524,8 +1541,11 @@ private fun NewMessageDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (liquidGlass) glassDialogContainerColor(isDark)
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(text.newMessage) },
         text = {
+            if (liquidGlass) DialogBlurBehindEffect()
             val list = contacts
             when {
                 list == null -> Box(
@@ -1815,6 +1835,9 @@ private fun NewGroupDialog(
     text: AppText,
     onDismiss: () -> Unit,
     onOpenChat: (ChatItem) -> Unit,
+    // 0.2.61：玻璃开关 + 深浅（调用方 ChatListScreen 传下来）。
+    liquidGlass: Boolean,
+    isDark: Boolean,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1829,8 +1852,11 @@ private fun NewGroupDialog(
 
     AlertDialog(
         onDismissRequest = { if (!creating) onDismiss() },
+        containerColor = if (liquidGlass) glassDialogContainerColor(isDark)
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(text.newGroup) },
         text = {
+            if (liquidGlass) DialogBlurBehindEffect()
             Column(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     value = groupName,
@@ -1964,6 +1990,9 @@ private fun NewChannelDialog(
     text: AppText,
     onDismiss: () -> Unit,
     onOpenChat: (ChatItem) -> Unit,
+    // 0.2.61：玻璃开关 + 深浅（调用方 ChatListScreen 传下来）。
+    liquidGlass: Boolean,
+    isDark: Boolean,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1973,8 +2002,11 @@ private fun NewChannelDialog(
 
     AlertDialog(
         onDismissRequest = { if (!creating) onDismiss() },
+        containerColor = if (liquidGlass) glassDialogContainerColor(isDark)
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(text.newChannel) },
         text = {
+            if (liquidGlass) DialogBlurBehindEffect()
             Column(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     value = channelName,
@@ -2049,6 +2081,9 @@ private fun NewContactDialog(
     text: AppText,
     onDismiss: () -> Unit,
     onOpenChat: (ChatItem) -> Unit,
+    // 0.2.61：玻璃开关 + 深浅（调用方 ChatListScreen 传下来）。
+    liquidGlass: Boolean,
+    isDark: Boolean,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -2058,8 +2093,11 @@ private fun NewContactDialog(
 
     AlertDialog(
         onDismissRequest = { if (!adding) onDismiss() },
+        containerColor = if (liquidGlass) glassDialogContainerColor(isDark)
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(text.newContact) },
         text = {
+            if (liquidGlass) DialogBlurBehindEffect()
             Column(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     value = name,

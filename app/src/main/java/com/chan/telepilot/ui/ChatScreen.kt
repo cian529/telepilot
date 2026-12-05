@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -180,7 +181,11 @@ import com.chan.telepilot.ui.theme.ChatQuoteNameStyle
 import com.chan.telepilot.ui.theme.ChatQuotePreviewStyle
 import com.chan.telepilot.ui.theme.ChatSenderNameStyle
 import com.chan.telepilot.ui.theme.ChatTimeStyle
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.GlassCircleButton
 import com.chan.telepilot.ui.theme.LiquidGlassBox
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
+import com.chan.telepilot.ui.theme.liquidGlassRow
 import com.chan.telepilot.ui.theme.SenderNameColors
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
@@ -293,6 +298,9 @@ fun ChatScreen(
     // 顶栏玻璃里能看到模糊的消息）。省电模式开着时模糊降级成半透明底。
     val liquidGlass by settings.liquidGlassEnabled.collectAsState()
     val chatHazeState = remember { HazeState() }
+    // 0.2.61：Liquid Glass 全面开铺——isDark 与 LiquidGlassBox 同口径
+    //（背景亮度 < 0.5），各玻璃面共用。
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
     // 0.2.8：纯黑主题（themeMode == "pureblack" 时对方气泡提亮，见 MessageBubble）。
@@ -1176,6 +1184,7 @@ fun ChatScreen(
                 // 0.2.42：已删号的对话标题显示“已删除账号”。
                 title = headerItem?.displayTitle(text.deletedAccount) ?: title,
                 repository = repository,
+                settings = settings,
                 onBack = { showSearch = false },
                 onJumpToMessage = { targetId ->
                     showSearch = false
@@ -1194,6 +1203,7 @@ fun ChatScreen(
                 item = item,
                 memberCount = memberCount,
                 repository = repository,
+                settings = settings,
                 muted = muted,
                 onToggleMute = toggleMute,
                 onOpenSearch = {
@@ -1418,9 +1428,19 @@ fun ChatScreen(
                     else -> if (isChannel) text.joinChannel else text.joinGroup
                 }
                 val joinEnabled = joinState != ChatRepository.JoinState.REQUEST_SENT && !joining
-                Column(
+                // 0.2.61：加入栏变玻璃胶囊（LiquidGlassBox；关着开关时只剩外层
+                // Box，内 padding 为 0，布局与原来一模一样）。
+                LiquidGlassBox(
+                    hazeState = chatHazeState,
                     modifier = Modifier.fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+                    enabled = liquidGlass,
+                    blurEnabled = !powerSaver,
+                    shape = RoundedCornerShape(24.dp),
+                ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(if (liquidGlass) 12.dp else 0.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     // 0.2.42：申请页验证横条——REQUEST_SENT 期间常驻在加入栏上方。
@@ -1542,14 +1562,25 @@ fun ChatScreen(
                     }
                     }
                 }
+                }
             } else if (isChannel && !canPostToChannel) {
                 // 0.2.47：频道底部是静音开关——只针对纯订阅者（官方样式）。
                 // 自己管理的频道（创建者/有发帖权的管理员）走正常输入框
                 // （canPostToChannel）：管理员发消息就是以频道身份发帖。
                 // 0.2.7 的“一律不能发消息”是错的。
-                Row(
+                // 0.2.61：频道静音行变玻璃胶囊（关着开关时只剩外层 Box，
+                // 内 padding 为 0，布局与原来一模一样）。
+                LiquidGlassBox(
+                    hazeState = chatHazeState,
                     modifier = Modifier.fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                    enabled = liquidGlass,
+                    blurEnabled = !powerSaver,
+                    shape = RoundedCornerShape(24.dp),
+                ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(if (liquidGlass) 8.dp else 0.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     TextButton(onClick = toggleMute) {
@@ -1565,6 +1596,7 @@ fun ChatScreen(
                         )
                     }
                 }
+                }
             } else {
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (showEmoji) {
@@ -1574,9 +1606,22 @@ fun ChatScreen(
                 // 点 ✕ 取消；发出去就是对原帖的回复（sendText 的 replyTo）。
                 val replyTarget = replyingTo
                 if (replyTarget != null) {
-                    Row(
+                    // 0.2.61：回复栏变玻璃条（LiquidGlassBox；关着开关时只剩外层
+                    // Box，内 padding 为 0，布局与原来一模一样）。
+                    LiquidGlassBox(
+                        hazeState = chatHazeState,
                         modifier = Modifier.fillMaxWidth()
                             .padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                        enabled = liquidGlass,
+                        blurEnabled = !powerSaver,
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(
+                                horizontal = if (liquidGlass) 12.dp else 0.dp,
+                                vertical = if (liquidGlass) 8.dp else 0.dp,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -1622,6 +1667,7 @@ fun ChatScreen(
                             )
                         }
                     }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth()
@@ -1629,16 +1675,33 @@ fun ChatScreen(
                     verticalAlignment = Alignment.Bottom,
                 ) {
                     // 0.2.4：表情按钮放最左（官方样式），点开表情面板。
-                    IconButton(
-                        onClick = { showEmoji = !showEmoji },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Mood,
-                            contentDescription = text.emoji,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(24.dp),
-                        )
+                    // 0.2.61：开玻璃时是玻璃圆钮（GlassCircleButton，40dp），
+                    // 关着时还是原来的 IconButton（48dp），位置与功能不变。
+                    if (liquidGlass) {
+                        GlassCircleButton(
+                            onClick = { showEmoji = !showEmoji },
+                            isDark = isDark,
+                            enabled = true,
+                        ) {
+                            Icon(
+                                Icons.Default.Mood,
+                                contentDescription = text.emoji,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = { showEmoji = !showEmoji },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Mood,
+                                contentDescription = text.emoji,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                     // 0.2.41：录音中输入框换成录音状态条（红点 + 计时 + 提示），
                     // 麦克风按钮留在原位（手指正按着它，换掉会断掉按住手势）。
@@ -1669,10 +1732,20 @@ fun ChatScreen(
                             )
                         }
                     } else {
+                    // 0.2.61：输入框变玻璃胶囊（LiquidGlassBox，圆角 24dp；开着时
+                    // TextField 容器色改透明、玻璃透出来；关着时只剩外层 Box，
+                    // 颜色与原来一模一样）。录音状态条不包玻璃（瞬时态）。
+                    LiquidGlassBox(
+                        hazeState = chatHazeState,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        enabled = liquidGlass,
+                        blurEnabled = !powerSaver,
+                        shape = RoundedCornerShape(24.dp),
+                    ) {
                     TextField(
                         value = input,
                         onValueChange = { input = it },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         placeholder = {
                             Text(
                                 text.sendMessageHint,
@@ -1694,9 +1767,10 @@ fun ChatScreen(
                         ),
                         shape = RoundedCornerShape(24.dp),
                         colors = TextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            // 0.2.61：开玻璃时容器透明（玻璃底透出来），关着时原色。
+                            focusedContainerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledContainerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
                             focusedIndicatorColor = Color.Transparent,
                             unfocusedIndicatorColor = Color.Transparent,
                             disabledIndicatorColor = Color.Transparent,
@@ -1707,17 +1781,35 @@ fun ChatScreen(
                         textStyle = ChatBodyStyle,
                     )
                     }
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = { photoPicker.launch("image/*") },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.AttachFile,
-                            contentDescription = text.attach,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(24.dp),
-                        )
+                    // 0.2.61：开玻璃时是玻璃圆钮（GlassCircleButton），关着时
+                    // 还是原来的 IconButton，位置与功能不变。
+                    if (liquidGlass) {
+                        GlassCircleButton(
+                            onClick = { photoPicker.launch("image/*") },
+                            isDark = isDark,
+                            enabled = true,
+                        ) {
+                            Icon(
+                                Icons.Default.AttachFile,
+                                contentDescription = text.attach,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = { photoPicker.launch("image/*") },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.AttachFile,
+                                contentDescription = text.attach,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     // 0.2.4：有文字时实心强调蓝圆 + 白纸飞机；没文字时蓝色圆形语音按钮（官方样式）。
@@ -1847,6 +1939,9 @@ fun ChatScreen(
                     message = pinnedMessage,
                     label = text.pinnedMessage,
                     onClick = { scrollToMessage(pinnedMessage.id) },
+                    liquidGlass = liquidGlass,
+                    hazeState = chatHazeState,
+                    powerSaver = powerSaver,
                 )
             }
             // 0.2.7：链接点按走“应用内浏览器”开关（见 LinkHelper），包住整个消息列。
@@ -2336,6 +2431,8 @@ fun ChatScreen(
         MessageLongPressMenu(
             message = pressed,
             isPinned = pinned?.id == pressed.id,
+            liquidGlass = liquidGlass,
+            isDark = isDark,
             onDismiss = { longPressMessage = null },
             onReply = {
                 replyingTo = pressed
@@ -2402,8 +2499,12 @@ fun ChatScreen(
     if (draftTarget != null) {
         AlertDialog(
             onDismissRequest = { aiDraftTarget = null },
+            // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(text.aiDraftReply) },
             text = {
+                // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+                if (liquidGlass) DialogBlurBehindEffect()
                 Column {
                     for ((toneZh, toneLabel) in listOf(
                         "中性" to text.aiToneNeutral,
@@ -2428,8 +2529,12 @@ fun ChatScreen(
     if (aiSummarizing) {
         AlertDialog(
             onDismissRequest = {},
+            // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(text.aiSummaryTitle) },
             text = {
+                // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+                if (liquidGlass) DialogBlurBehindEffect()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(12.dp))
@@ -2443,8 +2548,14 @@ fun ChatScreen(
     if (summaryText != null) {
         AlertDialog(
             onDismissRequest = { aiSummary = null },
+            // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(text.aiSummaryTitle) },
-            text = { Text(summaryText) },
+            text = {
+                // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+                if (liquidGlass) DialogBlurBehindEffect()
+                Text(summaryText)
+            },
             confirmButton = {
                 TextButton(onClick = {
                     clipboard.setText(AnnotatedString(summaryText))
@@ -2552,6 +2663,8 @@ fun ChatScreen(
             },
             // 0.2.48：发图前编辑入口（单张/多张都能逐张编辑）。
             onEditUri = openPhotoEditor,
+            liquidGlass = liquidGlass,
+            isDark = isDark,
             text = text,
         )
     }
@@ -2603,6 +2716,8 @@ fun ChatScreen(
         EditMessageDialog(
             message = toEdit,
             onDismiss = { editingMessage = null },
+            liquidGlass = liquidGlass,
+            isDark = isDark,
             onSave = { newText ->
                 editingMessage = null
                 scope.launch {
@@ -2625,6 +2740,8 @@ fun ChatScreen(
             message = toForward,
             text = text,
             onDismiss = { forwardMessage = null },
+            liquidGlass = liquidGlass,
+            isDark = isDark,
             onPicked = { targetChat ->
                 forwardMessage = null
                 scope.launch {
@@ -2650,8 +2767,12 @@ fun ChatScreen(
         var revoke by remember(toDeleteMessage.id) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { deleteMessageTarget = null },
+            // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("删除消息？") },
             text = {
+                // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+                if (liquidGlass) DialogBlurBehindEffect()
                 Column {
                     Text(
                         text = toDeleteMessage.text.ifEmpty {
@@ -2709,8 +2830,12 @@ fun ChatScreen(
         var revokeAlbum by remember(toDeleteAlbum) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { deleteAlbumTarget = null },
+            // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(String.format(text.deleteAlbumTitle, toDeleteAlbum.size)) },
             text = {
+                // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+                if (liquidGlass) DialogBlurBehindEffect()
                 Column {
                     Text(
                         text = "[图片] × ${toDeleteAlbum.size}",
@@ -2757,8 +2882,14 @@ fun ChatScreen(
     if (showLeaveConfirm) {
         AlertDialog(
             onDismissRequest = { if (!leaving) showLeaveConfirm = false },
+            // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(if (isChannel) text.leaveChannelTitle else text.leaveGroupTitle) },
-            text = { Text(if (isChannel) text.leaveChannelBody else text.leaveGroupBody) },
+            text = {
+                // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+                if (liquidGlass) DialogBlurBehindEffect()
+                Text(if (isChannel) text.leaveChannelBody else text.leaveGroupBody)
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -2811,11 +2942,16 @@ private fun MessageLongPressMenu(
     // 0.2.48：相册整删——长按的是相册里的图时传整组标签 + 回调，菜单多一行。
     deleteAlbumLabel: String? = null,
     onDeleteAlbum: (() -> Unit)? = null,
+    // 0.2.61：Liquid Glass 全面开铺——调用方传开关与深色判断（默认关 = 原样）。
+    liquidGlass: Boolean = false,
+    isDark: Boolean = true,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+        containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(
                 text = message.text.ifEmpty {
@@ -2832,6 +2968,8 @@ private fun MessageLongPressMenu(
             )
         },
         text = {
+            // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+            if (liquidGlass) DialogBlurBehindEffect()
             Column {
                 ChatMenuRow(label = "回复", onClick = onReply)
                 if (message.text.isNotBlank()) {
@@ -2898,12 +3036,19 @@ private fun EditMessageDialog(
     message: ChatMessage,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
+    // 0.2.61：Liquid Glass 全面开铺——调用方传开关与深色判断（默认关 = 原样）。
+    liquidGlass: Boolean = false,
+    isDark: Boolean = true,
 ) {
     var text by remember { mutableStateOf(message.text) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+        containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("编辑消息") },
         text = {
+            // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+            if (liquidGlass) DialogBlurBehindEffect()
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
@@ -2932,12 +3077,19 @@ private fun ForwardPickerDialog(
     text: AppText,
     onDismiss: () -> Unit,
     onPicked: (ChatItem) -> Unit,
+    // 0.2.61：Liquid Glass 全面开铺——调用方传开关与深色判断（默认关 = 原样）。
+    liquidGlass: Boolean = false,
+    isDark: Boolean = true,
 ) {
     val chats by repository.chats.collectAsState()
     AlertDialog(
         onDismissRequest = onDismiss,
+        // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+        containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("转发到…") },
         text = {
+            // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+            if (liquidGlass) DialogBlurBehindEffect()
             if (chats.isEmpty()) {
                 Text("暂无对话")
             } else {
@@ -3032,16 +3184,18 @@ private fun UnreadDivider() {
  * 内容预览，点它跳到那条消息。
  */
 @Composable
-private fun PinnedMessageBar(message: ChatMessage, label: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+private fun PinnedMessageBar(
+    message: ChatMessage,
+    label: String,
+    onClick: () -> Unit,
+    // 0.2.61：Liquid Glass 全面开铺——开着时是玻璃条（LiquidGlassBox，
+    // 背后是挂了 haze 的消息列），关着时走原来那行，布局一模一样。
+    liquidGlass: Boolean = false,
+    hazeState: HazeState? = null,
+    powerSaver: Boolean = false,
+) {
+    // 内层内容两处共用（RowScope lambda，玻璃分支与原样分支都调它）。
+    val barContent: @Composable RowScope.() -> Unit = {
         Box(
             modifier = Modifier.width(2.dp).height(32.dp)
                 .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(1.dp)),
@@ -3066,6 +3220,37 @@ private fun PinnedMessageBar(message: ChatMessage, label: String, onClick: () ->
                 )
             }
         }
+    }
+    if (liquidGlass && hazeState != null) {
+        LiquidGlassBox(
+            hazeState = hazeState,
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            enabled = true,
+            blurEnabled = !powerSaver,
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable { onClick() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                barContent()
+            }
+        }
+        return
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        barContent()
     }
 }
 
@@ -3192,6 +3377,8 @@ private fun AlbumBubble(
     val first = messages.first()
     val own = first.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    // 0.2.61：回应选择器弹窗的玻璃开关（MessageBubble 同款，见下）。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
     val bubbleColor = (if (own) {
         if (isDark) BubbleColors.OwnDark else BubbleColors.OwnLight
     } else {
@@ -3264,6 +3451,8 @@ private fun AlbumBubble(
                                 message = photo,
                                 repository = repository,
                                 bubbleSecondary = bubbleSecondary,
+                                liquidGlass = liquidGlass,
+                                isDark = isDark,
                             )
                         }
                     }
@@ -3322,6 +3511,8 @@ private fun MessageBubble(
 ) {
     val own = message.isOutgoing
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    // 0.2.61：回应选择器弹窗的玻璃开关（AlbumBubble 同款，见上）。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
     val text = rememberAppText(settings)
     // 0.2.21：气泡透明度——只改气泡背景的 alpha，文字/时间/翻译/已读色一律不动；
     // 深浅主题、纯黑、渐变/照片壁纸都走这一个 bubbleColor，全部覆盖。
@@ -3588,6 +3779,8 @@ private fun MessageBubble(
                             message = message,
                             repository = repository,
                             bubbleSecondary = bubbleSecondary,
+                            liquidGlass = liquidGlass,
+                            isDark = isDark,
                             footer = if (largePreview) {
                                 {
                                     BubbleFooterContent(
@@ -3915,6 +4108,9 @@ private fun PhotoCaptionDialog(
     // 0.2.48：发图前编辑入口（单张/多张都能逐张编辑），不传就不显示编辑按钮。
     onEditUri: ((Uri) -> Unit)? = null,
     text: AppText,
+    // 0.2.61：Liquid Glass 全面开铺——调用方传开关与深色判断（默认关 = 原样）。
+    liquidGlass: Boolean = false,
+    isDark: Boolean = true,
 ) {
     val context = LocalContext.current
     // 单张按老口径解到 1024；多张缩略图解到 256 就够。
@@ -3927,6 +4123,8 @@ private fun PhotoCaptionDialog(
     }
     AlertDialog(
         onDismissRequest = { if (!sending) onDismiss() },
+        // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+        containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         confirmButton = {
             TextButton(onClick = onSend, enabled = !sending) {
                 Text(if (sending) text.sending else text.send)
@@ -3936,6 +4134,8 @@ private fun PhotoCaptionDialog(
             TextButton(onClick = onDismiss, enabled = !sending) { Text(text.cancel) }
         },
         text = {
+            // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+            if (liquidGlass) DialogBlurBehindEffect()
             Column {
                 if (uris.size == 1) {
                     val bmp = bitmaps.firstOrNull()
@@ -4914,6 +5114,9 @@ private fun ReactionsRow(
     repository: ChatRepository?,
     bubbleSecondary: Color,
     footer: (@Composable () -> Unit)? = null,
+    // 0.2.61：Liquid Glass 全面开铺——调用方传开关与深色判断（默认关 = 原样）。
+    liquidGlass: Boolean = false,
+    isDark: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var showPicker by remember { mutableStateOf(false) }
@@ -4989,8 +5192,12 @@ private fun ReactionsRow(
     if (showPicker) {
         AlertDialog(
             onDismissRequest = { showPicker = false },
+            // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("选择回应") },
             text = {
+                // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+                if (liquidGlass) DialogBlurBehindEffect()
                 if (available.isEmpty()) {
                     Text(
                         text = "没有可用的回应",
@@ -5191,6 +5398,10 @@ private fun ThreadScreen(
     val pureBlack = themeMode == "pureblack"
     // 0.2.29：消息字体大小（和主对话页一致，讨论串里的气泡也跟设置走）。
     val messageFontSize by settings.messageFontSize.collectAsState()
+    // 0.2.61：Liquid Glass 全面开铺——讨论串顶栏与输入框也变玻璃。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val threadHazeState = remember { HazeState() }
     val messages by repository.messagesFor(chatId).collectAsState()
     var threadResult by remember { mutableStateOf<ChatRepository.MessageThreadResult?>(null) }
     var loadAttempt by remember { mutableStateOf(0) }
@@ -5223,6 +5434,13 @@ private fun ThreadScreen(
         modifier = Modifier.fillMaxSize().imePadding().chatBackground(background),
         containerColor = Color.Transparent,
         topBar = {
+            // 0.2.61：讨论串顶栏变玻璃胶囊（与主对话页顶栏同款）。
+            LiquidGlassBox(
+                hazeState = threadHazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            ) {
             TopAppBar(
                 title = { Text("评论", style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
@@ -5235,6 +5453,7 @@ private fun ThreadScreen(
                     scrolledContainerColor = Color.Transparent,
                 ),
             )
+            }
         },
         bottomBar = {
             Row(
@@ -5242,10 +5461,19 @@ private fun ThreadScreen(
                     .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                // 0.2.61：讨论串输入框变玻璃胶囊（与主输入框同款；开着时
+                // TextField 容器色改透明，关着时只剩外层 Box、颜色与原来一致）。
+                LiquidGlassBox(
+                    hazeState = threadHazeState,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    enabled = liquidGlass,
+                    blurEnabled = !powerSaver,
+                    shape = RoundedCornerShape(24.dp),
+                ) {
                 TextField(
                     value = input,
                     onValueChange = { input = it },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     placeholder = {
                         Text(
                             text = "留言…",
@@ -5258,9 +5486,10 @@ private fun ThreadScreen(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                     shape = RoundedCornerShape(24.dp),
                     colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        // 0.2.61：开玻璃时容器透明（玻璃底透出来），关着时原色。
+                        focusedContainerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContainerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
                         disabledIndicatorColor = Color.Transparent,
@@ -5270,6 +5499,7 @@ private fun ThreadScreen(
                     ),
                     textStyle = ChatBodyStyle,
                 )
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(
                     modifier = Modifier.size(48.dp)
@@ -5313,7 +5543,10 @@ private fun ThreadScreen(
             LinkUriHandlerProvider(settings) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    // 0.2.61：讨论串列表是顶栏玻璃的背景层（与主对话页同款）。
+                    modifier = Modifier.weight(1f).fillMaxWidth().then(
+                        if (liquidGlass) Modifier.haze(threadHazeState) else Modifier,
+                    ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     when (val result = threadResult) {
@@ -5403,10 +5636,16 @@ private fun ChatSearchScreen(
     chatId: Long,
     title: String,
     repository: ChatRepository,
+    settings: SettingsStore,
     onBack: () -> Unit,
     onJumpToMessage: (Long) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    // 0.2.61：Liquid Glass 全面开铺——搜索顶栏变玻璃胶囊，结果行变玻璃行。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val searchHazeState = remember { HazeState() }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<ChatMessage>?>(null) }
     var searching by remember { mutableStateOf(false) }
@@ -5426,6 +5665,13 @@ private fun ChatSearchScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
+            // 0.2.61：搜索顶栏变玻璃胶囊（搜索框坐在玻璃上，容器本来就是透明的）。
+            LiquidGlassBox(
+                hazeState = searchHazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            ) {
             TopAppBar(
                 title = {
                     TextField(
@@ -5459,7 +5705,13 @@ private fun ChatSearchScreen(
                         }
                     }
                 },
+                // 0.2.61：开玻璃时顶栏底透明（玻璃透出来），关着时默认 surface 色。
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+                ),
             )
+            }
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -5496,12 +5748,26 @@ private fun ChatSearchScreen(
                     )
                 }
                 else -> {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    // 0.2.61：结果列表是顶栏玻璃的背景层；每行是轻量玻璃行
+                    //（不走 Haze/着色器，滑动不卡；关着开关时 padding 与原来一致）。
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().then(
+                            if (liquidGlass) Modifier.haze(searchHazeState) else Modifier,
+                        ),
+                    ) {
                         items(list, key = { it.id }) { message ->
                             Column(
                                 modifier = Modifier.fillMaxWidth()
+                                    .padding(
+                                        horizontal = if (liquidGlass) 12.dp else 16.dp,
+                                        vertical = if (liquidGlass) 4.dp else 10.dp,
+                                    )
+                                    .liquidGlassRow(isDark, liquidGlass)
                                     .clickable { onJumpToMessage(message.id) }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .padding(
+                                        horizontal = if (liquidGlass) 12.dp else 0.dp,
+                                        vertical = if (liquidGlass) 8.dp else 0.dp,
+                                    ),
                             ) {
                                 Text(
                                     text = message.senderName.ifEmpty { "我" },
@@ -5540,6 +5806,7 @@ private fun ChannelInfoScreen(
     item: ChatItem,
     memberCount: Int,
     repository: ChatRepository,
+    settings: SettingsStore,
     muted: Boolean,
     onToggleMute: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -5552,6 +5819,11 @@ private fun ChannelInfoScreen(
     var showSubscribers by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    // 0.2.61：Liquid Glass 全面开铺——顶栏变玻璃胶囊，三行变玻璃行。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val channelHazeState = remember { HazeState() }
     LaunchedEffect(item.id) {
         description = repository.loadChatDescription(item.id)
         inviteLink = repository.loadInviteLink(item.id)
@@ -5561,6 +5833,7 @@ private fun ChannelInfoScreen(
         SubscribersScreen(
             item = item,
             repository = repository,
+            settings = settings,
             onBack = { showSubscribers = false },
         )
         return
@@ -5569,6 +5842,13 @@ private fun ChannelInfoScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
+            // 0.2.61：频道信息顶栏变玻璃胶囊（与主对话页顶栏同款）。
+            LiquidGlassBox(
+                hazeState = channelHazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            ) {
             TopAppBar(
                 title = { Text(if (isChannel) "频道信息" else "群组信息") },
                 navigationIcon = {
@@ -5576,11 +5856,20 @@ private fun ChannelInfoScreen(
                         Icon(Icons.Default.ArrowBack, contentDescription = "返回")
                     }
                 },
+                // 0.2.61：开玻璃时顶栏底透明（玻璃透出来），关着时默认 surface 色。
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+                ),
             )
+            }
         },
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+            // 0.2.61：内容是顶栏玻璃的背景层（静态内容，玻璃感主要靠 tint 与高光）。
+            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).then(
+                if (liquidGlass) Modifier.haze(channelHazeState) else Modifier,
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(modifier = Modifier.height(24.dp))
@@ -5651,7 +5940,14 @@ private fun ChannelInfoScreen(
             }
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    // 0.2.61：三行变轻量玻璃行（不走 Haze/着色器；关着开关时
+                    // liquidGlassRow 返回原修饰、内 padding 为 0，与原来一致）。
+                    modifier = Modifier.fillMaxWidth()
+                        .liquidGlassRow(isDark, liquidGlass)
+                        .padding(
+                            horizontal = if (liquidGlass) 12.dp else 0.dp,
+                            vertical = 8.dp,
+                        ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -5666,8 +5962,13 @@ private fun ChannelInfoScreen(
                     )
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSearch)
-                        .padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .liquidGlassRow(isDark, liquidGlass)
+                        .clickable(onClick = onOpenSearch)
+                        .padding(
+                            horizontal = if (liquidGlass) 12.dp else 0.dp,
+                            vertical = 8.dp,
+                        ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -5684,8 +5985,13 @@ private fun ChannelInfoScreen(
                 }
                 // 0.2.54：订阅者 / 成员行（点进去看名单；人数走服务端，行内只显示已知数）。
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { showSubscribers = true }
-                        .padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .liquidGlassRow(isDark, liquidGlass)
+                        .clickable { showSubscribers = true }
+                        .padding(
+                            horizontal = if (liquidGlass) 12.dp else 0.dp,
+                            vertical = 8.dp,
+                        ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -5724,6 +6030,7 @@ private fun ChannelInfoScreen(
 private fun SubscribersScreen(
     item: ChatItem,
     repository: ChatRepository,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val isChannel = item.type == ChatType.Channel
@@ -5735,6 +6042,11 @@ private fun SubscribersScreen(
     var error by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    // 0.2.61：Liquid Glass 全面开铺——顶栏变玻璃胶囊，成员行变玻璃行。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val subscribersHazeState = remember { HazeState() }
 
     fun loadMore() {
         if (loading || !hasMore) return
@@ -5768,6 +6080,13 @@ private fun SubscribersScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
+            // 0.2.61：订阅者顶栏变玻璃胶囊（与主对话页顶栏同款）。
+            LiquidGlassBox(
+                hazeState = subscribersHazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            ) {
             TopAppBar(
                 title = {
                     Text(
@@ -5780,7 +6099,13 @@ private fun SubscribersScreen(
                         Icon(Icons.Default.ArrowBack, contentDescription = "返回")
                     }
                 },
+                // 0.2.61：开玻璃时顶栏底透明（玻璃透出来），关着时默认 surface 色。
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = if (liquidGlass) Color.Transparent else MaterialTheme.colorScheme.surface,
+                ),
             )
+            }
         },
     ) { padding ->
         when {
@@ -5815,13 +6140,25 @@ private fun SubscribersScreen(
             else -> {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().padding(padding),
+                    // 0.2.61：成员列表是顶栏玻璃的背景层；每行是轻量玻璃行
+                    //（不走 Haze/着色器，滑动不卡；关着开关时 padding 与原来一致）。
+                    modifier = Modifier.fillMaxSize().padding(padding).then(
+                        if (liquidGlass) Modifier.haze(subscribersHazeState) else Modifier,
+                    ),
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
                     items(members, key = { it.userId to it.displayName }) { member ->
                         Row(
                             modifier = Modifier.fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(
+                                    horizontal = if (liquidGlass) 12.dp else 16.dp,
+                                    vertical = if (liquidGlass) 4.dp else 8.dp,
+                                )
+                                .liquidGlassRow(isDark, liquidGlass)
+                                .padding(
+                                    horizontal = if (liquidGlass) 12.dp else 0.dp,
+                                    vertical = if (liquidGlass) 8.dp else 0.dp,
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             AvatarImage(

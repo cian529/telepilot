@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -61,6 +62,11 @@ import com.chan.telepilot.ai.AiProvider
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.LiquidGlassBox
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,6 +106,12 @@ fun AiAssistantScreen(
     val text = rememberAppText(settings)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 0.2.61：Liquid Glass——顶栏变玻璃胶囊、输入栏变玻璃胶囊、无 Key 提示卡片
+    // 与清空确认弹窗变玻璃；消息列表是 Haze 的背景层。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val hazeState = remember { HazeState() }
     val keyStore = remember { AiKeyStore(context) }
     val historyStore = remember(client.accountId) { AiHistoryStore(context, client.accountId) }
     val providerId by settings.aiProvider.collectAsState()
@@ -191,34 +203,50 @@ fun AiAssistantScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(text.aiAssistant, style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            provider.displayName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = text.back)
-                    }
-                },
-                actions = {
-                    if (messages.isNotEmpty()) {
-                        IconButton(onClick = { showClearConfirm = true }) {
-                            Icon(Icons.Default.Delete, contentDescription = text.aiClearHistory)
+            // 0.2.61：顶栏变玻璃胶囊（28dp 圆角、左右各 12dp 边距，与主页顶栏胶囊
+            // 同款；TopAppBar 底色开玻璃时透明、关着时原来 surface 色）。
+            LiquidGlassBox(
+                hazeState = hazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .then(
+                        if (liquidGlass) Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        else Modifier,
+                    ),
+            ) {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(text.aiAssistant, style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                provider.displayName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = text.back)
+                        }
+                    },
+                    actions = {
+                        if (messages.isNotEmpty()) {
+                            IconButton(onClick = { showClearConfirm = true }) {
+                                Icon(Icons.Default.Delete, contentDescription = text.aiClearHistory)
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surface,
+                    ),
+                )
+            }
         },
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -236,23 +264,35 @@ fun AiAssistantScreen(
                         .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    TextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        placeholder = { Text(text.aiInputHint) },
-                        singleLine = false,
-                        maxLines = 5,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { send() }),
+                    // 0.2.61：输入框变玻璃胶囊（开着时包 LiquidGlassBox、容器色透明；
+                    // 关着时 LiquidGlassBox 只剩普通 Box，TextField 与原来一样）。
+                    LiquidGlassBox(
+                        hazeState = hazeState,
+                        enabled = liquidGlass,
+                        blurEnabled = !powerSaver,
                         shape = RoundedCornerShape(24.dp),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                        ),
-                    )
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        TextField(
+                            value = input,
+                            onValueChange = { input = it },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            placeholder = { Text(text.aiInputHint) },
+                            singleLine = false,
+                            maxLines = 5,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { send() }),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = if (liquidGlass) Color.Transparent
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                unfocusedContainerColor = if (liquidGlass) Color.Transparent
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                        )
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     IconButton(
                         onClick = send,
@@ -276,24 +316,37 @@ fun AiAssistantScreen(
         ) {
             if (!keyPresent) {
                 // 没填当前供应商的 Key：明确提示 + 两个入口（去设置 / 去获取 Key）。
-                Column(
+                // 0.2.61：提示卡片变玻璃卡片（开着时包 LiquidGlassBox、底色透明；
+                // 关着时 LiquidGlassBox 只剩普通 Box，卡片与原来一样）。
+                LiquidGlassBox(
+                    hazeState = hazeState,
+                    enabled = liquidGlass,
+                    blurEnabled = !powerSaver,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    Text(
-                        text.aiNoKeyHint,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Spacer(modifier = Modifier.padding(top = 12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onOpenAiSettings) {
-                            Text(text.aiGoSettings)
-                        }
-                        Button(onClick = { openLink(context, provider.keyUrl, true) }) {
-                            Text(text.aiGetKey)
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (liquidGlass) Color.Transparent
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            )
+                            .padding(16.dp),
+                    ) {
+                        Text(
+                            text.aiNoKeyHint,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(modifier = Modifier.padding(top = 12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onOpenAiSettings) {
+                                Text(text.aiGoSettings)
+                            }
+                            Button(onClick = { openLink(context, provider.keyUrl, true) }) {
+                                Text(text.aiGetKey)
+                            }
                         }
                     }
                 }
@@ -313,7 +366,8 @@ fun AiAssistantScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .then(if (liquidGlass) Modifier.haze(hazeState) else Modifier),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(messages.size) { idx ->
@@ -362,8 +416,14 @@ fun AiAssistantScreen(
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
+            // 0.2.61：清空确认弹窗铺玻璃（容器半透明 + 窗口背后模糊，只在开关开着时）。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark)
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(text.aiClearHistory) },
-            text = { Text(text.aiClearConfirm) },
+            text = {
+                if (liquidGlass) DialogBlurBehindEffect()
+                Text(text.aiClearConfirm)
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirm = false

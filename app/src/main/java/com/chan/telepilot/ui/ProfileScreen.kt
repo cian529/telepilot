@@ -49,7 +49,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -59,12 +61,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.chan.telepilot.data.ContactItem
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.data.StoryItem
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibManager
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.appBackground
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -83,6 +92,9 @@ fun ProfileScreen(
     manager: TdLibManager,
     onOpenAccountEdit: () -> Unit,
     onOpenSettings: () -> Unit,
+    // 0.2.61：玻璃开关由调用方（MainActivity）把 SettingsStore 传下来；
+    // 没传时玻璃全关、界面与原来一模一样。
+    settings: SettingsStore? = null,
 ) {
     val accounts by manager.accounts.collectAsState()
     val activeId by manager.activeAccountId.collectAsState()
@@ -105,6 +117,14 @@ fun ProfileScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showBigAvatar by remember { mutableStateOf(false) }
     var showAvatarMenu by remember { mutableStateOf(false) }
+    // 0.2.61：Liquid Glass——顶栏变玻璃胶囊、电话卡片与动态页签变玻璃卡片、
+    // 大头像弹窗变玻璃弹窗；滚动内容是 Haze 的背景层。
+    val liquidGlass by (settings?.liquidGlassEnabled ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val powerSaver by (settings?.powerSaver ?: remember { MutableStateFlow(false) })
+        .collectAsState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val hazeState = remember { HazeState() }
 
     fun reloadMe() {
         scope.launch {
@@ -148,60 +168,79 @@ fun ProfileScreen(
         modifier = Modifier.fillMaxSize().appBackground().statusBarsPadding(),
     ) {
         // —— 顶栏：二维码（左）、⋮ 菜单（右） ——
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // 0.2.61：开玻璃时变通栏胶囊（56dp 高、28dp 圆角、左右各 12dp 边距，
+        // 与主页顶栏胶囊同款）；关着时 LiquidGlassBox 只剩一个普通 Box，
+        // 里面的 Row 与原来一模一样。
+        LiquidGlassBox(
+            hazeState = hazeState,
+            enabled = liquidGlass,
+            blurEnabled = !powerSaver,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth()
+                .then(
+                    if (liquidGlass) Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    else Modifier,
+                ),
         ) {
-            IconButton(onClick = { showQr = true }) {
-                Icon(
-                    imageVector = Icons.Default.QrCode2,
-                    contentDescription = "我的二维码",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            Box {
-                IconButton(onClick = { showMenu = true }) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .then(
+                        if (liquidGlass) Modifier.height(56.dp).padding(horizontal = 8.dp)
+                        else Modifier.padding(horizontal = 4.dp),
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { showQr = true }) {
                     Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "更多",
+                        imageVector = Icons.Default.QrCode2,
+                        contentDescription = "我的二维码",
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("分享名片") },
-                        onClick = {
-                            showMenu = false
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, "$displayName\n$profileLink")
-                            }
-                            context.startActivity(
-                                Intent.createChooser(intent, "分享名片"),
-                            )
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("复制用户名") },
-                        onClick = {
-                            showMenu = false
-                            if (username.isNotBlank()) {
-                                clipboard.setText(AnnotatedString("@$username"))
-                                Toast.makeText(context, "用户名已复制", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "你还没有设置用户名", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("复制个人链接") },
-                        onClick = {
-                            showMenu = false
-                            clipboard.setText(AnnotatedString(profileLink))
-                            Toast.makeText(context, "链接已复制", Toast.LENGTH_SHORT).show()
-                        },
-                    )
+                Spacer(modifier = Modifier.weight(1f))
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "更多",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("分享名片") },
+                            onClick = {
+                                showMenu = false
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, "$displayName\n$profileLink")
+                                }
+                                context.startActivity(
+                                    Intent.createChooser(intent, "分享名片"),
+                                )
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("复制用户名") },
+                            onClick = {
+                                showMenu = false
+                                if (username.isNotBlank()) {
+                                    clipboard.setText(AnnotatedString("@$username"))
+                                    Toast.makeText(context, "用户名已复制", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "你还没有设置用户名", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("复制个人链接") },
+                            onClick = {
+                                showMenu = false
+                                clipboard.setText(AnnotatedString(profileLink))
+                                Toast.makeText(context, "链接已复制", Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -209,6 +248,7 @@ fun ProfileScreen(
         Column(
             modifier = Modifier.fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .then(if (liquidGlass) Modifier.haze(hazeState) else Modifier)
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -284,41 +324,62 @@ fun ProfileScreen(
             Spacer(modifier = Modifier.height(16.dp))
             // —— 电话卡片 ——
             if (phone.isNotBlank()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(12.dp),
+                // 0.2.61：电话卡片变玻璃卡片（开着时包 LiquidGlassBox、Surface 底色透明；
+                // 关着时 LiquidGlassBox 只剩普通 Box，Surface 与原来一样）。
+                LiquidGlassBox(
+                    hazeState = hazeState,
+                    enabled = liquidGlass,
+                    blurEnabled = !powerSaver,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = phone,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "手机",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Surface(
+                        color = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = phone,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "手机",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
             // —— 动态页签 ——
-            Row(modifier = Modifier.fillMaxWidth()) {
-                StoryTab(
-                    title = "动态",
-                    selected = storyTab == 0,
-                    onClick = { storyTab = 0 },
-                    modifier = Modifier.weight(1f),
-                )
-                StoryTab(
-                    title = "已归档的动态",
-                    selected = storyTab == 1,
-                    onClick = { storyTab = 1 },
-                    modifier = Modifier.weight(1f),
-                )
+            // 0.2.61：页签行变玻璃胶囊（开着时包 LiquidGlassBox；关着时只剩普通 Box，
+            // 里面的 StoryTab 与原来一样）。
+            LiquidGlassBox(
+                hazeState = hazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    StoryTab(
+                        title = "动态",
+                        selected = storyTab == 0,
+                        onClick = { storyTab = 0 },
+                        modifier = Modifier.weight(1f),
+                    )
+                    StoryTab(
+                        title = "已归档的动态",
+                        selected = storyTab == 1,
+                        onClick = { storyTab = 1 },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(16.dp))
             val list = if (storyTab == 0) stories else archivedStories
@@ -403,7 +464,14 @@ fun ProfileScreen(
         QrCodeDialog(link = profileLink, onDismiss = { showQr = false })
     }
     if (showBigAvatar) {
-        AvatarDialog(file = avatarFile, name = displayName, onDismiss = { showBigAvatar = false })
+        AvatarDialog(
+            file = avatarFile,
+            name = displayName,
+            onDismiss = { showBigAvatar = false },
+            // 0.2.61：大头像弹窗铺玻璃（容器半透明 + 窗口背后模糊，只在开关开着时）。
+            liquidGlass = liquidGlass,
+            isDark = isDark,
+        )
     }
 }
 
@@ -500,6 +568,10 @@ fun AvatarDialog(
     file: File?,
     name: String,
     onDismiss: () -> Unit,
+    // 0.2.61：玻璃开关 + 深浅（ProfileScreen 传下来；账号页等老调用方不传，
+    // 默认关、弹窗与原来一样）。
+    liquidGlass: Boolean = false,
+    isDark: Boolean = true,
 ) {
     var bitmap by remember(file?.absolutePath) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(file?.absolutePath) {
@@ -508,8 +580,10 @@ fun AvatarDialog(
         }
     }
     Dialog(onDismissRequest = onDismiss) {
+        if (liquidGlass) DialogBlurBehindEffect()
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = if (liquidGlass) glassDialogContainerColor(isDark)
+            else MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(16.dp),
         ) {
             Column(

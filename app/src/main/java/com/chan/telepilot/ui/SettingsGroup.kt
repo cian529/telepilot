@@ -1,10 +1,12 @@
 package com.chan.telepilot.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -18,17 +20,102 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.chan.telepilot.data.SettingsStore
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.SectionLabelStyle
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
+
+/**
+ * 设置页玻璃状态（0.2.61，Liquid Glass 全面开铺）。
+ * 几乎所有设置子页都用 SettingsGroup 搭分组，一个 CompositionLocal 就能让
+ * 十几个子页自动铺上玻璃，不用每个 SettingsGroup 调用点都传参：
+ * 各页面在顶层调 rememberSettingsGlass(settings) 拿到一份，提供给整页；
+ * 没提供的地方用默认值（enabled=false），界面与原来一模一样。
+ * isDark 与 LiquidGlassBox 同口径（background luminance < 0.5f），
+ * 供弹窗 containerColor 等需要的地方复用。
+ */
+data class SettingsGlassState(
+    val enabled: Boolean,
+    val powerSaver: Boolean,
+    val hazeState: HazeState,
+    val isDark: Boolean,
+)
+
+/** 未提供的默认值：玻璃关着——任何漏包页面的地方都渲染成原来样子。 */
+val LocalSettingsGlass = staticCompositionLocalOf {
+    SettingsGlassState(
+        enabled = false,
+        powerSaver = false,
+        hazeState = HazeState(),
+        isDark = true,
+    )
+}
+
+/**
+ * 读一次开关 + 省电 + 记一个 HazeState（每页一份）。
+ * 在页面顶层无条件调用（hooks 必须在任何早退 return 之前），
+ * 再用 CompositionLocalProvider(LocalSettingsGlass provides glass)
+ * 包住整页内容（脚手架 + 弹窗）。
+ */
+@Composable
+fun rememberSettingsGlass(settings: SettingsStore): SettingsGlassState {
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val hazeState = remember { HazeState() }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return remember(liquidGlass, powerSaver, hazeState, isDark) {
+        SettingsGlassState(liquidGlass, powerSaver, hazeState, isDark)
+    }
+}
+
+/**
+ * 设置子页的玻璃壳（0.2.61）：一层包完三件事——
+ * 1) CompositionLocalProvider，把本页的玻璃状态给页里所有 SettingsGroup / 弹窗；
+ * 2) 玻璃开着时给整页挂 Modifier.haze(hazeState) 做模糊源（Box 是
+ *    fillMaxSize，捕获层只有视口大小；滚动内容在它里面平移，卡片从它取模糊）；
+ * 3) 玻璃关着时只剩一个透明 Box，布局与原来一模一样。
+ * 脚手架在 SettingsMenu.kt 里、它的滚动容器改不了，所以 haze 挂在这里的
+ * Box 上（效果等同：滚动内容都在这个 Box 里面）。弹窗也在这个壳里调用，
+ * 弹窗内容在独立窗口里、不进捕获层，只读开关状态做容器色 + 窗口模糊。
+ * 有早退 return 的页面（隐私/通知/账号的子页替换）：壳放在早退之后，
+ * 被换上去的子页自己再包一个壳（各有 settings 参数，见各页）。
+ */
+@Composable
+fun SettingsGlassScope(
+    glass: SettingsGlassState,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalSettingsGlass provides glass) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (glass.enabled) Modifier.haze(glass.hazeState) else Modifier),
+        ) {
+            content()
+        }
+    }
+}
 
 /**
  * 设置页分组样式（0.2.2，Turrit 分组样式）。
  * 分组标题（12sp Medium、0.8 字距、次级色）+ 圆角 12dp 卡片；
  * 卡片内行高 56dp（上下各 8dp 内边距 + 内容最小 40dp）、行尾放开关/单选/箭头；
  * 行与行之间用细线分隔（仅设置分组卡片内，聊天列表/联系人列表没有分隔线）。
+ * 0.2.61：玻璃开着时卡片换成 LiquidGlassBox（同款 12dp 圆角，Haze 实时模糊 +
+ * 折射 + 边缘高光；省电模式开着时模糊降级成半透明底）；关着时走原来的 Surface，
+ * 与原来一模一样。行本身不单独做玻璃——行在玻璃卡片里就是玻璃上的文字，
+ * 再套一层行玻璃是玻璃摞玻璃，字反而糊、滑动也更卡；分隔线保持原样。
  */
 @Composable
 fun SettingsGroup(
@@ -36,6 +123,7 @@ fun SettingsGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val glass = LocalSettingsGlass.current
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = title,
@@ -43,12 +131,24 @@ fun SettingsGroup(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(content = content)
+        if (glass.enabled) {
+            LiquidGlassBox(
+                hazeState = glass.hazeState,
+                enabled = true,
+                blurEnabled = !glass.powerSaver,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth(), content = content)
+            }
+        } else {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(content = content)
+            }
         }
     }
 }

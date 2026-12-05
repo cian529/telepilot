@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.BuildConfig
+import com.chan.telepilot.data.SettingsStore
 
 /**
  * 关于页（0.2.5，设置 → 关于，真信息）。
@@ -16,7 +17,13 @@ import com.chan.telepilot.BuildConfig
  * 与 versionCode 11 / versionName 0.2.8 一致）。
  */
 @Composable
-fun AboutPage(onBack: () -> Unit) {
+fun AboutPage(
+    settings: SettingsStore,
+    onBack: () -> Unit,
+) {
+    // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃；关着时与原来一样）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "关于", onBack = onBack) {
         SettingsGroup(title = "CianGram") {
             SettingsRow(
@@ -55,5 +62,6 @@ fun AboutPage(onBack: () -> Unit) {
             modifier = Modifier.padding(horizontal = 16.dp),
         )
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }

@@ -33,6 +33,8 @@ fun LanguagePage(
 ) {
     val mode by settings.language.collectAsState()
     val context = LocalContext.current
+    // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
 
     fun select(newMode: String) {
         if (newMode == mode) return
@@ -40,6 +42,7 @@ fun LanguagePage(
         (context as? Activity)?.recreate()
     }
 
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "语言", onBack = onBack) {
         SettingsGroup(title = "语言") {
             LanguageOptionRow(
@@ -64,6 +67,7 @@ fun LanguagePage(
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }
 

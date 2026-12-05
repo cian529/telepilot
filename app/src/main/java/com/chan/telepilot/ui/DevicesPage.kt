@@ -35,6 +35,8 @@ import com.chan.telepilot.data.ActiveSessionInfo
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -69,6 +71,8 @@ fun DevicesPage(
     var showAddLink by remember { mutableStateOf(false) }
     var ttlDialog by remember { mutableStateOf(false) }
     val ttlDays by settings.sessionTtlDays.collectAsState()
+    // 0.2.61：玻璃壳用的状态（分组卡片 + 弹窗自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
 
     fun reload() {
         scope.launch { sessions = repository?.loadActiveSessions() }
@@ -80,6 +84,7 @@ fun DevicesPage(
 
     if (showScanner && repository != null) {
         QrScannerScreen(
+            settings = settings,
             onResult = { link ->
                 showScanner = false
                 scope.launch {
@@ -97,6 +102,7 @@ fun DevicesPage(
         return
     }
 
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "设备", onBack = onBack) {
         if (repository == null) {
             Text(
@@ -230,8 +236,10 @@ fun DevicesPage(
     if (selected != null && repository != null) {
         AlertDialog(
             onDismissRequest = { selectedSession = null },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(selected.deviceModel.ifBlank { selected.applicationName }) },
             text = {
+                if (glass.enabled) DialogBlurBehindEffect()
                 Column {
                     Text(
                         text = "应用：${selected.applicationName} ${selected.applicationVersion}\n" +
@@ -288,8 +296,10 @@ fun DevicesPage(
     if (ttlDialog && repository != null) {
         AlertDialog(
             onDismissRequest = { ttlDialog = false },
+            containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("自动终止旧会话") },
             text = {
+                if (glass.enabled) DialogBlurBehindEffect()
                 SettingsGroup(title = "如果我不上线") {
                     for ((days, label) in listOf(
                         30 to "1 个月",
@@ -333,6 +343,7 @@ fun DevicesPage(
             },
         )
     }
+    }
 }
 
 /** 手动粘贴 tg://login 链接关联设备（扫码不方便时的保底）。 */
@@ -342,6 +353,8 @@ private fun AddDeviceLinkDialog(
     onDismiss: () -> Unit,
     onDone: () -> Unit,
 ) {
+    // 0.2.61：弹窗也变玻璃（读本页提供的开关状态；关着时与原来一样）。
+    val glass = LocalSettingsGlass.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf("") }
@@ -350,8 +363,10 @@ private fun AddDeviceLinkDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = if (glass.enabled) glassDialogContainerColor(glass.isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("添加设备") },
         text = {
+            if (glass.enabled) DialogBlurBehindEffect()
             Column {
                 Text(
                     text = "桌面版 / 网页版 Telegram → 设置 → 设备 → 关联桌面设备，" +

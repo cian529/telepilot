@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.PasswordStateInfo
+import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
 import kotlinx.coroutines.launch
@@ -38,6 +39,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun TwoStepVerificationPage(
     client: TdLibClient?,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val repository = remember(client) { client?.let { ChatRepository(it) } }
@@ -80,6 +82,9 @@ fun TwoStepVerificationPage(
         Toast.makeText(context, error, Toast.LENGTH_LONG).show()
     }
 
+    // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
+    val glass = rememberSettingsGlass(settings)
+    SettingsGlassScope(glass) {
     SettingsSubPageScaffold(title = "两步验证", onBack = onBack) {
         if (repository == null) {
             return@SettingsSubPageScaffold
@@ -458,6 +463,7 @@ fun TwoStepVerificationPage(
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
+    }
     }
 }
 
