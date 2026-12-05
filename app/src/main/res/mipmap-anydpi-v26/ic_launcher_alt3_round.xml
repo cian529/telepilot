@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 0.2.29：roundIcon 也用自适应（与 ic_launcher_alt3.xml 同层），圆形启动器下
-     纸飞机同样占约六成。 -->
+<!-- 0.2.56：roundIcon 也用自适应（与 ic_launcher_alt3.xml 同层），圆形启动器下
+     玻璃 tile 完整不裁（tile 对角线半长约 46dp < 圆遮罩半径 54dp）。 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_alt3_background" />
     <foreground android:drawable="@drawable/ic_launcher_alt3_foreground" />

@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 0.2.51：启动图标换新图——前景层是抠出来的白色圆脸（透明底，rembg u2net
-     抠图；圆脸包围盒落在 66dp 安全区内、居中；背景层是亮蓝渐变）。
+<!-- 0.2.56：默认图标换成玻璃纸飞机——前景层是用户发的玻璃 tile（透明玻璃纸飞机 +
+     紫渐变 CianGram 字），手工圆角矩形 mask 抠图（rembg 在白底白 tile 上会花，
+     见 icon-work/ciangram-0.2.56/build_icons.py）；tile 宽 66dp、居中，纸飞机
+     与字全落在 66dp 安全区内，任何遮罩（圆/圆角方/方）都不裁内容；背景层是
+     CianGram 主色 #5288C1 纯色。
      前景位图按密度放在 mipmap-*/ic_launcher_alt3_foreground.png（108dp）。 -->
 <bitmap xmlns:android="http://schemas.android.com/apk/res/android"
     android:src="@mipmap/ic_launcher_alt3_foreground"

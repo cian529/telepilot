@@ -180,7 +180,10 @@ import com.chan.telepilot.ui.theme.ChatQuoteNameStyle
 import com.chan.telepilot.ui.theme.ChatQuotePreviewStyle
 import com.chan.telepilot.ui.theme.ChatSenderNameStyle
 import com.chan.telepilot.ui.theme.ChatTimeStyle
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.SenderNameColors
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -285,6 +288,11 @@ fun ChatScreen(
     val animationsEnabled by settings.animationsEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
     val animEnabled = animationsEnabled && !powerSaver
+    // 0.2.56：Liquid Glass（实验功能，默认关）——聊天顶栏变玻璃，消息列表变
+    // 背景层（chatHazeState 挂在消息 LazyColumn 上；列表从顶栏下面滑过时，
+    // 顶栏玻璃里能看到模糊的消息）。省电模式开着时模糊降级成半透明底。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+    val chatHazeState = remember { HazeState() }
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
     // 0.2.8：纯黑主题（themeMode == "pureblack" 时对方气泡提亮，见 MessageBubble）。
@@ -1228,7 +1236,16 @@ fun ChatScreen(
         topBar = {
             // 0.2.3：顶栏透明，露出聊天背景——整屏一个色，别像 0.2.2 那样顶上一块纯黑。
             // 0.2.4：群聊顶栏加头像 + 成员数/在线数（官方样式），别只有光秃秃一个标题。
-            TopAppBar(
+            // 0.2.56：顶栏变玻璃（LiquidGlassBox：Haze 模糊 + AGSL 折射 + 边缘高光）。
+            // 壁纸是照片、有纹理，折射在这里最看得出来；消息从顶栏下面滑过时，
+            // 玻璃里能看到模糊的气泡。子页（频道信息等）的顶栏这次不动。
+            LiquidGlassBox(
+                hazeState = chatHazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            ) {
+                TopAppBar(
                 title = {
                     val item = headerItem
                     if (item != null) {
@@ -1384,7 +1401,8 @@ fun ChatScreen(
                     containerColor = Color.Transparent,
                     scrolledContainerColor = Color.Transparent,
                 ),
-            )
+                )
+            }
         },
         bottomBar = {
             if (joinState == ChatRepository.JoinState.JOINABLE ||
@@ -1836,7 +1854,12 @@ fun ChatScreen(
             LazyColumn(
                 state = listState,
                 // 0.2.4：消息列左右留边、整体往中间收（官方样式），气泡不贴屏幕边。
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                // 0.2.56：消息列是 Haze 的背景层（Modifier.haze(chatHazeState)）——
+                // 顶栏的 hazeChild 采的就是它。消息从顶栏下面滑过时，顶栏玻璃里
+                // 能看到模糊的气泡。开关关着时 haze 不画东西。
+                modifier = Modifier.weight(1f).fillMaxWidth().then(
+                    if (liquidGlass) Modifier.haze(chatHazeState) else Modifier,
+                ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 itemsIndexed(displayItems, key = { _, item ->

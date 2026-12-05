@@ -21,6 +21,11 @@ import android.content.pm.PackageManager
  * 0.2.29：默认图标换成官方 Telegram 版（紫渐变底 + 蓝白渐变纸飞机，飞机
  * 占图标约六成）；星星球已彻底去掉，default 的文案从“默认（星星）”改成
  * “默认（纸飞机）”。alt1/alt2/alt3 三个可选项不动。
+ * 0.2.51：默认图标换成亮蓝渐变底 + 白脸（alt3 的资源被换成白脸，
+ * MainActivity 本来就指向 ic_launcher_alt3，manifest 不用改）。
+ * 0.2.56：默认图标换成玻璃纸飞机（用户发的图：白底圆角方块 + 透明玻璃
+ * 纸飞机 + 紫渐变 CianGram 字；前景 tile 宽 66dp，背景纯色 #5288C1 钢蓝；
+ * Alt1/Alt2/雷达的资源没动，MainActivity 仍指向 ic_launcher_alt3）。
  */
 object AppIconHelper {
     const val KEY_DEFAULT = "default"

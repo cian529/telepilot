@@ -120,6 +120,28 @@ fun ChatSettingsPage(
                     )
                 },
             )
+            // 0.2.56：Liquid Glass（实验功能，默认关）——顶栏、底部导航、悬浮按钮、
+            // 弹窗变玻璃（Haze 实时模糊 + AGSL 折射 + 边缘高光），聊天列表每行变
+            // 轻量玻璃。省电模式开着时模糊自动降级成半透明底（开关本身不用关）。
+            SettingsDivider()
+            val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+            SettingsRow(
+                title = "Liquid Glass",
+                subtitle = if (powerSaver) {
+                    "省电模式已开启，模糊已暂停（只留玻璃底色）"
+                } else if (liquidGlass) {
+                    "顶栏、底栏、悬浮按钮已变玻璃"
+                } else {
+                    "顶栏、底栏、悬浮按钮变玻璃（实验功能）"
+                },
+                onClick = { settings.setLiquidGlassEnabled(!liquidGlass) },
+                trailing = {
+                    Switch(
+                        checked = liquidGlass,
+                        onCheckedChange = { settings.setLiquidGlassEnabled(it) },
+                    )
+                },
+            )
         }
         Spacer(modifier = Modifier.height(24.dp))
         // ---- 0.2.7：主题颜色（五档强调色，点了真改主题）----

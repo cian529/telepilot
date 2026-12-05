@@ -95,7 +95,11 @@ import com.chan.telepilot.ui.theme.HomeFilterTabStyle
 import com.chan.telepilot.ui.theme.HomePreviewStyle
 import com.chan.telepilot.ui.theme.HomeTimeStyle
 import com.chan.telepilot.ui.theme.HomeTopTitleStyle
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.appBackground
+import com.chan.telepilot.ui.theme.liquidGlassRow
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -296,6 +300,13 @@ fun ChatListScreen(
         "dark", "pureblack" -> true
         else -> systemDark
     }
+    // 0.2.56：Liquid Glass（实验功能，默认关）——顶栏 + FAB 变玻璃，列表变
+    // 背景层（listHazeState 挂在 LazyColumn 上，顶栏/FAB 的 hazeChild 采它；
+    // 列表内容从 FAB 下面滑过时才看得出实时模糊）。省电模式开着时模糊降级
+    // 成半透明底（blurEnabled=false，Haze 画 fallbackTint）。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
+    val listHazeState = remember { HazeState() }
     // 全局搜索结果（SearchChats + SearchPublicChats，防抖 300ms）。
     var globalResults by remember { mutableStateOf<List<ChatItem>?>(null) }
     // 0.2.53：搜索框里的 t.me 链接解析结果（邀请链接 / 公开用户名）。
@@ -365,7 +376,18 @@ fun ChatListScreen(
             // 给 topBar 加过状态栏 inset，等于状态栏高度被算了两次，标题比聊天页的
             // TopAppBar 标题低约一个状态栏高度（用户 19:43 两张截图实测：聊天页标题
             // 贴着状态栏，主页标题多出一截黑空）。去掉它，只剩状态栏本身的高度。
-            Column(modifier = Modifier) {
+            // 0.2.56：顶栏变玻璃（LiquidGlassBox：Haze 模糊 + AGSL 折射 + 边缘高光）。
+            // 诚实说明：顶栏是固定头，列表不会从它下面滑过，背景又是静态渐变，
+            // Haze 在这里几乎看不出动；玻璃感主要靠 tint 与高光。真正“列表从玻璃下
+            // 模糊滑过”要把列表改成 edge-to-edge（内容顶进栏下，栏悬浮在列表上），
+            // 那是下一版的活。
+            LiquidGlassBox(
+                hazeState = listHazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            ) {
+                Column(modifier = Modifier) {
                 Row(
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                         .padding(start = 16.dp, end = 4.dp),
@@ -528,14 +550,35 @@ fun ChatListScreen(
                     }
                 }
             }
+            }
         },
         floatingActionButton = {
             // 0.2.39：右下角 + 号是新建入口，点开弹出菜单（新建消息/群组/频道/
             // 联系人）。菜单锚在 FAB 外的 Box 上（DropdownMenu 要找父级 Box 定位，
             // 与 0.2.11 的 ⋮ 菜单同款写法；FAB 在底部，菜单没有下方空间时自动弹在上方）。
             Box {
-                FloatingActionButton(onClick = { showNewMenu = true }) {
-                    Icon(Icons.Default.Add, contentDescription = "新建")
+                // 0.2.56：FAB 变玻璃——开着时 56dp 玻璃圆钮（Haze 模糊 + AGSL 折射
+                // + 边缘高光），列表从它下面滑过、头像/文字从底下透出来，折射最
+                // 看得出来；关着时原样 FloatingActionButton。
+                if (liquidGlass) {
+                    LiquidGlassBox(
+                        hazeState = listHazeState,
+                        enabled = true,
+                        blurEnabled = !powerSaver,
+                        shape = CircleShape,
+                        modifier = Modifier.size(56.dp).clickable { showNewMenu = true },
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "新建",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                } else {
+                    FloatingActionButton(onClick = { showNewMenu = true }) {
+                        Icon(Icons.Default.Add, contentDescription = "新建")
+                    }
                 }
                 DropdownMenu(
                     expanded = showNewMenu,
@@ -908,7 +951,15 @@ fun ChatListScreen(
                     )
                 }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                // 0.2.56：列表是 Haze 的背景层（Modifier.haze(listHazeState)）——
+                // 顶栏/FAB 的 hazeChild 采的就是它。列表内容从 FAB 下面滑过时，
+                // FAB 的玻璃里能看到模糊的头像/文字。开关关着时 haze 不画东西，
+                // 列表与原来一模一样。
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().then(
+                        if (liquidGlass) Modifier.haze(listHazeState) else Modifier,
+                    ),
+                ) {
                     items(filtered, key = { it.id }) { chat ->
                         ChatRow(
                             chat = chat,
@@ -918,6 +969,9 @@ fun ChatListScreen(
                             text = text,
                             onClick = { onOpenChat(chat) },
                             onLongClick = { longPressChat = chat },
+                            // 0.2.56：每行轻量玻璃（半透明底 + 细高光，不走 Haze）。
+                            liquidGlass = liquidGlass,
+                            isDark = isDark,
                         )
                     }
                 }
@@ -1385,15 +1439,33 @@ private fun ChatRow(
     text: AppText,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    // 0.2.56：轻量玻璃——开着时每行半透明底 + 细高光（不走 Haze、不走着色器，
+    // 滑动不卡）；关着时下面 modifier 与原来一模一样。
+    liquidGlass: Boolean = false,
+    isDark: Boolean = true,
 ) {
     // 0.2.2：行与行之间没有分隔线（官方/Turrit 样式），只用 12dp 纵向留白区分。
+    // 0.2.56：开玻璃时改成卡片——外 padding（0, 4dp）留出行与行的 8dp 缝，
+    // 内 padding（12dp, 8dp）放内容；内容位置与原来（12dp, 12dp）一致
+    // （外 0+内 12 = 12dp 横向，外 4+内 8 = 12dp 纵向半距）。
     Row(
-        modifier = Modifier.fillMaxWidth()
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+        modifier = if (liquidGlass) {
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 0.dp, vertical = 4.dp)
+                .liquidGlassRow(isDark, enabled = true)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        } else {
+            Modifier.fillMaxWidth()
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+        },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AvatarImage(chat = chat, repository = repository, size = 48.dp)

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 0.2.29：默认图标是官方 Telegram 版（紫渐变底 + 蓝白渐变纸飞机，飞机占视口
-     约六成）。自适应图标按整格渲染，启动器遮罩只裁透明角；各密度 PNG 仍在，
-     删掉本文件与 ic_launcher_alt3_round.xml 即回落到 PNG。星星球（0.2.19）
-     已彻底去掉。 -->
+<!-- 0.2.56：默认图标换成玻璃纸飞机（白玻璃 tile + 透明玻璃纸飞机 + 紫渐变
+     CianGram 字，tile 宽 66dp 居中；背景层是 CianGram 主色 #5288C1 纯色）。
+     自适应图标按整格渲染，启动器遮罩只裁透明角；各密度 PNG 仍在，删掉本文件
+     与 ic_launcher_alt3_round.xml 即回落到 PNG。0.2.51 的白脸蓝底已换掉。 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_alt3_background" />
     <foreground android:drawable="@drawable/ic_launcher_alt3_foreground" />

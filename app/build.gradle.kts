@@ -12,8 +12,8 @@ android {
         applicationId = "com.chan.telepilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 58
-        versionName = "0.2.55"
+        versionCode = 59
+        versionName = "0.2.56"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -125,6 +125,14 @@ dependencies {
     // Lottie（0.2.44）：.tgs 动态贴纸 / 动态表情渲染（TGS 是 gzip 压过的 Lottie JSON，
     // 解压后用 lottie-compose 循环播放；6.4.0 已在 Maven Central 验过存在）。
     implementation("com.airbnb.android:lottie-compose:6.4.0")
+
+    // Haze（0.2.56）：Liquid Glass 实时模糊——顶栏/底栏/悬浮按钮的玻璃底。
+    // 1.1.0 已在 Maven Central 核过：AAR 存在，androidx.compose.ui/foundation
+    // 1.7.5（与 BOM 2024.09.00 的 1.7.2 同 1.7 线，二进制兼容），kotlin-stdlib
+    // 2.0.21（与本工程 Kotlin 2.0.20 同 2.0 线）。不用 2.x（要 Compose 1.8+ /
+    // Kotlin 2.1，会把工具链顶上去；2.x 的 haze-glass 折射模块也一样拿不到）。
+    // API：Modifier.haze(state) 画背景层 + Modifier.hazeChild(state, style) 画玻璃面。
+    implementation("dev.chrisbanes.haze:haze-android:1.1.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

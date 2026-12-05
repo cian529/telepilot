@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 0.2.51：新图标白脸蓝底——背景层是参考图里的亮蓝渐变（上 #00B0FD 浅蓝，下 #0070DC 深蓝）。 -->
+<!-- 0.2.56：默认图标换成玻璃纸飞机——背景层是 CianGram 主色钢蓝 #5288C1 纯色，
+     与前景的白玻璃 tile + 紫渐变 CianGram 字配（前景见 ic_launcher_alt3_foreground）。
+     0.2.51 的亮蓝渐变（#00B0FD→#0070DC）已换掉。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <gradient
-        android:type="linear"
-        android:angle="270"
-        android:startColor="#00B0FD"
-        android:endColor="#0070DC" />
+    <solid android:color="#5288C1" />
 </shape>

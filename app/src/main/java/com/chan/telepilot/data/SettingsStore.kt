@@ -204,6 +204,16 @@ class SettingsStore(context: Context) {
     val inAppBrowser: StateFlow<Boolean> = _inAppBrowser.asStateFlow()
     fun setInAppBrowser(enabled: Boolean) = putBoolean("in_app_browser", enabled, _inAppBrowser)
 
+    /**
+     * Liquid Glass（0.2.56，实验功能，默认关）：顶栏、底部导航、悬浮按钮、弹窗变
+     * 玻璃（Haze 实时模糊 + AGSL 折射 + 边缘高光），聊天列表每行变轻量玻璃。
+     * 关着时界面与原来一模一样；省电模式开着时模糊自动降级成半透明底（不费电）。
+     */
+    private val _liquidGlassEnabled = booleanFlow("liquid_glass_enabled", false)
+    val liquidGlassEnabled: StateFlow<Boolean> = _liquidGlassEnabled.asStateFlow()
+    fun setLiquidGlassEnabled(enabled: Boolean) =
+        putBoolean("liquid_glass_enabled", enabled, _liquidGlassEnabled)
+
     /** 回车键发送消息：开着输入框按回车直接发，关着回车换行。默认关（沿用现习惯）。 */
     private val _sendOnEnter = booleanFlow("send_on_enter", false)
     val sendOnEnter: StateFlow<Boolean> = _sendOnEnter.asStateFlow()

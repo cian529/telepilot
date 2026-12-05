@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -95,10 +96,15 @@ import com.chan.telepilot.ui.ShareTargetScreen
 import com.chan.telepilot.ui.rememberAppText
 import org.drinkless.tdlib.TdApi
 import com.chan.telepilot.ui.theme.AccentColors
+import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
 import com.chan.telepilot.ui.theme.HomeBadgeStyle
 import com.chan.telepilot.ui.theme.HomeNavLabelStyle
+import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.TelePilotTheme
 import com.chan.telepilot.ui.theme.appBackground
+import com.chan.telepilot.ui.theme.glassDialogContainerColor
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -431,6 +437,15 @@ private fun MainContent(app: TelePilotApp) {
     }
 
     val text = rememberAppText(settings)
+
+    // 0.2.56：Liquid Glass（实验功能，默认关）——底部导航变玻璃。navHazeState
+    // 是底栏的背景层（挂在 Scaffold 内容的 Box 上，列表/聊天内容从底栏下面
+    // 滑过时才看得出实时模糊）。省电模式开着时模糊降级成半透明底
+    // （powerSaver 是下面动画开关那段原有的定义，这里不重复声明）。
+    val liquidGlass by settings.liquidGlassEnabled.collectAsState()
+    val navHazeState = remember { HazeState() }
+    // 0.2.56：对话框玻璃底色按深浅取（与 LiquidGlassBox 同口径：背景亮度 < 0.5 判深色）。
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     // 0.2.8：启动时重算省电模式 + 按偏好恢复重复通知定时（间隔改了/关了
     // 由通知页直接调 scheduleRepeat/cancelRepeat，这里只负责启动时恢复）。
@@ -920,10 +935,24 @@ private fun MainContent(app: TelePilotApp) {
                         showBadge = showUnreadBadge,
                         text = text,
                         onSelect = { selectedTab = it },
+                        // 0.2.56：底栏变玻璃（LiquidGlassBox：Haze 模糊 + AGSL 折射
+                        // + 边缘高光；背景层是下面的 Box）。诚实说明：底栏是固定头尾，
+                        // 内容不会从它下面滑过（Scaffold 的 padding 把内容顶在栏上），
+                        // Haze 在这里几乎看不出动；玻璃感主要靠 tint 与高光。真正
+                        // “内容从底栏下模糊滑过”要把内容改成 edge-to-edge（下一版）。
+                        hazeState = navHazeState,
+                        liquidGlass = liquidGlass,
+                        powerSaver = powerSaver,
                     )
                 },
             ) { padding ->
-                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                // 0.2.56：底栏的 Haze 背景层——内容从这里滑过时，底栏玻璃里能
+                // 看到模糊的内容。开关关着时 haze 不画东西。
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding).then(
+                        if (liquidGlass) Modifier.haze(navHazeState) else Modifier,
+                    ),
+                ) {
                     when (target.tab) {
                         MainTab.Chats -> ChatListScreen(
                             client = client,
@@ -1029,7 +1058,17 @@ private fun MainContent(app: TelePilotApp) {
     if (alert != null && alert.kind == LoginAlertKind.NewLoginText) {
         AlertDialog(
             onDismissRequest = { loginAlert = null },
-            title = { Text("新设备登录") },
+            // 0.2.56：开玻璃时弹窗半透明底 + 窗口背后模糊（DialogBlurBehindEffect，
+            // API 31+ 才有，低版本什么都不做）；关着时容器色与 M3 默认一致。
+            containerColor = if (liquidGlass) {
+                glassDialogContainerColor(isDark)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            title = {
+                if (liquidGlass) DialogBlurBehindEffect()
+                Text("新设备登录")
+            },
             text = {
                 Text(
                     buildString {
@@ -1057,7 +1096,16 @@ private fun MainContent(app: TelePilotApp) {
     } else if (alert != null) {
         AlertDialog(
             onDismissRequest = { loginAlert = null },
-            title = { Text("新设备登录") },
+            // 0.2.56：开玻璃时弹窗半透明底 + 窗口背后模糊；关着时与 M3 默认一致。
+            containerColor = if (liquidGlass) {
+                glassDialogContainerColor(isDark)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            title = {
+                if (liquidGlass) DialogBlurBehindEffect()
+                Text("新设备登录")
+            },
             text = { Text("你的 Telegram 账号正在新设备上登录，是你本人吗？请去确认或拒绝。") },
             confirmButton = {
                 TextButton(
@@ -1084,7 +1132,16 @@ private fun MainContent(app: TelePilotApp) {
     if (pendingJoin != null) {
         AlertDialog(
             onDismissRequest = { if (!pendingInviteJoining) pendingInviteJoin = null },
-            title = { Text(pendingJoin.title) },
+            // 0.2.56：开玻璃时弹窗半透明底 + 窗口背后模糊；关着时与 M3 默认一致。
+            containerColor = if (liquidGlass) {
+                glassDialogContainerColor(isDark)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            title = {
+                if (liquidGlass) DialogBlurBehindEffect()
+                Text(pendingJoin.title)
+            },
             text = {
                 Text(
                     buildString {
@@ -1192,13 +1249,17 @@ private fun FloatingNavBar(
     showBadge: Boolean,
     text: com.chan.telepilot.ui.AppText,
     onSelect: (MainTab) -> Unit,
+    // 0.2.56：底栏变玻璃——hazeState 是背景层（MainContent 的 Scaffold 内容
+    // Box 上挂着），liquidGlass 关着时原样 Surface；省电模式开着时模糊降级
+    // 成半透明底。hazeState 为 null 时也原样（防别的调用点没传）。
+    hazeState: HazeState? = null,
+    liquidGlass: Boolean = false,
+    powerSaver: Boolean = false,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 8.dp,
-    ) {
+    val barModifier = Modifier.fillMaxWidth()
+        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+    val barShape = RoundedCornerShape(28.dp)
+    val barContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1215,6 +1276,22 @@ private fun FloatingNavBar(
                 )
             }
         }
+    }
+    if (liquidGlass && hazeState != null) {
+        LiquidGlassBox(
+            hazeState = hazeState,
+            modifier = barModifier,
+            enabled = true,
+            blurEnabled = !powerSaver,
+            shape = barShape,
+        ) { barContent() }
+    } else {
+        Surface(
+            modifier = barModifier,
+            shape = barShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 8.dp,
+        ) { barContent() }
     }
 }
 
