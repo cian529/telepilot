@@ -42,6 +42,13 @@ class TelePilotApp : Application() {
      */
     val pendingLink = MutableStateFlow<String?>(null)
 
+    /**
+     * 待打开的对话（0.2.52，通知入口）：点后台新消息通知进来时，
+     * MainActivity 把对话 id + 标题存在这里；MainContent 在登录就绪后
+     * 直接打开那个对话（以前点通知只回聊天列表，还得自己翻找）。
+     */
+    val pendingOpenChat = MutableStateFlow<Pair<Long, String>?>(null)
+
     @Volatile
     private var startedActivities = 0
 

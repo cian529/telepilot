@@ -39,6 +39,9 @@ object NotificationHelper {
     const val SCOPE_PRIVATE = "private"
     const val SCOPE_GROUP = "group"
     const val SCOPE_CHANNEL = "channel"
+    /** 0.2.52：通知点按直达对话的 extra（MainActivity 读了开对应对话页）。 */
+    const val EXTRA_OPEN_CHAT_ID = "telepilot_open_chat_id"
+    const val EXTRA_OPEN_CHAT_TITLE = "telepilot_open_chat_title"
 
     fun channelIdFor(scope: String): String = when (scope) {
         SCOPE_GROUP -> CHANNEL_GROUP
@@ -110,7 +113,9 @@ object NotificationHelper {
         return channel
     }
 
-    /** 弹一条后台新消息通知。没给 POST_NOTIFICATIONS 权限时直接跳过（不抛异常）。 */
+    /** 弹一条后台新消息通知。没给 POST_NOTIFICATIONS 权限时直接跳过（不抛异常）。
+     * 0.2.52：点通知直达那个对话（以前只回聊天列表，还得自己翻找）；highPriority
+     * 时置顶横幅提醒（777000 登录确认这类安全消息用）。 */
     fun postNewMessage(
         context: Context,
         settings: SettingsStore,
@@ -120,6 +125,7 @@ object NotificationHelper {
         scope: String,
         /** 0.2.8：启动器角标数（按“统计未读消息/对话”偏好算好传进来），null 表示不设。 */
         badgeCount: Int? = null,
+        highPriority: Boolean = false,
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
@@ -133,6 +139,8 @@ object NotificationHelper {
         val showPreview = settings.isNotifPreview(scope)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_CHAT_ID, chatId)
+            putExtra(EXTRA_OPEN_CHAT_TITLE, chatTitle)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -146,6 +154,10 @@ object NotificationHelper {
             .setContentText(if (showPreview) previewText.ifBlank { "[新消息]" } else "有新消息")
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+            .setPriority(
+                if (highPriority) NotificationCompat.PRIORITY_HIGH
+                else NotificationCompat.PRIORITY_DEFAULT,
+            )
             .apply {
                 // 0.2.8：启动器角标（开着才设数字，关了不设）。
                 if (settings.notifBadgeLauncher.value && badgeCount != null) {

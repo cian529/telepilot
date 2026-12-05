@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -139,6 +141,31 @@ sealed class Screen {
     data class AiAssistant(val initialPrompt: String? = null) : Screen()
 }
 
+/** 777000 登录确认弹窗的数据（0.2.52）：对话 id + 对话标题。 */
+private data class LoginAlert(val chatId: Long, val title: String)
+
+/**
+ * 是不是 777000 发来的登录确认（0.2.52）：别的设备登录时，Telegram 发一条
+ * 带 Confirm / Decline 内联按钮的消息到 777000 对话——发件人是 777000，
+ * 且键盘里有 LoginUrl 或 Callback 按钮（javap 核过 1.8.71：
+ * Message.senderId / MessageSenderUser.userId / InlineKeyboardButton.type /
+ * InlineKeyboardButtonTypeLoginUrl / InlineKeyboardButtonTypeCallback）。
+ * 收到就弹“是你本人吗”，而不是只在列表里多一条未读。
+ */
+private fun isLoginConfirmation(msg: TdApi.Message): Boolean {
+    val sender = msg.senderId as? TdApi.MessageSenderUser ?: return false
+    if (sender.userId != 777000L) return false
+    val markup = msg.replyMarkup as? TdApi.ReplyMarkupInlineKeyboard ?: return false
+    val rows = markup.rows ?: return false
+    return rows.any { row ->
+        row.any { button ->
+            val type = button?.type
+            type is TdApi.InlineKeyboardButtonTypeLoginUrl ||
+                type is TdApi.InlineKeyboardButtonTypeCallback
+        }
+    }
+}
+
 /** 底部导航四项（0.2.1）：聊天 / 联系人 / 设置 / 个人资料。 */
 private enum class MainTab {
     Chats, Contacts, Settings, Profile,
@@ -178,6 +205,8 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
         // 0.2.41：冷启动也可能带着 t.me 链接进来（浏览器点链接 → 选 CianGram）。
         handleViewIntent(intent)
+        // 0.2.52：冷启动也可能带着通知进来（点后台新消息通知直达那个对话）。
+        handleNotificationIntent(intent)
         enableEdgeToEdge()
         setContent {
             val app = LocalContext.current.applicationContext as TelePilotApp
@@ -238,6 +267,8 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
         // 0.2.41：singleTop 下 App 已在运行时点 t.me 链接走这里。
         handleViewIntent(intent)
+        // 0.2.52：singleTop 下 App 已在运行时点后台新消息通知走这里。
+        handleNotificationIntent(intent)
     }
 
     /**
@@ -270,6 +301,19 @@ class MainActivity : ComponentActivity() {
         val app = application as TelePilotApp
         app.pendingLink.value = uri.toString()
     }
+
+    /**
+     * 通知入口（0.2.52）：点后台新消息通知进来时，通知里带了对话 id + 标题
+     * （NotificationHelper.postNewMessage 写的 extra），存在 pendingOpenChat，
+     * MainContent 在登录就绪后直接打开那个对话。以前点通知只回聊天列表。
+     */
+    private fun handleNotificationIntent(intent: Intent?) {
+        val chatId = intent?.getLongExtra(NotificationHelper.EXTRA_OPEN_CHAT_ID, 0L) ?: 0L
+        if (chatId == 0L) return
+        val title = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_CHAT_TITLE) ?: ""
+        val app = application as TelePilotApp
+        app.pendingOpenChat.value = chatId to title
+    }
 }
 
 @Composable
@@ -289,6 +333,9 @@ private fun MainContent(app: TelePilotApp) {
 
     // 返回栈：只放登录后的屏。
     val backStack = remember { mutableStateListOf<Screen>() }
+    // 0.2.52：777000 登录确认弹窗——别的设备登录时弹“是你本人吗”，
+    // 点“去确认”进 777000 对话点 Confirm / Decline。
+    var loginAlert by remember { mutableStateOf<LoginAlert?>(null) }
     // 底部导航当前 tab；Chat 从任何 tab 打开时都先切回聊天 tab，返回即回到聊天 tab。
     var selectedTab by remember { mutableStateOf(MainTab.Chats) }
     // 登录流程内的返回覆盖：null 表示按 authState 派生，否则强制显示该登录屏。
@@ -358,7 +405,14 @@ private fun MainContent(app: TelePilotApp) {
                 else -> "[新消息]"
             }
             val title = chat?.title ?: "CianGram"
+            // 0.2.52：777000 登录确认——别的设备登录时弹“是你本人吗”，
+            // 前台直接弹确认框，后台走置顶横幅通知（点通知直达该对话）。
+            val isLogin = isLoginConfirmation(msg)
             if (app.isInForeground()) {
+                if (isLogin) {
+                    loginAlert = LoginAlert(msg.chatId, title)
+                    return@collect
+                }
                 if (settings.notifInAppPopup.value) {
                     Toast.makeText(appContext, "$title：$preview", Toast.LENGTH_SHORT).show()
                 }
@@ -379,6 +433,7 @@ private fun MainContent(app: TelePilotApp) {
                 preview,
                 scopeKey,
                 badgeCount = badgeCount,
+                highPriority = isLogin,
             )
         }
     }
@@ -459,6 +514,20 @@ private fun MainContent(app: TelePilotApp) {
         } finally {
             repo.close()
         }
+    }
+
+    // 0.2.52：通知入口——点后台新消息通知进来时，登录就绪后直接打开那个对话
+    // （以前点通知只回聊天列表，还得自己翻找；777000 登录确认就靠这一步直达）。
+    val pendingOpenChat by app.pendingOpenChat.collectAsState()
+    LaunchedEffect(pendingOpenChat, authState) {
+        val target = pendingOpenChat ?: return@LaunchedEffect
+        if (authState !is AuthState.Ready) return@LaunchedEffect
+        app.pendingOpenChat.value = null
+        val (chatId, title) = target
+        val top = backStack.lastOrNull()
+        if (top is Screen.Chat && top.chatId == chatId) return@LaunchedEffect
+        selectedTab = MainTab.Chats
+        backStack.add(Screen.Chat(chatId, title))
     }
 
     LaunchedEffect(authState) {
@@ -757,6 +826,32 @@ private fun MainContent(app: TelePilotApp) {
                 )
             }
         }
+    }
+
+    // 0.2.52：777000 登录确认弹窗——别的设备登录时像官方一样弹“是你本人吗”，
+    // 点“去确认”进 777000 对话点 Confirm / Decline；“稍后”只关掉弹窗，
+    // 消息还在对话里，随时能去确认。
+    val alert = loginAlert
+    if (alert != null) {
+        AlertDialog(
+            onDismissRequest = { loginAlert = null },
+            title = { Text("新设备登录") },
+            text = { Text("你的 Telegram 账号正在新设备上登录，是你本人吗？请去确认或拒绝。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        loginAlert = null
+                        val top = backStack.lastOrNull()
+                        if (top is Screen.Chat && top.chatId == alert.chatId) return@TextButton
+                        selectedTab = MainTab.Chats
+                        backStack.add(Screen.Chat(alert.chatId, alert.title))
+                    },
+                ) { Text("去确认") }
+            },
+            dismissButton = {
+                TextButton(onClick = { loginAlert = null }) { Text("稍后") }
+            },
+        )
     }
 }
 
