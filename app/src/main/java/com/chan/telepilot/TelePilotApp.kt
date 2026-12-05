@@ -49,6 +49,13 @@ class TelePilotApp : Application() {
      */
     val pendingOpenChat = MutableStateFlow<Pair<Long, String>?>(null)
 
+    /**
+     * 待弹的登录提示（0.2.53）：后台收到 777000 登录提示时先存这里，
+     * MainContent 在登录就绪后直接弹“是你本人吗”——光靠通知进 777000
+     * 对话看不见提示，还是 0.2.52 的老问题。
+     */
+    val pendingLoginAlert = MutableStateFlow<LoginAlert?>(null)
+
     @Volatile
     private var startedActivities = 0
 

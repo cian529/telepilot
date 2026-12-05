@@ -99,6 +99,7 @@ import com.chan.telepilot.ui.theme.HomeBadgeStyle
 import com.chan.telepilot.ui.theme.HomeNavLabelStyle
 import com.chan.telepilot.ui.theme.TelePilotTheme
 import com.chan.telepilot.ui.theme.appBackground
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -141,29 +142,71 @@ sealed class Screen {
     data class AiAssistant(val initialPrompt: String? = null) : Screen()
 }
 
-/** 777000 登录确认弹窗的数据（0.2.52）：对话 id + 对话标题。 */
-private data class LoginAlert(val chatId: Long, val title: String)
+/** 777000 登录提示的两种形态（0.2.52 带按钮 / 0.2.53 纯文字 New login）。 */
+internal enum class LoginAlertKind { ConfirmButtons, NewLoginText }
 
 /**
- * 是不是 777000 发来的登录确认（0.2.52）：别的设备登录时，Telegram 发一条
- * 带 Confirm / Decline 内联按钮的消息到 777000 对话——发件人是 777000，
- * 且键盘里有 LoginUrl 或 Callback 按钮（javap 核过 1.8.71：
- * Message.senderId / MessageSenderUser.userId / InlineKeyboardButton.type /
- * InlineKeyboardButtonTypeLoginUrl / InlineKeyboardButtonTypeCallback）。
+ * 777000 登录确认弹窗的数据（0.2.52 / 0.2.53）：对话 id + 对话标题 + 形态。
+ * NewLoginText 时 deviceInfo / locationInfo 是消息里解析出的设备与地点，
+ * messageDate 是消息时间（秒），[不是我] 靠它定位刚登录的会话。
+ */
+internal data class LoginAlert(
+    val chatId: Long,
+    val title: String,
+    val kind: LoginAlertKind = LoginAlertKind.ConfirmButtons,
+    val deviceInfo: String = "",
+    val locationInfo: String = "",
+    val messageDate: Int = 0,
+)
+
+/** 检测到的登录提示（0.2.53）：形态 + 纯文字 New login 里解析出的信息。 */
+private data class LoginAlertInfo(
+    val kind: LoginAlertKind,
+    val deviceInfo: String = "",
+    val locationInfo: String = "",
+    val messageDate: Int = 0,
+)
+
+/**
+ * 是不是 777000 发来的登录提示（0.2.52 / 0.2.53）：别的设备登录时，
+ * Telegram 发一条消息到 777000 对话——发件人是 777000。分两种：
+ * (a) 带 Confirm / Decline 内联按钮的登录确认（键盘里有 LoginUrl 或
+ *     Callback 按钮，javap 核过 1.8.71）；
+ * (b) 纯文字“New login”提醒（0.2.53 实测：2026-12-05 09:29 那条就是
+ *     纯文字、无按钮，0.2.52 只认 (a) 所以没弹）。按发件人 + 文本特征
+ *     匹配（以 "New login." 开头、含 "we detected a login into your
+ *     account from a new device"），同时把 Device / Location 行解析出来
+ *     供弹框展示。验证码消息（"Login code: ..."）不匹配，不会误弹。
  * 收到就弹“是你本人吗”，而不是只在列表里多一条未读。
  */
-private fun isLoginConfirmation(msg: TdApi.Message): Boolean {
-    val sender = msg.senderId as? TdApi.MessageSenderUser ?: return false
-    if (sender.userId != 777000L) return false
-    val markup = msg.replyMarkup as? TdApi.ReplyMarkupInlineKeyboard ?: return false
-    val rows = markup.rows ?: return false
-    return rows.any { row ->
+private fun detectLoginAlert(msg: TdApi.Message): LoginAlertInfo? {
+    val sender = msg.senderId as? TdApi.MessageSenderUser ?: return null
+    if (sender.userId != 777000L) return null
+    val markup = msg.replyMarkup as? TdApi.ReplyMarkupInlineKeyboard
+    val rows = markup?.rows
+    if (rows != null && rows.any { row ->
         row.any { button ->
             val type = button?.type
             type is TdApi.InlineKeyboardButtonTypeLoginUrl ||
                 type is TdApi.InlineKeyboardButtonTypeCallback
         }
+    }) {
+        return LoginAlertInfo(LoginAlertKind.ConfirmButtons)
     }
+    val content = msg.content as? TdApi.MessageText ?: return null
+    val text = content.text?.text ?: return null
+    if (text.startsWith("New login.") &&
+        text.contains("we detected a login into your account from a new device")
+    ) {
+        val device = text.lineSequence()
+            .firstOrNull { it.trimStart().startsWith("Device:") }
+            ?.substringAfter("Device:")?.trim() ?: ""
+        val location = text.lineSequence()
+            .firstOrNull { it.trimStart().startsWith("Location:") }
+            ?.substringAfter("Location:")?.trim() ?: ""
+        return LoginAlertInfo(LoginAlertKind.NewLoginText, device, location, msg.date)
+    }
+    return null
 }
 
 /** 底部导航四项（0.2.1）：聊天 / 联系人 / 设置 / 个人资料。 */
@@ -333,9 +376,12 @@ private fun MainContent(app: TelePilotApp) {
 
     // 返回栈：只放登录后的屏。
     val backStack = remember { mutableStateListOf<Screen>() }
-    // 0.2.52：777000 登录确认弹窗——别的设备登录时弹“是你本人吗”，
-    // 点“去确认”进 777000 对话点 Confirm / Decline。
+    // 0.2.52 / 0.2.53：777000 登录提示弹窗——别的设备登录时直接在主页弹
+    // “是你本人吗”，不用先进 777000 对话。带按钮的点“去确认”进对话点
+    // Confirm / Decline；纯文字 New login 的点[是我本人]关掉、[不是我]
+    // 终止刚登录的会话（找不到就进设置 > 设备手动终止）。
     var loginAlert by remember { mutableStateOf<LoginAlert?>(null) }
+    val loginScope = rememberCoroutineScope()
     // 底部导航当前 tab；Chat 从任何 tab 打开时都先切回聊天 tab，返回即回到聊天 tab。
     var selectedTab by remember { mutableStateOf(MainTab.Chats) }
     // 登录流程内的返回覆盖：null 表示按 authState 派生，否则强制显示该登录屏。
@@ -373,6 +419,54 @@ private fun MainContent(app: TelePilotApp) {
         NotificationHelper.scheduleRepeat(appContext, settings)
     }
 
+    // 0.2.53：[不是我]——终止刚登录的那个会话。按消息时间找最新登入的
+    // 非当前会话（刚登录的那个就是它）；新会话可能还没进列表，找不到
+    // 就等 2 秒再拉一次；还找不到就不猜，直接打开设置 > 设备，让用户
+    // 在列表里手动终止（按钮文字与 Toast 都说清楚，不静默失败）。
+    fun handleNotMeLogin(alert: LoginAlert) {
+        loginScope.launch {
+            val repo = navRepository
+            var targetId: Long? = null
+            if (repo != null) {
+                var attempt = 0
+                while (targetId == null && attempt < 2) {
+                    val sessions = repo.loadActiveSessions()
+                    val nowSec = System.currentTimeMillis() / 1000
+                    val candidates = sessions.filter { !it.isCurrent }
+                    val byMsgTime = candidates
+                        .filter {
+                            kotlin.math.abs(it.logInDate - alert.messageDate.toLong()) <= 300
+                        }
+                        .maxByOrNull { it.logInDate }
+                    val byNow = byMsgTime
+                        ?: candidates.filter {
+                            kotlin.math.abs(it.logInDate - nowSec) <= 600
+                        }.maxByOrNull { it.logInDate }
+                    targetId = byNow?.id
+                    if (targetId == null && attempt == 0) delay(2000)
+                    attempt++
+                }
+            }
+            if (targetId != null) {
+                val id = targetId
+                val ok = repo?.terminateSession(id) ?: false
+                Toast.makeText(
+                    appContext,
+                    if (ok) "已终止该设备会话" else "终止失败，请在设备页手动终止",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                if (!ok) backStack.add(Screen.Settings(SettingsSubPage.Devices))
+            } else {
+                Toast.makeText(
+                    appContext,
+                    "没找到刚登录的会话，请在设备页手动终止",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                backStack.add(Screen.Settings(SettingsSubPage.Devices))
+            }
+        }
+    }
+
     // 0.2.5：后台新消息通知——应用不在前台时收到的对方新消息弹一条通知
     // （范围开关/预览开关按本地偏好先过滤，TDLib 侧 muteFor 也已同步）。
     // 前台时不弹（用户正看着 App）；自己的消息不弹。
@@ -393,30 +487,63 @@ private fun MainContent(app: TelePilotApp) {
                 else -> NotificationHelper.SCOPE_PRIVATE
             }
             if (!settings.isNotifEnabled(scopeKey)) return@collect
-            val preview = when (val content = msg.content) {
-                is TdApi.MessageText -> content.text?.text ?: ""
-                is TdApi.MessagePhoto -> "[图片]"
-                is TdApi.MessageVideo -> "[视频]"
-                is TdApi.MessageVoiceNote -> "[语音]"
-                is TdApi.MessageAudio -> "[音频]"
-                is TdApi.MessageDocument -> "[文件]"
-                is TdApi.MessageSticker -> "[贴纸]"
-                is TdApi.MessageContactRegistered -> "${chat?.title ?: "联系人"} 已加入 Telegram"
-                else -> "[新消息]"
+            // 0.2.52 / 0.2.53：777000 登录提示——带按钮的确认与纯文字 New login
+            // 都要认出来。纯文字的通知预览给短摘要（设备 + 地点），别把整段
+            // 英文原文塞进通知里。
+            val alertInfo = detectLoginAlert(msg)
+            val isLogin = alertInfo != null
+            val preview = when {
+                alertInfo?.kind == LoginAlertKind.NewLoginText -> {
+                    val d = alertInfo.deviceInfo
+                    val l = alertInfo.locationInfo
+                    when {
+                        d.isNotBlank() && l.isNotBlank() -> "新设备登录：$d（$l）"
+                        d.isNotBlank() -> "新设备登录：$d"
+                        else -> "新设备登录，请确认是不是你本人"
+                    }
+                }
+                else -> when (val content = msg.content) {
+                    is TdApi.MessageText -> content.text?.text ?: ""
+                    is TdApi.MessagePhoto -> "[图片]"
+                    is TdApi.MessageVideo -> "[视频]"
+                    is TdApi.MessageVoiceNote -> "[语音]"
+                    is TdApi.MessageAudio -> "[音频]"
+                    is TdApi.MessageDocument -> "[文件]"
+                    is TdApi.MessageSticker -> "[贴纸]"
+                    is TdApi.MessageContactRegistered -> "${chat?.title ?: "联系人"} 已加入 Telegram"
+                    else -> "[新消息]"
+                }
             }
             val title = chat?.title ?: "CianGram"
-            // 0.2.52：777000 登录确认——别的设备登录时弹“是你本人吗”，
-            // 前台直接弹确认框，后台走置顶横幅通知（点通知直达该对话）。
-            val isLogin = isLoginConfirmation(msg)
+            // 0.2.52 / 0.2.53：777000 登录提示——前台直接在主页弹“是你本人吗”，
+            // 不用先进 777000 对话；后台走置顶横幅通知，并把提示存起来，
+            // 回前台再弹框（光靠通知进对话看不见提示）。
             if (app.isInForeground()) {
-                if (isLogin) {
-                    loginAlert = LoginAlert(msg.chatId, title)
+                if (alertInfo != null) {
+                    loginAlert = LoginAlert(
+                        msg.chatId,
+                        title,
+                        alertInfo.kind,
+                        alertInfo.deviceInfo,
+                        alertInfo.locationInfo,
+                        alertInfo.messageDate,
+                    )
                     return@collect
                 }
                 if (settings.notifInAppPopup.value) {
                     Toast.makeText(appContext, "$title：$preview", Toast.LENGTH_SHORT).show()
                 }
                 return@collect
+            }
+            if (isLogin && alertInfo != null) {
+                app.pendingLoginAlert.value = LoginAlert(
+                    msg.chatId,
+                    title,
+                    alertInfo.kind,
+                    alertInfo.deviceInfo,
+                    alertInfo.locationInfo,
+                    alertInfo.messageDate,
+                )
             }
             // 角标数：新消息这条还没进 navChats，先 +1 估算。
             val chatsNow = navRepository?.chats?.value ?: emptyList()
@@ -528,6 +655,16 @@ private fun MainContent(app: TelePilotApp) {
         if (top is Screen.Chat && top.chatId == chatId) return@LaunchedEffect
         selectedTab = MainTab.Chats
         backStack.add(Screen.Chat(chatId, title))
+    }
+
+    // 0.2.53：后台收到的登录提示——回前台时直接在主页弹“是你本人吗”。
+    // 只靠通知进 777000 对话是看不见提示的（0.2.52 实测教训）。
+    val pendingLoginAlert by app.pendingLoginAlert.collectAsState()
+    LaunchedEffect(pendingLoginAlert, authState) {
+        val pending = pendingLoginAlert ?: return@LaunchedEffect
+        if (authState !is AuthState.Ready) return@LaunchedEffect
+        app.pendingLoginAlert.value = null
+        loginAlert = pending
     }
 
     LaunchedEffect(authState) {
@@ -828,11 +965,41 @@ private fun MainContent(app: TelePilotApp) {
         }
     }
 
-    // 0.2.52：777000 登录确认弹窗——别的设备登录时像官方一样弹“是你本人吗”，
-    // 点“去确认”进 777000 对话点 Confirm / Decline；“稍后”只关掉弹窗，
-    // 消息还在对话里，随时能去确认。
+    // 0.2.52 / 0.2.53：777000 登录提示弹窗——别的设备登录时像官方一样，
+    // 直接在主页（当前屏之上）弹“是你本人吗”，不用先进 777000 对话。
+    // 带按钮的点“去确认”进对话点 Confirm / Decline，“稍后”只关掉弹窗，
+    // 消息还在对话里，随时能去确认；纯文字 New login 的点[是我本人]关掉、
+    // [不是我]终止刚登录的会话（找不到就进设置 > 设备手动终止）。
     val alert = loginAlert
-    if (alert != null) {
+    if (alert != null && alert.kind == LoginAlertKind.NewLoginText) {
+        AlertDialog(
+            onDismissRequest = { loginAlert = null },
+            title = { Text("新设备登录") },
+            text = {
+                Text(
+                    buildString {
+                        if (alert.deviceInfo.isNotBlank()) append("设备：${alert.deviceInfo}\n")
+                        if (alert.locationInfo.isNotBlank()) append("地点：${alert.locationInfo}\n")
+                        if (alert.deviceInfo.isNotBlank() || alert.locationInfo.isNotBlank()) {
+                            append("\n")
+                        }
+                        append("你的 Telegram 账号正在新设备上登录，是你本人吗？")
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { loginAlert = null }) { Text("是我本人") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        loginAlert = null
+                        handleNotMeLogin(alert)
+                    },
+                ) { Text("不是我") }
+            },
+        )
+    } else if (alert != null) {
         AlertDialog(
             onDismissRequest = { loginAlert = null },
             title = { Text("新设备登录") },
