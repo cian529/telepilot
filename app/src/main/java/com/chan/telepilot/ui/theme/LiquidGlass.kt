@@ -1,5 +1,6 @@
 package com.chan.telepilot.ui.theme
 
+import android.annotation.SuppressLint
 import android.graphics.RuntimeShader
 import android.os.Build
 import android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND
@@ -7,7 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.matchParentSize
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -16,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -167,6 +167,8 @@ private fun liquidGlassHazeStyle(isDark: Boolean, blurRadius: Dp): HazeStyle =
  *   ├─ 高光层：1dp 渐变描边（不被折射）
  *   └─ 内容层：文字/图标（不被折射）
  */
+@SuppressLint("NewApi") // createRuntimeShaderEffect 是 API 33+ 的 framework API，
+ // 但只在 shader != null 时才调，而 shader 只在 API 33+ 才创建（见 rememberRefractionShader）。
 @Composable
 fun LiquidGlassBox(
     hazeState: HazeState,
@@ -201,13 +203,16 @@ fun LiquidGlassBox(
                             shader.setFloatUniform("size", size.width, size.height)
                             shader.setFloatUniform("strength", refractionStrength)
                             renderEffect =
-                                RenderEffect.createRuntimeShaderEffect(shader, "composable")
+                                android.graphics.RenderEffect.createRuntimeShaderEffect(
+                                    shader,
+                                    "composable",
+                                )
                         }
                     } else {
                         Modifier
                     },
                 )
-                .hazeChild(hazeState, style = style) { blurEnabled = wantBlur },
+                .hazeChild(hazeState, style = style) { this.blurEnabled = wantBlur },
         )
         // 2) 玻璃 tint（纵向渐变，给厚度感）
         Box(Modifier.matchParentSize().background(tintBrush, shape))
