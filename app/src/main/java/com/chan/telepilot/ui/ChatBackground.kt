@@ -85,6 +85,9 @@ fun builtinResId(key: String): Int = when (key) {
     "plane" -> R.drawable.bg_plane
     "aurora" -> R.drawable.bg_aurora
     "geo" -> R.drawable.bg_geo
+    // 0.2.59：霓虹城（Liquid Glass 开着时主页列表的背景，效果图同款底；
+    // 只用在列表页，聊天页不用它）。
+    "neon_city" -> R.drawable.bg_neon_city
     "scifi_01" -> R.drawable.bg_scifi_01
     "scifi_02" -> R.drawable.bg_scifi_02
     "scifi_03" -> R.drawable.bg_scifi_03

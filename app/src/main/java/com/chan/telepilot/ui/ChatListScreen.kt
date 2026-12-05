@@ -2,6 +2,7 @@ package com.chan.telepilot.ui
 
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
@@ -31,10 +32,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
@@ -73,10 +77,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
@@ -89,6 +96,7 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.ui.theme.GlassCircleButton
 import com.chan.telepilot.ui.theme.HomeBadgeStyle
 import com.chan.telepilot.ui.theme.HomeChatNameStyle
 import com.chan.telepilot.ui.theme.HomeFilterTabSelectedStyle
@@ -308,6 +316,26 @@ fun ChatListScreen(
     val liquidGlass by settings.liquidGlassEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
     val listHazeState = remember { HazeState() }
+    // 0.2.59：搜索入口收进顶部胶囊——独立搜索框不要了，点放大镜才进搜索。
+    // searchActive 为 true 时搜索框出现并自动聚焦、弹键盘；返回键/× 先清
+    // 输入、再退搜索；“问 AI”与 t.me 链接解析都在搜索结果里，不动。
+    var searchActive by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(searchActive) {
+        if (searchActive) {
+            searchFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
+    BackHandler(enabled = searchActive) {
+        if (query.isNotEmpty()) {
+            query = ""
+        } else {
+            searchActive = false
+            keyboardController?.hide()
+        }
+    }
     // 全局搜索结果（SearchChats + SearchPublicChats，防抖 300ms）。
     var globalResults by remember { mutableStateOf<List<ChatItem>?>(null) }
     // 0.2.53：搜索框里的 t.me 链接解析结果（邀请链接 / 公开用户名）。
@@ -368,9 +396,114 @@ fun ChatListScreen(
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().appBackground(),
+        // 0.2.59：开 Liquid Glass 且深色主题时，主页背景换成霓虹城壁纸
+        // （效果图同款底）——玻璃后面要有亮、有纹理的东西可透、可折射；
+        // 黑底上再调参数也到不了效果图。壁纸上再盖一层 25% 黑纱保文字
+        // 清晰（字清楚是底线；想更亮可以把黑纱调淡）。关开关或浅色主题
+        // 恢复原来 appBackground。只换列表页，聊天页壁纸不动。
+        // containerColor 本来就是透明，壁纸直接透进顶栏/底栏胶囊；
+        // 列表是 Haze 背景层，行身透过半透明底看到壁纸。
+        modifier = Modifier.fillMaxSize().then(
+            if (liquidGlass && isDark) {
+                Modifier.chatBackground("builtin:neon_city")
+                    .background(Color.Black.copy(alpha = 0.25f))
+            } else {
+                Modifier.appBackground()
+            },
+        ),
         containerColor = Color.Transparent,
         topBar = {
+            if (liquidGlass) {
+                // 0.2.59：顶部玻璃胶囊（只在 Liquid Glass 开着时生效；关着保持原来顶栏）。
+                // 通栏药丸（56dp 高、28dp 圆角、左右各 12dp 边距），对照片：汉堡菜单
+                // （蓝三横线）+ CianGram 白字标题 + 右侧两个圆形玻璃钮（搜索放大镜、
+                // 新建方框笔）。玻璃强度与 0.2.58 同款 LiquidGlassBox（强折射 + 明亮
+                // 边缘高光），圆钮是轻量玻璃（不嵌套 hazeChild，见 GlassCircleButton）。
+                // 汉堡开主菜单（原来 ⋮ 菜单的同一套逻辑）；搜索钮进搜索（聚焦搜索框、
+                // 弹键盘）；新建钮直接开新建消息对话框。
+                LiquidGlassBox(
+                    hazeState = listHazeState,
+                    enabled = true,
+                    blurEnabled = !powerSaver,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(56.dp)
+                            .padding(start = 8.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // 汉堡菜单：锚在它外面的 Box 上（DropdownMenu 找父级 Box 定位）。
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.Menu,
+                                    contentDescription = "菜单",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                            ) {
+                                OverflowMenuContent(
+                                    repository = repository,
+                                    settings = settings,
+                                    text = text,
+                                    isDark = isDark,
+                                    themeMode = themeMode,
+                                    nightMode = nightMode,
+                                    onOpenAccounts = onOpenAccounts,
+                                    onOpenChat = onOpenChat,
+                                    onDismiss = { showOverflowMenu = false },
+                                )
+                            }
+                        }
+                        // 标题 + 连接状态副标题（同原来顶栏）。
+                        Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+                            Text(
+                                "CianGram",
+                                style = HomeTopTitleStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (connectionState.isNotEmpty()) {
+                                Text(
+                                    connectionState,
+                                    style = TextStyle(fontSize = 13.sp, lineHeight = 16.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        // 搜索圆钮：进搜索模式（搜索框出现、自动聚焦、弹键盘）。
+                        GlassCircleButton(
+                            onClick = { searchActive = true },
+                            isDark = isDark,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "搜索",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        // 新建圆钮：直接开新建消息对话框（同 + 号菜单的第一项）。
+                        GlassCircleButton(
+                            onClick = { showNewMessage = true },
+                            isDark = isDark,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BorderColor,
+                                contentDescription = "新建",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
             // 0.2.8：顶栏收紧——48dp 贴顶标题（照官方紧凑度），不用默认 64dp 的 TopAppBar。
             // 0.2.11：右上角加 ⋮ 弹出菜单（官方 5 项 + 切换账号），标题占满剩余宽度。
             // 0.2.40：顶栏贴顶——这里原来加了 statusBarsPadding()，但 Scaffold 本身已
@@ -437,119 +570,21 @@ fun ChatListScreen(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false },
                         ) {
-                            // 1. 日间/夜间：深色时显示“日间模式”（切过去），浅色时显示“夜间模式”。
-                            // 切到夜间恢复上一次的夜间模式（dark/pureblack，默认 dark）；切到日间
-                            // 前先把当前夜间模式记下来，下次切回不用重新选。
-                            // 0.2.15：只换模式，不换壁纸（主题配壁纸已整个拿掉）。
-                            DropdownMenuItem(
-                                text = {
-                                    Text(if (isDark) text.dayMode else text.nightMode)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (isDark) {
-                                            Icons.Default.WbSunny
-                                        } else {
-                                            Icons.Default.DarkMode
-                                        },
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    if (isDark) {
-                                        if (themeMode == "dark" || themeMode == "pureblack") {
-                                            settings.setThemeNightMode(themeMode)
-                                        }
-                                        settings.setThemeMode("light")
-                                    } else {
-                                        settings.setThemeMode(nightMode)
-                                    }
-                                },
-                            )
-                            // 2. 通话：还没做（以后再做的大件），如实说即将推出，不做假入口。
-                            DropdownMenuItem(
-                                text = { Text(text.calls) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Call,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    Toast.makeText(
-                                        context,
-                                        "通话功能${text.comingSoon}",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
-                            )
-                            // 3. 我的收藏：打开自己的收藏对话（Saved Messages = 和自己的私聊）。
-                            DropdownMenuItem(
-                                text = { Text(text.savedMessages) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Bookmark,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    scope.launch {
-                                        val me = repository.loadMe()
-                                        if (me == null) {
-                                            Toast.makeText(
-                                                context,
-                                                text.openSavedFailed,
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                            return@launch
-                                        }
-                                        val chatId = repository.openPrivateChat(me.userId)
-                                        if (chatId == null) {
-                                            Toast.makeText(
-                                                context,
-                                                text.openSavedFailed,
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                            return@launch
-                                        }
-                                        // 正常应从服务端拿到真 ChatItem；拿不到才用兜底项进对话。
-                                        val item = repository.chatItem(chatId) ?: ChatItem(
-                                            id = chatId,
-                                            title = text.savedMessages,
-                                            lastMessageText = "",
-                                            lastMessageTime = 0,
-                                            unreadCount = 0,
-                                            avatarFileId = 0,
-                                            isChannel = false,
-                                            type = ChatType.Private,
-                                            isContact = true,
-                                        )
-                                        onOpenChat(item)
-                                    }
-                                },
-                            )
-                            // 4. 切换账号：进账号管理页（带未读角标、点切换、底部加账号）——
-                            // 用户 12:43 反馈“切换账户很不方便”的解法：主页点两下就能切，
-                            // 不用再进设置 → 账号页翻。
-                            DropdownMenuItem(
-                                text = { Text(text.switchAccount) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.SwitchAccount,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onOpenAccounts()
-                                },
+                            OverflowMenuContent(
+                                repository = repository,
+                                settings = settings,
+                                text = text,
+                                isDark = isDark,
+                                themeMode = themeMode,
+                                nightMode = nightMode,
+                                onOpenAccounts = onOpenAccounts,
+                                onOpenChat = onOpenChat,
+                                onDismiss = { showOverflowMenu = false },
                             )
                         }
                     }
                 }
+            }
             }
             }
         },
@@ -662,6 +697,9 @@ fun ChatListScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            // 0.2.59：独立搜索框不要了——只在搜索模式下出现（点顶部胶囊的放大镜），
+            // 平时主页没有这条框；“问 AI”与 t.me 链接解析都在搜索结果里，不动。
+            if (searchActive || query.isNotEmpty()) {
             // 0.2.2：搜索框是无边框圆角胶囊（官方样式），不要 OutlinedTextField 的描边方框。
             // 0.2.58：搜索框变玻璃——开着时包 LiquidGlassBox、容器色透明，背后的
             // 渐变透出来；关着时原样 surfaceContainerHigh。
@@ -709,8 +747,25 @@ fun ChatListScreen(
                     // 0.2.40：搜索 + AI 二合一——收窄不做了，宽度保持原样（用户改定二合一）；
                     // 提示文字改成“搜索聊天或问 AI”（AppStrings.searchChats），有输入时
                     // 搜索结果顶部出“问 AI：<输入>”一行（见下面全局搜索块之前）。
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+                    trailingIcon = {
+                        // 0.2.59：搜索模式的关闭钮——先清输入、再退搜索（隐藏搜索框）。
+                        if (searchActive) {
+                            IconButton(onClick = {
+                                query = ""
+                                searchActive = false
+                                keyboardController?.hide()
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "关闭搜索",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
                 )
+            }
             }
             // 0.2.4：分类标签装进大圆角胶囊容器（官方样式）：整条深色胶囊，
             // 选中项是蓝色胶囊底 + 白字；有未读的标签带角标（选中项角标融在蓝胶囊里，
@@ -819,12 +874,12 @@ fun ChatListScreen(
                 }
             }
             // 0.2.8：已归档入口（归档列表屏，ChatListArchive）。
-            // 0.2.58：开玻璃时也变卡片（与聊天行同款轻量玻璃，内容位置不变：
-            // 外 0,4 + 内 16,4 = 原来 16,8）。
+            // 0.2.58：开玻璃时也变卡片（与聊天行同款轻量玻璃）。
+            // 0.2.59：外 padding 横向改 12dp（与聊天行同款边距）。
             Row(
                 modifier = if (liquidGlass) {
                     Modifier.fillMaxWidth()
-                        .padding(horizontal = 0.dp, vertical = 4.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                         .liquidGlassRow(isDark, enabled = true)
                         .clickable { showArchived = true }
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1326,6 +1381,136 @@ private fun FolderChip(
  * （用户 0.2.38 反馈：空状态只有“暂无联系人”+ 取消，哪也去不了）。
  */
 @Composable
+/**
+ * 主菜单内容（0.2.59：从顶栏抽出来——玻璃胶囊的汉堡与原来顶栏的 ⋮ 共用同一套菜单）。
+ * 调用方自己包 DropdownMenu（锚点不同：汉堡在左、⋮ 在右）。
+ */
+@Composable
+private fun OverflowMenuContent(
+    repository: ChatRepository,
+    settings: SettingsStore,
+    text: AppText,
+    isDark: Boolean,
+    themeMode: String,
+    nightMode: String,
+    onOpenAccounts: () -> Unit,
+    onOpenChat: (ChatItem) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // 1. 日间/夜间：深色时显示“日间模式”（切过去），浅色时显示“夜间模式”。
+    // 切到夜间恢复上一次的夜间模式（dark/pureblack，默认 dark）；切到日间
+    // 前先把当前夜间模式记下来，下次切回不用重新选。
+    // 0.2.15：只换模式，不换壁纸（主题配壁纸已整个拿掉）。
+    DropdownMenuItem(
+        text = {
+            Text(if (isDark) text.dayMode else text.nightMode)
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = if (isDark) {
+                    Icons.Default.WbSunny
+                } else {
+                    Icons.Default.DarkMode
+                },
+                contentDescription = null,
+            )
+        },
+        onClick = {
+            onDismiss()
+            if (isDark) {
+                if (themeMode == "dark" || themeMode == "pureblack") {
+                    settings.setThemeNightMode(themeMode)
+                }
+                settings.setThemeMode("light")
+            } else {
+                settings.setThemeMode(nightMode)
+            }
+        },
+    )
+    // 2. 通话：还没做（以后再做的大件），如实说即将推出，不做假入口。
+    DropdownMenuItem(
+        text = { Text(text.calls) },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Call,
+                contentDescription = null,
+            )
+        },
+        onClick = {
+            onDismiss()
+            Toast.makeText(
+                context,
+                "通话功能${text.comingSoon}",
+                Toast.LENGTH_SHORT,
+            ).show()
+        },
+    )
+    // 3. 我的收藏：打开自己的收藏对话（Saved Messages = 和自己的私聊）。
+    DropdownMenuItem(
+        text = { Text(text.savedMessages) },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Bookmark,
+                contentDescription = null,
+            )
+        },
+        onClick = {
+            onDismiss()
+            scope.launch {
+                val me = repository.loadMe()
+                if (me == null) {
+                    Toast.makeText(
+                        context,
+                        text.openSavedFailed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@launch
+                }
+                val chatId = repository.openPrivateChat(me.userId)
+                if (chatId == null) {
+                    Toast.makeText(
+                        context,
+                        text.openSavedFailed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@launch
+                }
+                // 正常应从服务端拿到真 ChatItem；拿不到才用兜底项进对话。
+                val item = repository.chatItem(chatId) ?: ChatItem(
+                    id = chatId,
+                    title = text.savedMessages,
+                    lastMessageText = "",
+                    lastMessageTime = 0,
+                    unreadCount = 0,
+                    avatarFileId = 0,
+                    isChannel = false,
+                    type = ChatType.Private,
+                    isContact = true,
+                )
+                onOpenChat(item)
+            }
+        },
+    )
+    // 4. 切换账号：进账号管理页（带未读角标、点切换、底部加账号）——
+    // 用户 12:43 反馈“切换账户很不方便”的解法：主页点两下就能切，
+    // 不用再进设置 → 账号页翻。
+    DropdownMenuItem(
+        text = { Text(text.switchAccount) },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.SwitchAccount,
+                contentDescription = null,
+            )
+        },
+        onClick = {
+            onDismiss()
+            onOpenAccounts()
+        },
+    )
+}
+
 private fun NewMessageDialog(
     repository: ChatRepository,
     text: AppText,
@@ -1489,19 +1674,20 @@ private fun ChatRow(
     isDark: Boolean = true,
 ) {
     // 0.2.2：行与行之间没有分隔线（官方/Turrit 样式），只用 12dp 纵向留白区分。
-    // 0.2.56：开玻璃时改成卡片——外 padding（0, 4dp）留出行与行的 8dp 缝，
-    // 内 padding（12dp, 8dp）放内容；内容位置与原来（12dp, 12dp）一致
-    // （外 0+内 12 = 12dp 横向，外 4+内 8 = 12dp 纵向半距）。
+    // 0.2.56：开玻璃时改成卡片——外 padding 留出行与行的 8dp 缝，内 padding 放内容。
+    // 0.2.59：按效果图，行左右各留 12dp 边距（与顶栏胶囊、底栏胶囊同款），
+    // 外 padding（12dp, 4dp）+ 内 padding（16dp, 8dp）；内容比原来靠里 16dp，
+    // 正好是胶囊的内边距，头像不再贴胶囊边。
     Row(
         modifier = if (liquidGlass) {
             Modifier.fillMaxWidth()
-                .padding(horizontal = 0.dp, vertical = 4.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
                 .liquidGlassRow(isDark, enabled = true)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick,
                 )
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         } else {
             Modifier.fillMaxWidth()
                 .combinedClickable(
