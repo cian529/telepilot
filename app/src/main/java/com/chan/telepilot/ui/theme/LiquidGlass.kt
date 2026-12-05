@@ -495,6 +495,62 @@ fun Modifier.liquidGlassRow(
 }
 
 /**
+ * 滚动列表里的轻量玻璃卡片（0.2.62，与 liquidGlassRow 同款配方：半透明底 +
+ * 左上光斑 + 3dp 边缘高光，不走 Haze、不走着色器）。
+ * 必须用这个、不能用 LiquidGlassBox：Haze 1.1.0 禁止 hazeChild 落在同
+ * HazeState 的 haze 源里面（HazeChildNode.draw 里
+ * require(!state.contentDrawing)，源录制内容层时后代 hazeChild 一绘制就抛
+ * IllegalArgumentException）。0.2.61 把 LiquidGlassBox 放进滚动列的 haze
+ * 源里，点设置/个人资料首帧就闪退，根因就是这条 require。
+ * 列表里的卡片只能用这个（或 liquidGlassRow）：顶栏那种真 Haze 模糊只
+ * 能放在滚动容器的兄弟位置（Scaffold 槽位），采滚动内容做模糊源。
+ * shape 由调用方定（设置分组卡片 12dp、个人资料电话卡片 16dp、页签 28dp）。
+ * enabled=false 时返回原修饰（界面与原来一模一样）。
+ */
+fun Modifier.liquidGlassCard(
+    isDark: Boolean,
+    enabled: Boolean,
+    shape: Shape = RoundedCornerShape(12.dp),
+): Modifier {
+    if (!enabled) return this
+    val bg = Brush.linearGradient(
+        if (isDark) {
+            listOf(
+                Color.White.copy(alpha = 0.10f),
+                Color.White.copy(alpha = 0.02f),
+                Color.White.copy(alpha = 0.01f),
+            )
+        } else {
+            listOf(
+                Color.Black.copy(alpha = 0.10f),
+                Color.Black.copy(alpha = 0.02f),
+                Color.Black.copy(alpha = 0.01f),
+            )
+        },
+    )
+    val rim = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = 0.75f),
+            Color.White.copy(alpha = 0.30f),
+        ),
+    )
+    return this
+        .background(bg, shape)
+        .drawWithCache {
+            val glow = Brush.radialGradient(
+                listOf(
+                    Color.White.copy(alpha = if (isDark) 0.15f else 0.22f),
+                    Color.Transparent,
+                ),
+                center = Offset(size.width * 0.18f, -size.height * 0.10f),
+                radius = size.width * 0.50f,
+            )
+            onDrawBehind { drawRect(brush = glow) }
+        }
+        .border(3.dp, rim, shape)
+}
+
+/**
  * 弹窗背后的窗口模糊（API 31+，Dialog 的 window 上开 FLAG_BLUR_BEHIND）。
  * 在 AlertDialog/Dialog 的内容里调用一次即可；API 31 以下什么都不做
  * （走默认 dim，不报错）。blurRadius 单位像素，系统会 clamp。

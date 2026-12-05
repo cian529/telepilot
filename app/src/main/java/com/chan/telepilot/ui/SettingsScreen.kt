@@ -2,6 +2,7 @@ package com.chan.telepilot.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,6 +60,7 @@ import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.SectionLabelStyle
 import com.chan.telepilot.ui.theme.appBackground
+import com.chan.telepilot.ui.theme.liquidGlassCard
 import dev.chrisbanes.haze.haze
 
 /**
@@ -313,19 +315,12 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(8.dp))
             // 0.2.61：账号卡变玻璃——Surface 只留透明壳（关着时恢复原底色），
             // 玻璃层在里面；关着时 LiquidGlassBox 只剩透明 Box，布局与原来一样。
-            Surface(
-                color = if (glass.enabled) Color.Transparent
-                else MaterialTheme.colorScheme.surfaceContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                LiquidGlassBox(
-                    hazeState = glass.hazeState,
-                    enabled = glass.enabled,
-                    blurEnabled = !glass.powerSaver,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            // 0.2.62：LiquidGlassBox 改轻量玻璃卡片（liquidGlassCard，不走 hazeChild）——
+            // Haze 1.1.0 禁止 hazeChild 落在同 HazeState 的 haze 源里面，0.2.61 的
+            // 账号卡是滚动列 haze 源里的同 state hazeChild，点设置首帧就闪退；
+            // 轻量卡片是聊天行同款配方，外观一致、永不触发那条 require。
+            // 顶栏的真模糊不受影响（顶栏是滚动列的兄弟，采滚动内容做模糊源）。
+            val accountCardContent: @Composable () -> Unit = {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -382,6 +377,25 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     }
+            }
+            if (glass.enabled) {
+                Box(
+                    modifier = Modifier.fillMaxWidth()
+                        .liquidGlassCard(
+                            isDark = glass.isDark,
+                            enabled = true,
+                            shape = RoundedCornerShape(12.dp),
+                        ),
+                ) {
+                    accountCardContent()
+                }
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    accountCardContent()
                 }
             }
 

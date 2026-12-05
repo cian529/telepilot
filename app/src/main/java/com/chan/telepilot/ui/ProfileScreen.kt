@@ -67,6 +67,7 @@ import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibManager
 import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
 import com.chan.telepilot.ui.theme.LiquidGlassBox
+import com.chan.telepilot.ui.theme.liquidGlassCard
 import com.chan.telepilot.ui.theme.appBackground
 import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import dev.chrisbanes.haze.HazeState
@@ -119,9 +120,14 @@ fun ProfileScreen(
     var showAvatarMenu by remember { mutableStateOf(false) }
     // 0.2.61：Liquid Glass——顶栏变玻璃胶囊、电话卡片与动态页签变玻璃卡片、
     // 大头像弹窗变玻璃弹窗；滚动内容是 Haze 的背景层。
-    val liquidGlass by (settings?.liquidGlassEnabled ?: remember { MutableStateFlow(false) })
+    // 0.2.62：兜底 flow 必须无条件 remember——0.2.61 的
+    // `settings?.liquidGlassEnabled ?: remember { ... }` 是条件调用 hooks，
+    // settings 一旦在 null / 非 null 之间翻一次，Compose 槽位就错位闪退。
+    val fallbackLiquidGlass = remember { MutableStateFlow(false) }
+    val fallbackPowerSaver = remember { MutableStateFlow(false) }
+    val liquidGlass by (settings?.liquidGlassEnabled ?: fallbackLiquidGlass)
         .collectAsState()
-    val powerSaver by (settings?.powerSaver ?: remember { MutableStateFlow(false) })
+    val powerSaver by (settings?.powerSaver ?: fallbackPowerSaver)
         .collectAsState()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val hazeState = remember { HazeState() }
@@ -326,32 +332,44 @@ fun ProfileScreen(
             if (phone.isNotBlank()) {
                 // 0.2.61：电话卡片变玻璃卡片（开着时包 LiquidGlassBox、Surface 底色透明；
                 // 关着时 LiquidGlassBox 只剩普通 Box，Surface 与原来一样）。
-                LiquidGlassBox(
-                    hazeState = hazeState,
-                    enabled = liquidGlass,
-                    blurEnabled = !powerSaver,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                // 0.2.62：LiquidGlassBox 改轻量玻璃卡片（liquidGlassCard，不走 hazeChild）——
+                // Haze 1.1.0 禁止 hazeChild 落在同 HazeState 的 haze 源里面，0.2.61 的
+                // 电话卡片是滚动列 haze 源里的同 state hazeChild，点个人资料首帧就闪退；
+                // 轻量卡片是聊天行同款配方，外观一致、永不触发那条 require。
+                // 顶栏的真模糊不受影响（顶栏是滚动列的兄弟，采滚动内容做模糊源）。
+                val phoneCardContent: @Composable () -> Unit = {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = phone,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "手机",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (liquidGlass) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .liquidGlassCard(
+                                isDark = isDark,
+                                enabled = true,
+                                shape = RoundedCornerShape(16.dp),
+                            ),
+                    ) {
+                        phoneCardContent()
+                    }
+                } else {
                     Surface(
-                        color = if (liquidGlass) Color.Transparent
-                        else MaterialTheme.colorScheme.surfaceContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = phone,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "手机",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        phoneCardContent()
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
@@ -359,13 +377,8 @@ fun ProfileScreen(
             // —— 动态页签 ——
             // 0.2.61：页签行变玻璃胶囊（开着时包 LiquidGlassBox；关着时只剩普通 Box，
             // 里面的 StoryTab 与原来一样）。
-            LiquidGlassBox(
-                hazeState = hazeState,
-                enabled = liquidGlass,
-                blurEnabled = !powerSaver,
-                shape = RoundedCornerShape(28.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            // 0.2.62：同电话卡片，LiquidGlassBox 改轻量玻璃卡片（28dp 胶囊造型）。
+            val storyTabsContent: @Composable () -> Unit = {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     StoryTab(
                         title = "动态",
@@ -380,6 +393,20 @@ fun ProfileScreen(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+            if (liquidGlass) {
+                Box(
+                    modifier = Modifier.fillMaxWidth()
+                        .liquidGlassCard(
+                            isDark = isDark,
+                            enabled = true,
+                            shape = RoundedCornerShape(28.dp),
+                        ),
+                ) {
+                    storyTabsContent()
+                }
+            } else {
+                storyTabsContent()
             }
             Spacer(modifier = Modifier.height(16.dp))
             val list = if (storyTab == 0) stories else archivedStories

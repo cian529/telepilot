@@ -31,10 +31,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.data.SettingsStore
-import com.chan.telepilot.ui.theme.LiquidGlassBox
 import com.chan.telepilot.ui.theme.SectionLabelStyle
+import com.chan.telepilot.ui.theme.liquidGlassCard
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 
 /**
  * 设置页玻璃状态（0.2.61，Liquid Glass 全面开铺）。
@@ -80,14 +79,14 @@ fun rememberSettingsGlass(settings: SettingsStore): SettingsGlassState {
 }
 
 /**
- * 设置子页的玻璃壳（0.2.61）：一层包完三件事——
- * 1) CompositionLocalProvider，把本页的玻璃状态给页里所有 SettingsGroup / 弹窗；
- * 2) 玻璃开着时给整页挂 Modifier.haze(hazeState) 做模糊源（Box 是
- *    fillMaxSize，捕获层只有视口大小；滚动内容在它里面平移，卡片从它取模糊）；
- * 3) 玻璃关着时只剩一个透明 Box，布局与原来一模一样。
- * 脚手架在 SettingsMenu.kt 里、它的滚动容器改不了，所以 haze 挂在这里的
- * Box 上（效果等同：滚动内容都在这个 Box 里面）。弹窗也在这个壳里调用，
- * 弹窗内容在独立窗口里、不进捕获层，只读开关状态做容器色 + 窗口模糊。
+ * 设置子页的玻璃壳（0.2.61）：只做一件事——CompositionLocalProvider，
+ * 把本页的玻璃状态给页里所有 SettingsGroup / 弹窗。
+ * 0.2.62：删掉原来挂在这里的 Modifier.haze(glass.hazeState)——Haze 1.1.0
+ * 禁止 hazeChild 落在同 HazeState 的 haze 源里面（HazeChildNode.draw 里
+ * require(!state.contentDrawing)），0.2.61 的壳是模糊源、里面的 SettingsGroup
+ * 是同 state 的 hazeChild，子页首帧就闪退；卡片已改轻量玻璃（不走 hazeChild），
+ * 这个源没人采了，留着只会每帧白录一层。子页顶栏的真模糊走脚手架自己的
+ * scaffoldHazeState（顶栏与滚动列是兄弟，合法）。
  * 有早退 return 的页面（隐私/通知/账号的子页替换）：壳放在早退之后，
  * 被换上去的子页自己再包一个壳（各有 settings 参数，见各页）。
  */
@@ -98,9 +97,7 @@ fun SettingsGlassScope(
 ) {
     CompositionLocalProvider(LocalSettingsGlass provides glass) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (glass.enabled) Modifier.haze(glass.hazeState) else Modifier),
+            modifier = Modifier.fillMaxSize(),
         ) {
             content()
         }
@@ -116,6 +113,11 @@ fun SettingsGlassScope(
  * 折射 + 边缘高光；省电模式开着时模糊降级成半透明底）；关着时走原来的 Surface，
  * 与原来一模一样。行本身不单独做玻璃——行在玻璃卡片里就是玻璃上的文字，
  * 再套一层行玻璃是玻璃摞玻璃，字反而糊、滑动也更卡；分隔线保持原样。
+ * 0.2.62：LiquidGlassBox 改轻量玻璃卡片（liquidGlassCard，不走 hazeChild）——
+ * Haze 1.1.0 禁止 hazeChild 落在同 HazeState 的 haze 源里面，0.2.61 的卡片
+ * 是滚动列 haze 源里的同 state hazeChild，点设置/进子页首帧就闪退；轻量卡片
+ * 是聊天行同款配方（半透明底 + 光斑 + 3dp 描边），外观一致、永不触发那条 require。
+ * 顶栏的真模糊不受影响（顶栏是滚动列的兄弟，采滚动内容做模糊源）。
  */
 @Composable
 fun SettingsGroup(
@@ -132,15 +134,15 @@ fun SettingsGroup(
         )
         Spacer(modifier = Modifier.height(8.dp))
         if (glass.enabled) {
-            LiquidGlassBox(
-                hazeState = glass.hazeState,
-                enabled = true,
-                blurEnabled = !glass.powerSaver,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth(), content = content)
-            }
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .liquidGlassCard(
+                        isDark = glass.isDark,
+                        enabled = true,
+                        shape = RoundedCornerShape(12.dp),
+                    ),
+                content = content,
+            )
         } else {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,

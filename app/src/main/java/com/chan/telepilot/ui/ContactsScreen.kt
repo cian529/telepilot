@@ -77,9 +77,13 @@ fun ContactsScreen(
     var query by remember { mutableStateOf("") }
     // 0.2.61：Liquid Glass——搜索框变玻璃胶囊、联系人行变轻量玻璃行；
     // 列表是 Haze 的背景层（搜索胶囊的 hazeChild 采它）。
-    val liquidGlass by (settings?.liquidGlassEnabled ?: remember { MutableStateFlow(false) })
+    // 0.2.62：兜底 flow 必须无条件 remember——0.2.61 的条件调用 hooks，
+    // settings 一旦在 null / 非 null 之间翻一次，Compose 槽位就错位闪退。
+    val fallbackLiquidGlass = remember { MutableStateFlow(false) }
+    val fallbackPowerSaver = remember { MutableStateFlow(false) }
+    val liquidGlass by (settings?.liquidGlassEnabled ?: fallbackLiquidGlass)
         .collectAsState()
-    val powerSaver by (settings?.powerSaver ?: remember { MutableStateFlow(false) })
+    val powerSaver by (settings?.powerSaver ?: fallbackPowerSaver)
         .collectAsState()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val hazeState = remember { HazeState() }
