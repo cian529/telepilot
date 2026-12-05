@@ -5514,8 +5514,13 @@ private fun ChannelInfoScreen(
     onBack: () -> Unit,
 ) {
     var description by remember { mutableStateOf<String?>(null) }
+    // 0.2.52：邀请链接（群主/管理员才有，普通成员返回 null、不显示这一行）。
+    var inviteLink by remember { mutableStateOf<String?>(null) }
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     LaunchedEffect(item.id) {
         description = repository.loadChatDescription(item.id)
+        inviteLink = repository.loadInviteLink(item.id)
     }
     val isChannel = item.type == ChatType.Channel
 
@@ -5573,6 +5578,31 @@ private fun ChannelInfoScreen(
                         text = linkifyText(desc, MaterialTheme.colorScheme.primary),
                         style = ChatBodyStyle,
                         color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+            // 0.2.52：邀请链接（只有群主/管理员能取到才显示，点一下复制；
+            // 私密频道没有公开用户名，别的号全靠这条链接进来）。
+            val link = inviteLink
+            if (!link.isNullOrBlank()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        clipboard.setText(AnnotatedString(link))
+                        Toast.makeText(context, "邀请链接已复制", Toast.LENGTH_SHORT).show()
+                    },
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    Text(
+                        text = "邀请链接",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = link,
+                        style = ChatBodyStyle,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Spacer(modifier = Modifier.height(24.dp))

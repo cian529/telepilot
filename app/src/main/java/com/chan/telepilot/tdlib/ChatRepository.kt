@@ -1330,6 +1330,70 @@ class ChatRepository(
     suspend fun myId(): Long = myUserId()
 
     /**
+     * 频道/群组邀请链接（0.2.52）：自己是群主/管理员时返回主邀请链接，
+     * 信息页显示出来、点一下复制；只是普通成员（或查不到权限）返回 null，
+     * 信息页不显示这一行。
+     * - 权限：GetChatMember 查自己身份——创建者直接能；管理员须
+     *   rights.canInviteUsers；其余不能（javap 核过 1.8.71：
+     *   ChatAdministratorRights 含 canInviteUsers 字段）。
+     * - 取链：GetChatInviteLinks（creatorUserId=自己，isRevoked=false）
+     *   列出自己建的链接，优先 isPrimary 的主链接，没有就取第一条；
+     *   Chat 里没有 inviteLink 字段（javap 核过 1.8.71），只能这么取。
+     *   私密频道的主链接一直存在（建频道时自动生成），群主一定能取到。
+     */
+    suspend fun loadInviteLink(chatId: Long): String? {
+        val targetId = chatId
+        val myId = myUserId()
+        if (myId == 0L) {
+            CrashLogger.log("InviteLink chat=$targetId: myUserId=0")
+            return null
+        }
+        val memberResult = sendAwait(
+            TdApi.GetChatMember().apply {
+                this.chatId = targetId
+                memberId = TdApi.MessageSenderUser(myId)
+            },
+        )
+        val member = memberResult as? TdApi.ChatMember
+        if (member == null) {
+            val error = memberResult as? TdApi.Error
+            CrashLogger.log(
+                "InviteLink chat=$targetId: GetChatMember failed " +
+                    (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+            )
+            return null
+        }
+        val canInvite = when (val status = member.status) {
+            is TdApi.ChatMemberStatusCreator -> true
+            is TdApi.ChatMemberStatusAdministrator -> status.rights.canInviteUsers
+            else -> false
+        }
+        if (!canInvite) return null
+        val linksResult = sendAwait(
+            TdApi.GetChatInviteLinks().apply {
+                this.chatId = targetId
+                creatorUserId = myId
+                isRevoked = false
+                offsetDate = 0
+                offsetInviteLink = ""
+                limit = 10
+            },
+        )
+        val links = linksResult as? TdApi.ChatInviteLinks
+        if (links == null) {
+            val error = linksResult as? TdApi.Error
+            CrashLogger.log(
+                "InviteLink chat=$targetId: GetChatInviteLinks failed " +
+                    (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+            )
+            return null
+        }
+        val list = links.inviteLinks ?: return null
+        val primary = list.firstOrNull { it.isPrimary } ?: list.firstOrNull()
+        return primary?.inviteLink?.takeIf { it.isNotBlank() }
+    }
+
+    /**
      * 加入群组/频道。inviteLink 非空（从 t.me/+xxx 邀请链接进来）时走
      * JoinChatByInviteLink，否则走 JoinChat。两个调用都返回 ChatJoinResult：
      * Success（直接进群）、RequestSent（申请已发）、Declined（被拒）、
