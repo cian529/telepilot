@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -556,6 +557,13 @@ fun ChatListScreen(
             // 0.2.39：右下角 + 号是新建入口，点开弹出菜单（新建消息/群组/频道/
             // 联系人）。菜单锚在 FAB 外的 Box 上（DropdownMenu 要找父级 Box 定位，
             // 与 0.2.11 的 ⋮ 菜单同款写法；FAB 在底部，菜单没有下方空间时自动弹在上方）。
+            // 0.2.58：FAB 位置——Scaffold 的 floatingActionButton 槽默认就是
+            // 右边距 16dp、底部 16dp；内层 Scaffold 的底边 = 外层内容底边（导航
+            // 胶囊上面），所以 FAB 天然就在导航胶囊上方、与胶囊留 16dp 缝，别再
+            // 挪它。用户报的“错位”真正原因是列表滑到底时最后一行顶到 FAB 下面
+            // 去了（FAB 盖住行右侧的时间/角标），修在 LazyColumn 的 contentPadding
+            //（底 88dp = 56dp FAB + 16dp 缝 + 16dp 呼吸），开玻璃/关玻璃都生效
+            //（标准 FAB 也是 56dp）。
             Box {
                 // 0.2.56：FAB 变玻璃——开着时 56dp 玻璃圆钮（Haze 模糊 + AGSL 折射
                 // + 边缘高光），列表从它下面滑过、头像/文字从底下透出来，折射最
@@ -655,50 +663,71 @@ fun ChatListScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             // 0.2.2：搜索框是无边框圆角胶囊（官方样式），不要 OutlinedTextField 的描边方框。
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = {
-                    Text(
-                        text.searchChats,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                singleLine = true,
+            // 0.2.58：搜索框变玻璃——开着时包 LiquidGlassBox、容器色透明，背后的
+            // 渐变透出来；关着时原样 surfaceContainerHigh。
+            LiquidGlassBox(
+                hazeState = listHazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
                 shape = RoundedCornerShape(24.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                    cursorColor = MaterialTheme.colorScheme.primary,
-                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                textStyle = MaterialTheme.typography.bodyLarge,
-                // 0.2.40：搜索 + AI 二合一——收窄不做了，宽度保持原样（用户改定二合一）；
-                // 提示文字改成“搜索聊天或问 AI”（AppStrings.searchChats），有输入时
-                // 搜索结果顶部出“问 AI：<输入>”一行（见下面全局搜索块之前）。
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            )
+            ) {
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = {
+                        Text(
+                            text.searchChats,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        disabledContainerColor = if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                        cursorColor = MaterialTheme.colorScheme.primary,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    // 0.2.40：搜索 + AI 二合一——收窄不做了，宽度保持原样（用户改定二合一）；
+                    // 提示文字改成“搜索聊天或问 AI”（AppStrings.searchChats），有输入时
+                    // 搜索结果顶部出“问 AI：<输入>”一行（见下面全局搜索块之前）。
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             // 0.2.4：分类标签装进大圆角胶囊容器（官方样式）：整条深色胶囊，
             // 选中项是蓝色胶囊底 + 白字；有未读的标签带角标（选中项角标融在蓝胶囊里，
             // 未选中项角标是浅色小圆点）。角标数复用 0.2.1 的各分类未读统计（unreadByFilter）。
+            // 0.2.58：筛选项容器变玻璃（同搜索框：包 LiquidGlassBox、底色透明）。
+            LiquidGlassBox(
+                hazeState = listHazeState,
+                enabled = liquidGlass,
+                blurEnabled = !powerSaver,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+            ) {
             Box(
                 modifier = Modifier.fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp)
                     .background(
-                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                        if (liquidGlass) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
                         RoundedCornerShape(28.dp),
                     )
                     .horizontalScroll(rememberScrollState())
@@ -765,6 +794,7 @@ fun ChatListScreen(
                     }
                 }
             }
+            }
             // 0.2.5：文件夹 chips（分类胶囊条下面一行）：全部 + 各文件夹名，
             // 点了切该文件夹的对话列表（ChatListFolder），再点“全部”回主列表。
             if (folders.isNotEmpty()) {
@@ -789,10 +819,20 @@ fun ChatListScreen(
                 }
             }
             // 0.2.8：已归档入口（归档列表屏，ChatListArchive）。
+            // 0.2.58：开玻璃时也变卡片（与聊天行同款轻量玻璃，内容位置不变：
+            // 外 0,4 + 内 16,4 = 原来 16,8）。
             Row(
-                modifier = Modifier.fillMaxWidth()
-                    .clickable { showArchived = true }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = if (liquidGlass) {
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = 0.dp, vertical = 4.dp)
+                        .liquidGlassRow(isDark, enabled = true)
+                        .clickable { showArchived = true }
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                } else {
+                    Modifier.fillMaxWidth()
+                        .clickable { showArchived = true }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -959,6 +999,10 @@ fun ChatListScreen(
                     modifier = Modifier.fillMaxSize().then(
                         if (liquidGlass) Modifier.haze(listHazeState) else Modifier,
                     ),
+                    // 0.2.58：底部留 88dp 给悬浮 + 号（56dp FAB + 16dp 与导航胶囊的
+                    // 缝 + 16dp 呼吸）——滑到底时最后一行停在 FAB 上面，不再被盖住。
+                    // 开玻璃/关玻璃都生效（标准 FAB 也是 56dp）。
+                    contentPadding = PaddingValues(bottom = 88.dp),
                 ) {
                     items(filtered, key = { it.id }) { chat ->
                         ChatRow(

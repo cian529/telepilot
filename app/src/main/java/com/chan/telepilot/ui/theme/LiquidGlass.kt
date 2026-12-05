@@ -9,12 +9,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -43,8 +45,17 @@ import dev.chrisbanes.haze.hazeChild
  *    只扭曲玻璃面的背景层（折射越靠近边缘越强，中间几乎不动——iOS 玻璃就是
  *    边缘折射最明显），不碰上面的文字/图标。着色器编译失败也只跳过折射，
  *    不影响模糊与高光。
- * 3. 边缘高光：上沿亮边 + 下沿弱光的 1dp 渐变描边 + 纵向玻璃 tint（上亮下带
- *    一点品牌蓝），玻璃厚度感主要靠它。
+ * 3. 边缘高光：上沿亮边 + 下沿弱光的 2dp 渐变描边 + 纵向玻璃 tint（上亮下带
+ *    一点品牌蓝）+ 顶部斜射反光（sheen），玻璃厚度感主要靠它。
+ *
+ * 0.2.58（玻璃感做强 + 不够通透，用户 13:20 截图反馈：玻璃卡片太暗太实）：
+ * - 底色半透明：HazeStyle.backgroundColor 从不透明纯色改成 alpha 0.30——
+ *   require 只要求已指定，不要求不透明；不透明底是“像一层深色 tint”的根因
+ *   （Haze 源码：bg 先画在模糊内容下面，采样不到内容的地方就只剩实色底）。
+ *   半透明后背后的渐变/内容透出来，模糊半径加大到 32dp 保证透过来的是柔的，
+ *   字不糊。降级底（fallbackTint，没模糊时）也从 0.85 降到 0.68。
+ * - tint 更淡：Haze tint 与纵向 tint 的透明度都往下降，少盖一层纱。
+ * - 高光更亮更粗：描边 1dp→2dp，亮度提高；再加一层顶部斜射反光（sheen）。
  *
  * 配色按 CianGram 自己的：主色 #5288C1（钢蓝，TelePilotColors.Primary），
  * 深色背景渐变 #17212B → #0E1621 → #0A0F16。别用 Telegram 官方蓝 #229ED9。
@@ -76,48 +87,48 @@ object LiquidGlassColors {
     /** 玻璃主色：CianGram 钢蓝。 */
     val Primary = TelePilotColors.Primary
 
-    /** 深色玻璃 tint（纵向：上亮 → 中透 → 下带品牌蓝）。 */
+    /** 深色玻璃 tint（纵向：上亮 → 中透 → 下带品牌蓝）。0.2.58：更淡，少盖纱。 */
     val TintDark: Brush = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = 0.10f),
-            Color.White.copy(alpha = 0.04f),
-            Primary.copy(alpha = 0.12f),
+            Color.White.copy(alpha = 0.05f),
+            Color.White.copy(alpha = 0.02f),
+            Primary.copy(alpha = 0.06f),
         ),
     )
 
-    /** 浅色玻璃 tint。 */
+    /** 浅色玻璃 tint。0.2.58：更淡。 */
     val TintLight: Brush = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = 0.50f),
-            Color.White.copy(alpha = 0.30f),
-            Primary.copy(alpha = 0.10f),
+            Color.White.copy(alpha = 0.32f),
+            Color.White.copy(alpha = 0.18f),
+            Primary.copy(alpha = 0.06f),
         ),
     )
 
-    /** 边缘高光描边（纵向：上沿亮 → 中间弱 → 下沿稍亮）。 */
+    /** 边缘高光描边（纵向：上沿亮 → 中间弱 → 下沿稍亮）。0.2.58：更亮。 */
     val RimDark: Brush = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = 0.45f),
-            Color.White.copy(alpha = 0.06f),
-            Color.White.copy(alpha = 0.20f),
+            Color.White.copy(alpha = 0.85f),
+            Color.White.copy(alpha = 0.12f),
+            Color.White.copy(alpha = 0.40f),
         ),
     )
     val RimLight: Brush = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = 0.70f),
-            Color.White.copy(alpha = 0.15f),
-            Color.White.copy(alpha = 0.35f),
+            Color.White.copy(alpha = 0.92f),
+            Color.White.copy(alpha = 0.22f),
+            Color.White.copy(alpha = 0.50f),
         ),
     )
 
-    /** Haze 的 tint（模糊层上面那层色，深色浅、浅色更浅）。 */
+    /** Haze 的 tint（模糊层上面那层色，深色浅、浅色更浅）。0.2.58：更淡。 */
     fun hazeTint(isDark: Boolean): Color =
-        if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.30f)
+        if (isDark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.18f)
 
-    /** Haze 降级底（没模糊时用的半透明实色，深色深蓝灰、浅色白）。 */
+    /** Haze 降级底（没模糊时用的半透明实色，深色深蓝灰、浅色白）。0.2.58：0.85→0.68，更透。 */
     fun fallbackTint(isDark: Boolean): Color =
-        if (isDark) TelePilotColors.SolidSurface.copy(alpha = 0.85f)
-        else Color.White.copy(alpha = 0.85f)
+        if (isDark) TelePilotColors.SolidSurface.copy(alpha = 0.68f)
+        else Color.White.copy(alpha = 0.68f)
 }
 
 /**
@@ -165,11 +176,15 @@ private fun rememberRefractionShader(): RuntimeShader? {
 // require(bg.isSpecified) { "backgroundColor not specified..." }，bg 从 scope →
 // style → LocalHazeStyle 依次取；0.2.56 传 Color.Unspecified，开关一开
 //（blurEnabled=true）走到模糊绘制就直接抛 IllegalArgumentException。
-// 这层底色画在模糊内容下面（再叠 tint），深色用 SolidSurface、浅色用白，
-// 玻璃观感不变。千万别再传 Unspecified。
+// 0.2.58：底色改成半透明（alpha 0.30）——require 只要求已指定，不要求不透明
+//（Haze 文档写的是 "Ideally should be opaque"，只是建议）。不透明底是玻璃
+// 看起来“像一层深色 tint”的根因：Haze 源码里 bg 是先画在模糊内容下面的，
+// 采样不到内容的地方（顶栏、搜索框上方）就只剩实色底。半透明后背后的渐变透
+// 出来，模糊半径已加大到 32dp，透过来的是柔的，字不糊。千万别再传 Unspecified。
 private fun liquidGlassHazeStyle(isDark: Boolean, blurRadius: Dp): HazeStyle =
     HazeStyle(
-        backgroundColor = if (isDark) TelePilotColors.SolidSurface else Color.White,
+        backgroundColor = if (isDark) TelePilotColors.SolidSurface.copy(alpha = 0.30f)
+        else Color.White.copy(alpha = 0.30f),
         tint = HazeTint(LiquidGlassColors.hazeTint(isDark)),
         blurRadius = blurRadius,
         noiseFactor = 0.08f,
@@ -197,8 +212,10 @@ fun LiquidGlassBox(
     enabled: Boolean = true,
     blurEnabled: Boolean = true,
     shape: Shape = RoundedCornerShape(24.dp),
-    blurRadius: Dp = 24.dp,
-    refractionStrength: Float = 12f,
+    // 0.2.58：模糊半径 24→32dp（透过来的背景更柔，字不糊）；
+    // 折射强度 12→16（边缘折射更明显）。
+    blurRadius: Dp = 32.dp,
+    refractionStrength: Float = 16f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     if (!enabled) {
@@ -265,8 +282,24 @@ fun LiquidGlassBox(
         )
         // 2) 玻璃 tint（纵向渐变，给厚度感）
         Box(Modifier.matchParentSize().background(tintBrush, shape))
-        // 3) 边缘高光（上沿亮边、下沿弱光）
-        Box(Modifier.matchParentSize().border(1.dp, rimBrush, shape))
+        // 2.5) 顶部斜射玻璃反光（sheen）：左上亮 → 右下透明。内容层在它上面，
+        // 字不受影响；这层只加光，不加底色。0.2.58 新增。
+        Box(
+            Modifier.matchParentSize().drawWithCache {
+                val sheen = Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (isDark) 0.14f else 0.22f),
+                        Color.White.copy(alpha = if (isDark) 0.04f else 0.08f),
+                        Color.Transparent,
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width * 0.75f, size.height),
+                )
+                onDrawBehind { drawRect(brush = sheen) }
+            },
+        )
+        // 3) 边缘高光（2dp，上沿亮边、下沿弱光；0.2.58：1dp→2dp，更亮更明显）
+        Box(Modifier.matchParentSize().border(2.dp, rimBrush, shape))
         // 4) 内容（不被折射；不加 matchParentSize——内容决定盒子大小，
         //    上面三层 matchParentSize 跟着它走；全加 matchParentSize 盒子会缩成 0）
         Box(contentAlignment = androidx.compose.ui.Alignment.Center, content = content)
@@ -285,15 +318,28 @@ fun Modifier.liquidGlassRow(
     enabled: Boolean,
 ): Modifier {
     if (!enabled) return this
-    val bg = if (isDark) {
-        Color.White.copy(alpha = 0.04f)
-    } else {
-        Color.Black.copy(alpha = 0.04f)
-    }
+    // 0.2.58：更透（底色改纵向渐变：顶部微亮 0.06 → 底部更透 0.01，自带一点
+    // 顶部反光）+ 高光更亮（0.10/0.02→0.30/0.06）。还是不走 Haze/着色器，
+    // 滑动不卡；字在卡片内容层，不受影响。描边保持 1dp（行太多，2dp 显重）。
+    val bg = Brush.verticalGradient(
+        if (isDark) {
+            listOf(
+                Color.White.copy(alpha = 0.06f),
+                Color.White.copy(alpha = 0.02f),
+                Color.White.copy(alpha = 0.01f),
+            )
+        } else {
+            listOf(
+                Color.Black.copy(alpha = 0.06f),
+                Color.Black.copy(alpha = 0.02f),
+                Color.Black.copy(alpha = 0.01f),
+            )
+        },
+    )
     val rim = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = 0.10f),
-            Color.White.copy(alpha = 0.02f),
+            Color.White.copy(alpha = 0.30f),
+            Color.White.copy(alpha = 0.06f),
         ),
     )
     val shape = RoundedCornerShape(16.dp)
@@ -327,7 +373,7 @@ fun DialogBlurBehindEffect(blurRadius: Int = 48) {
     }
 }
 
-/** 玻璃弹窗的容器色（半透明，让背后的模糊透出来；关着开关时不用这个色）。 */
+/** 玻璃弹窗的容器色（半透明，让背后的模糊透出来；关着开关时不用这个色）。0.2.58：0.82→0.72，更透。 */
 fun glassDialogContainerColor(isDark: Boolean): Color =
-    if (isDark) TelePilotColors.SolidSurface.copy(alpha = 0.82f)
-    else Color.White.copy(alpha = 0.82f)
+    if (isDark) TelePilotColors.SolidSurface.copy(alpha = 0.72f)
+    else Color.White.copy(alpha = 0.72f)
