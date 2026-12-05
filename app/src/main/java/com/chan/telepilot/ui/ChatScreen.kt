@@ -3618,6 +3618,10 @@ private fun MessageBubble(
  * - LoginUrl：调 GetLoginUrl 拿回确认链接再打开（777000 登录确认就靠这一步完成确认），
  *   拿不到链接 Toast 提示；请求在途时忽略重复点击。
  * repository 为 null（调用方没传）时 LoginUrl 点了没反应，不崩。
+ * 0.2.52：以前整个键盘共用一个 busy——第一下点的请求还在飞（回包最长等
+ * 30 秒），其余按钮全被禁掉，点的几次全被吞掉，看着像点一次没反应；改成
+ * 每个按钮自己的在途 key，只禁正在等回包的那一个，其他按钮照常能点，
+ * 点几下就触发几下；另把点按区抬到至少 48dp 高（以前约 37dp）。
  */
 @Composable
 private fun InlineKeyboardButtons(
@@ -3628,7 +3632,8 @@ private fun InlineKeyboardButtons(
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
+    // 0.2.52：在途按钮的 key 集合（同一按钮重复点只发一次，不同按钮互不影响）。
+    var inFlight by remember { mutableStateOf<Set<String>>(emptySet()) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -3657,10 +3662,20 @@ private fun InlineKeyboardButtons(
                                 .background(dividerColor),
                         )
                     }
+                    // 0.2.52：在途 key 按按钮内容算（键盘被机器人换掉后新按钮
+                    // 的 key 不同，不会错禁；同一按钮重复点只发一次）。
+                    val busyKey = when (button.kind) {
+                        "callback" -> "cb:${button.text}:${button.callbackData.contentHashCode()}"
+                        "login_url" -> "login:${button.buttonId}"
+                        else -> null
+                    }
+                    val isBusy = busyKey != null && busyKey in inFlight
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(enabled = !busy) {
+                            // 0.2.52：点按区至少 48dp 高（以前约 37dp）。
+                            .heightIn(min = 48.dp)
+                            .clickable(enabled = !isBusy) {
                                 when (button.kind) {
                                     "url" -> {
                                         if (button.url.isNotBlank()) {
@@ -3669,7 +3684,9 @@ private fun InlineKeyboardButtons(
                                     }
                                     "login_url" -> {
                                         val repo = repository ?: return@clickable
-                                        busy = true
+                                        val key = busyKey ?: return@clickable
+                                        if (key in inFlight) return@clickable
+                                        inFlight = inFlight + key
                                         scope.launch {
                                             try {
                                                 val url = repo.getLoginUrl(
@@ -3693,7 +3710,7 @@ private fun InlineKeyboardButtons(
                                                     Toast.LENGTH_SHORT,
                                                 ).show()
                                             } finally {
-                                                busy = false
+                                                inFlight = inFlight - key
                                             }
                                         }
                                     }
@@ -3703,7 +3720,9 @@ private fun InlineKeyboardButtons(
                                     // “已发送”；失败/超时 Toast“发送失败”。
                                     "callback" -> {
                                         val repo = repository ?: return@clickable
-                                        busy = true
+                                        val key = busyKey ?: return@clickable
+                                        if (key in inFlight) return@clickable
+                                        inFlight = inFlight + key
                                         scope.launch {
                                             try {
                                                 val answer = repo.getCallbackQueryAnswer(
@@ -3744,7 +3763,7 @@ private fun InlineKeyboardButtons(
                                                     Toast.LENGTH_SHORT,
                                                 ).show()
                                             } finally {
-                                                busy = false
+                                                inFlight = inFlight - key
                                             }
                                         }
                                     }

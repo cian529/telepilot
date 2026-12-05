@@ -2054,6 +2054,8 @@ class ChatRepository(
             is TdApi.UpdateNewMessage -> onNewMessage(update.message)
             is TdApi.UpdateMessageContent ->
                 onMessageContentChanged(update.chatId, update.messageId, update.newContent)
+            is TdApi.UpdateMessageEdited ->
+                onMessageEdited(update.chatId, update.messageId, update.replyMarkup)
             is TdApi.UpdateMessageInteractionInfo ->
                 onMessageInteractionChanged(
                     update.chatId,
@@ -2145,6 +2147,30 @@ class ChatRepository(
                         photoFileId = newPhotoId,
                         linkPreview = toLinkPreview(newContent) ?: msg.linkPreview,
                     )
+                }
+            }
+        }
+    }
+
+    /**
+     * 机器人改键盘了（0.2.52）：机器人点对按钮后编辑消息换键盘（去掉已点的、
+     * 换上下一个），TDLib 只发 UpdateMessageEdited 带新 replyMarkup，不发
+     * UpdateMessageContent——以前 onUpdate 没接这个更新，键盘永远停在旧的，
+     * 点一次看着什么都没变、按键还在。只改键盘字段，其他原样保留；
+     * markup 为 null 表示键盘被撤掉，键盘变空。
+     */
+    private suspend fun onMessageEdited(
+        chatId: Long,
+        messageId: Long,
+        replyMarkup: TdApi.ReplyMarkup?,
+    ) {
+        val flow = messageFlows[chatId] ?: return
+        stateMutex.withLock {
+            flow.value = flow.value.map { msg ->
+                if (msg.id != messageId) {
+                    msg
+                } else {
+                    msg.copy(inlineKeyboard = toInlineKeyboard(replyMarkup))
                 }
             }
         }
