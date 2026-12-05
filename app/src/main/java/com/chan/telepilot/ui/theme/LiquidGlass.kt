@@ -65,6 +65,7 @@ import dev.chrisbanes.haze.hazeChild
  * - 背景：开玻璃且深色主题时，主页背景换成霓虹城壁纸（ChatListScreen 里
  *   换，builtin:neon_city，另盖 25% 黑纱保字清楚）——效果图里玻璃九成
  *   靠壁纸，黑底上再调参数也到不了；玻璃再透也只能透出背后的东西。
+ *   （0.2.60 已撤：用户 14:40 实测说亮底图衬花了字、不要底图，背景恢复深色渐变。）
  * - 更透：Haze 底色 alpha 0.30→0.18，tint 再淡，降级底 0.68→0.55。
  * - 光感加强：边缘高光再亮一档（顶沿 alpha 1.0），斜射 sheen 做强，
  *   再加两处点状高光（左上主光斑 + 右上副光斑），玻璃看起来在发光、会反光。
@@ -72,6 +73,18 @@ import dev.chrisbanes.haze.hazeChild
  * - 聊天行按效果图做成玻璃胶囊（见 liquidGlassRow）：底色几乎透明、斜射
  *   反光做进底色、描边 2dp 更亮、圆角 16dp→28dp、左右各留 12dp 边距。
  * - 顶栏胶囊与底部导航胶囊都吃同一套 LiquidGlassBox（同一强度）。
+ *
+ * 0.2.60（用户 14:40：字体看不清 + 不要底图 + 玻璃效果不够）：
+ * - 去底图：背景恢复深色渐变（ChatListScreen 改回 appBackground），
+ *   neon_city 映射与 bg_neon_city.jpg 一并删掉，不留无用引用。
+ * - 字体：名字纯白 onSurface、预览/时间次要色 onSurfaceVariant（#7F91A4），
+ *   在深色渐变上就是 0.2.58 已验过看得清的那套——字糊的根因是亮底图，
+ *   不是字色，不改色、不加阴影。
+ * - 深色底上玻璃没那么显，玻璃感改靠玻璃本身做强（不靠背景透），五处一起：
+ *   描边 2dp→3dp、边缘高光中间段更亮、折射 22→28、sheen 与光斑做强、
+ *   再加一处底部高光；Haze 底色 0.18→0.12 更透（仍已指定，不闪退）。
+ *   顶栏/筛选项/聊天行/底栏/悬浮按钮全吃同一套，别只改一处。
+ *   底线：字清楚、滑动不卡——光只加在背景层/高光层，内容层不动。
  *
  * 配色按 CianGram 自己的：主色 #5288C1（钢蓝，TelePilotColors.Primary），
  * 深色背景渐变 #17212B → #0E1621 → #0A0F16。别用 Telegram 官方蓝 #229ED9。
@@ -121,19 +134,19 @@ object LiquidGlassColors {
         ),
     )
 
-    /** 边缘高光描边（纵向：上沿亮 → 中间弱 → 下沿稍亮）。0.2.58：更亮。 */
+    /** 边缘高光描边（纵向：上沿亮 → 中间弱 → 下沿稍亮）。0.2.60：中间段更亮，整圈更显。 */
     val RimDark: Brush = Brush.verticalGradient(
         listOf(
             Color.White.copy(alpha = 1.0f),
-            Color.White.copy(alpha = 0.20f),
-            Color.White.copy(alpha = 0.60f),
+            Color.White.copy(alpha = 0.35f),
+            Color.White.copy(alpha = 0.75f),
         ),
     )
     val RimLight: Brush = Brush.verticalGradient(
         listOf(
             Color.White.copy(alpha = 1.0f),
-            Color.White.copy(alpha = 0.30f),
-            Color.White.copy(alpha = 0.70f),
+            Color.White.copy(alpha = 0.45f),
+            Color.White.copy(alpha = 0.80f),
         ),
     )
 
@@ -199,10 +212,12 @@ private fun rememberRefractionShader(): RuntimeShader? {
 // 出来，模糊半径已加大到 32dp，透过来的是柔的，字不糊。千万别再传 Unspecified。
 // 0.2.59：再透一档（alpha 0.30→0.18）——效果图里玻璃几乎全透；仍已指定，
 // 不会重蹈 0.2.56 闪退。
+// 0.2.60：再透一档（0.18→0.12）——深色底上玻璃底色越淡，玻璃越不像一层
+// tint；仍已指定，不闪退。底线：字清楚——透的是底色，字在内容层不受影响。
 private fun liquidGlassHazeStyle(isDark: Boolean, blurRadius: Dp): HazeStyle =
     HazeStyle(
-        backgroundColor = if (isDark) TelePilotColors.SolidSurface.copy(alpha = 0.18f)
-        else Color.White.copy(alpha = 0.18f),
+        backgroundColor = if (isDark) TelePilotColors.SolidSurface.copy(alpha = 0.12f)
+        else Color.White.copy(alpha = 0.12f),
         tint = HazeTint(LiquidGlassColors.hazeTint(isDark)),
         blurRadius = blurRadius,
         noiseFactor = 0.08f,
@@ -232,8 +247,10 @@ fun LiquidGlassBox(
     shape: Shape = RoundedCornerShape(24.dp),
     // 0.2.58：模糊半径 24→32dp（透过来的背景更柔，字不糊）；
     // 折射强度 12→16（边缘折射更明显）。
+    // 0.2.60：折射 22→28（深色底上没背景可透，折射是少数能让玻璃“动”
+    // 起来的手段，再强一档）。
     blurRadius: Dp = 32.dp,
-    refractionStrength: Float = 22f,
+    refractionStrength: Float = 28f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     if (!enabled) {
@@ -301,13 +318,14 @@ fun LiquidGlassBox(
         // 2) 玻璃 tint（纵向渐变，给厚度感）
         Box(Modifier.matchParentSize().background(tintBrush, shape))
         // 2.5) 顶部斜射玻璃反光（sheen）：左上亮 → 右下透明。内容层在它上面，
-        // 字不受影响；这层只加光，不加底色。0.2.58 新增。
+        // 字不受影响；这层只加光，不加底色。0.2.58 新增；0.2.60 做强一档
+        // （深色底上光是最显玻璃的东西）。
         Box(
             Modifier.matchParentSize().drawWithCache {
                 val sheen = Brush.linearGradient(
                     listOf(
-                        Color.White.copy(alpha = if (isDark) 0.26f else 0.36f),
-                        Color.White.copy(alpha = if (isDark) 0.10f else 0.14f),
+                        Color.White.copy(alpha = if (isDark) 0.38f else 0.48f),
+                        Color.White.copy(alpha = if (isDark) 0.16f else 0.20f),
                         Color.Transparent,
                     ),
                     start = Offset(0f, 0f),
@@ -318,12 +336,13 @@ fun LiquidGlassBox(
         )
         // 2.6) 点状高光（0.2.59 新增）：两处光斑（左上主光斑 + 右上副光斑），
         // 像被顶灯照着的真玻璃。径向渐变，只加光、不加底色；内容层在它上面，
-        // 字不受影响。
+        // 字不受影响。0.2.60：两处都做强，再加一处底部高光（中下微亮，玻璃
+        // 下沿也反光，整块玻璃才立体）。
         Box(
             Modifier.matchParentSize().drawWithCache {
                 val mainGlow = Brush.radialGradient(
                     listOf(
-                        Color.White.copy(alpha = if (isDark) 0.22f else 0.30f),
+                        Color.White.copy(alpha = if (isDark) 0.32f else 0.40f),
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.16f, -size.height * 0.20f),
@@ -331,20 +350,29 @@ fun LiquidGlassBox(
                 )
                 val sideGlow = Brush.radialGradient(
                     listOf(
-                        Color.White.copy(alpha = if (isDark) 0.14f else 0.20f),
+                        Color.White.copy(alpha = if (isDark) 0.22f else 0.28f),
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.88f, -size.height * 0.10f),
                     radius = size.width * 0.35f,
                 )
+                val bottomGlow = Brush.radialGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (isDark) 0.12f else 0.18f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.50f, size.height * 1.10f),
+                    radius = size.width * 0.50f,
+                )
                 onDrawBehind {
                     drawRect(brush = mainGlow)
                     drawRect(brush = sideGlow)
+                    drawRect(brush = bottomGlow)
                 }
             },
         )
-        // 3) 边缘高光（2dp，上沿亮边、下沿弱光；0.2.58：1dp→2dp，更亮更明显）
-        Box(Modifier.matchParentSize().border(2.dp, rimBrush, shape))
+        // 3) 边缘高光（0.2.60：2dp→3dp，更粗更亮，深色底上描边是玻璃最显眼的线）
+        Box(Modifier.matchParentSize().border(3.dp, rimBrush, shape))
         // 4) 内容（不被折射；不加 matchParentSize——内容决定盒子大小，
         //    上面三层 matchParentSize 跟着它走；全加 matchParentSize 盒子会缩成 0）
         Box(contentAlignment = androidx.compose.ui.Alignment.Center, content = content)
@@ -371,13 +399,14 @@ fun GlassCircleButton(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = if (isDark) 0.14f else 0.30f),
-                        Color.White.copy(alpha = if (isDark) 0.04f else 0.10f),
+                        Color.White.copy(alpha = if (isDark) 0.18f else 0.34f),
+                        Color.White.copy(alpha = if (isDark) 0.06f else 0.12f),
                     ),
                 ),
                 CircleShape,
             )
-            .border(1.5.dp, rimBrush, CircleShape)
+            // 0.2.60：描边 1.5dp→2dp，与胶囊同款强度。
+            .border(2.dp, rimBrush, CircleShape)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -402,31 +431,45 @@ fun Modifier.liquidGlassRow(
     // 且更亮（顶沿 0.65），圆角 16dp→28dp（胶囊造型，与效果图同款）。还是不走 Haze/着色器，
     // 滑动不卡；字在卡片内容层，不受影响。调用方外 padding 横向改 12dp（与顶栏
     // 胶囊、底栏胶囊同款边距），见 ChatListScreen.ChatRow。
+    // 0.2.60：深色底上玻璃靠本身做强——底色中下部再透一档（0.03→0.02），
+    // 左上斜射反光做亮（0.09→0.12），描边 2dp→3dp、顶沿 0.65→0.85，
+    // 再加一处左上光斑。字在内容层，光只加在背景层，字不受影响。
     val bg = Brush.linearGradient(
         if (isDark) {
             listOf(
-                Color.White.copy(alpha = 0.09f),
-                Color.White.copy(alpha = 0.03f),
+                Color.White.copy(alpha = 0.12f),
+                Color.White.copy(alpha = 0.02f),
                 Color.White.copy(alpha = 0.01f),
             )
         } else {
             listOf(
-                Color.Black.copy(alpha = 0.09f),
-                Color.Black.copy(alpha = 0.03f),
+                Color.Black.copy(alpha = 0.12f),
+                Color.Black.copy(alpha = 0.02f),
                 Color.Black.copy(alpha = 0.01f),
             )
         },
     )
     val rim = Brush.verticalGradient(
         listOf(
-            Color.White.copy(alpha = 0.65f),
-            Color.White.copy(alpha = 0.20f),
+            Color.White.copy(alpha = 0.85f),
+            Color.White.copy(alpha = 0.30f),
         ),
     )
     val shape = RoundedCornerShape(28.dp)
     return this
         .background(bg, shape)
-        .border(2.dp, rim, shape)
+        .drawWithCache {
+            val glow = Brush.radialGradient(
+                listOf(
+                    Color.White.copy(alpha = if (isDark) 0.18f else 0.26f),
+                    Color.Transparent,
+                ),
+                center = Offset(size.width * 0.18f, -size.height * 0.10f),
+                radius = size.width * 0.50f,
+            )
+            onDrawBehind { drawRect(brush = glow) }
+        }
+        .border(3.dp, rim, shape)
 }
 
 /**

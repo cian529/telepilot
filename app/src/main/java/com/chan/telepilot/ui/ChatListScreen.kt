@@ -396,21 +396,16 @@ fun ChatListScreen(
     }
 
     Scaffold(
-        // 0.2.59：开 Liquid Glass 且深色主题时，主页背景换成霓虹城壁纸
-        // （效果图同款底）——玻璃后面要有亮、有纹理的东西可透、可折射；
-        // 黑底上再调参数也到不了效果图。壁纸上再盖一层 25% 黑纱保文字
-        // 清晰（字清楚是底线；想更亮可以把黑纱调淡）。关开关或浅色主题
-        // 恢复原来 appBackground。只换列表页，聊天页壁纸不动。
-        // containerColor 本来就是透明，壁纸直接透进顶栏/底栏胶囊；
-        // 列表是 Haze 背景层，行身透过半透明底看到壁纸。
-        modifier = Modifier.fillMaxSize().then(
-            if (liquidGlass && isDark) {
-                Modifier.chatBackground("builtin:neon_city")
-                    .background(Color.Black.copy(alpha = 0.25f))
-            } else {
-                Modifier.appBackground()
-            },
-        ),
+        // 0.2.60：不要底图（用户 14:40 实测：霓虹城壁纸太亮太花，亮背景透过
+        // 玻璃把名字/预览的字衬花了、看不清）。背景恢复原来的深蓝灰渐变
+        // appBackground（#17212B→#0E1621→#0A0F16），开玻璃/关玻璃都一样；
+        // 深色底上玻璃本来就没那么显，玻璃感改靠玻璃本身做强（见 LiquidGlass.kt
+        // 的 0.2.60：高光更亮更粗、折射更强、光斑更多、底色更透），不靠背景透。
+        // 字体：名字已是纯白 onSurface、预览/时间是原来的次要色 onSurfaceVariant
+        //（#7F91A4），在深色渐变上就是 0.2.58 已验过看得清的那套，不用改色、
+        // 不用加阴影——字糊的根因是亮底图，不是字色。只换列表页，聊天页壁纸不动。
+        // containerColor 本来就是透明，渐变底直接透进顶栏/底栏胶囊。
+        modifier = Modifier.fillMaxSize().appBackground(),
         containerColor = Color.Transparent,
         topBar = {
             if (liquidGlass) {
