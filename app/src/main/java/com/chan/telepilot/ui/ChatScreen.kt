@@ -166,6 +166,8 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
+import com.chan.telepilot.tdlib.MemberRole
+import com.chan.telepilot.tdlib.SupergroupMember
 import com.chan.telepilot.tdlib.TdLibClient
 import com.chan.telepilot.tdlib.Translator
 import com.chan.telepilot.ui.theme.BubbleColors
@@ -5516,6 +5518,8 @@ private fun ChannelInfoScreen(
     var description by remember { mutableStateOf<String?>(null) }
     // 0.2.52：邀请链接（群主/管理员才有，普通成员返回 null、不显示这一行）。
     var inviteLink by remember { mutableStateOf<String?>(null) }
+    // 0.2.54：订阅者列表页开关（本页内叠加，返回回到频道信息页）。
+    var showSubscribers by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     LaunchedEffect(item.id) {
@@ -5523,6 +5527,14 @@ private fun ChannelInfoScreen(
         inviteLink = repository.loadInviteLink(item.id)
     }
     val isChannel = item.type == ChatType.Channel
+    if (showSubscribers) {
+        SubscribersScreen(
+            item = item,
+            repository = repository,
+            onBack = { showSubscribers = false },
+        )
+        return
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -5639,6 +5651,208 @@ private fun ChannelInfoScreen(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                // 0.2.54：订阅者 / 成员行（点进去看名单；人数走服务端，行内只显示已知数）。
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { showSubscribers = true }
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (isChannel) "订阅者" else "成员",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (memberCount > 0) {
+                            Text(
+                                text = formatShortNumber(memberCount),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 0.2.54：频道 / 群组成员列表（GetSupergroupMembers 分页，50 条一页，滑到底自动加载）。
+ * 只显示 TDLib 返回的成员；身份按 status 显示创建者 / 管理员 / 订阅者（群组叫“成员”）。
+ */
+@Composable
+private fun SubscribersScreen(
+    item: ChatItem,
+    repository: ChatRepository,
+    onBack: () -> Unit,
+) {
+    val isChannel = item.type == ChatType.Channel
+    var members by remember { mutableStateOf<List<SupergroupMember>>(emptyList()) }
+    var totalCount by remember { mutableStateOf<Int?>(null) }
+    var nextOffset by remember { mutableStateOf(0) }
+    var hasMore by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    fun loadMore() {
+        if (loading || !hasMore) return
+        loading = true
+        error = false
+        val offset = nextOffset
+        scope.launch {
+            val page = repository.loadSupergroupMembers(item.id, offset, 50)
+            loading = false
+            if (page == null) {
+                error = true
+            } else {
+                totalCount = page.totalCount
+                members = members + page.members
+                nextOffset = offset + page.fetched
+                hasMore = page.fetched > 0 && nextOffset < page.totalCount
+            }
+        }
+    }
+    LaunchedEffect(item.id) { loadMore() }
+    // 滑到底自动加载下一页（layoutInfo 读数包进 derivedStateOf，别直接读，会每帧重组）。
+    val nearEnd by remember {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+            layout.totalItemsCount > 0 && lastVisible >= layout.totalItemsCount - 5
+        }
+    }
+    LaunchedEffect(nearEnd) { if (nearEnd) loadMore() }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        (if (isChannel) "订阅者" else "成员") +
+                            (totalCount?.let { "（${formatShortNumber(it)}）" } ?: ""),
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        when {
+            members.isEmpty() && error -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text("加载失败", color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(onClick = { loadMore() }) { Text("重试") }
+                }
+            }
+            members.isEmpty() && (loading || totalCount == null) -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator() }
+            }
+            members.isEmpty() -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (isChannel) "暂无订阅者" else "暂无成员",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentPadding = PaddingValues(vertical = 8.dp),
+                ) {
+                    items(members, key = { it.userId to it.displayName }) { member ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AvatarImage(
+                                file = member.avatarFile,
+                                name = member.displayName,
+                                isDeleted = member.isDeleted,
+                                size = 48.dp,
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = member.displayName.ifEmpty { "未知用户" },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                val username = member.username
+                                if (!username.isNullOrBlank()) {
+                                    Text(
+                                        text = "@$username",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            val roleText = when (member.role) {
+                                MemberRole.Creator -> "创建者"
+                                MemberRole.Admin -> "管理员"
+                                MemberRole.Member -> if (isChannel) "订阅者" else "成员"
+                            }
+                            Text(
+                                text = roleText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (member.role == MemberRole.Member) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                            )
+                        }
+                    }
+                    if (loading) {
+                        item {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) { CircularProgressIndicator(modifier = Modifier.size(24.dp)) }
+                        }
+                    }
+                    if (error) {
+                        item {
+                            Box(
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable { loadMore() }.padding(16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "加载失败，点按重试",
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -1393,6 +1393,113 @@ class ChatRepository(
         return primary?.inviteLink?.takeIf { it.isNotBlank() }
     }
 
+    /** 频道/超级群组成员角色（UI 据此显示“创建者 / 管理员 / 订阅者（成员）”）。 */
+    enum class MemberRole { Creator, Admin, Member }
+
+    /** 频道/群组成员列表里的一行：名字、用户名、头像文件、角色。 */
+    data class SupergroupMember(
+        val userId: Long,
+        val displayName: String,
+        val username: String?,
+        val avatarFile: File?,
+        val role: MemberRole,
+        val isDeleted: Boolean,
+    )
+
+    /** 一页成员 + 总数 + 本页实际取到的条数（分页偏移按 fetched 走，取完即停）。 */
+    data class SupergroupMembersPage(
+        val totalCount: Int,
+        val members: List<SupergroupMember>,
+        val fetched: Int,
+    )
+
+    /**
+     * 0.2.54：频道/超级群组成员分页拉取。
+     * javap 核过 TDLib 1.8.71：GetSupergroupMembers(supergroupId, filter, offset, limit)
+     * -> ChatMembers{totalCount, members}；ChatMember{memberId, status}；
+     * MessageSenderUser{userId} / MessageSenderChat{chatId}；
+     * User{firstName, lastName, usernames.activeUsernames, profilePhoto}。
+     * 只返回 TDLib 给的成员，不自己拼权限判断；非超级群组 / 报错 / 超时回 null。
+     * 头像并发取（单张最多等 30 秒是 downloadFileById 的上限，串行会拖死长列表）。
+     */
+    suspend fun loadSupergroupMembers(
+        chatId: Long,
+        pageOffset: Int,
+        pageLimit: Int,
+    ): SupergroupMembersPage? {
+        val targetId = chatId
+        val chat = fetchChat(targetId) ?: return null
+        val supergroup = chat.type as? TdApi.ChatTypeSupergroup ?: return null
+        val targetSupergroupId = supergroup.supergroupId
+        val result = sendAwait(
+            TdApi.GetSupergroupMembers().apply {
+                this.supergroupId = targetSupergroupId
+                filter = TdApi.SupergroupMembersFilterRecent()
+                this.offset = pageOffset
+                this.limit = pageLimit
+            },
+        )
+        val page = result as? TdApi.ChatMembers
+        if (page == null) {
+            val error = result as? TdApi.Error
+            CrashLogger.log(
+                "Members chat=$targetId: GetSupergroupMembers failed " +
+                    (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+            )
+            return null
+        }
+        val rawMembers = page.members ?: emptyArray<TdApi.ChatMember>()
+        val members = coroutineScope {
+            rawMembers.map { member ->
+                async {
+                    val role = when (member.status) {
+                        is TdApi.ChatMemberStatusCreator -> MemberRole.Creator
+                        is TdApi.ChatMemberStatusAdministrator -> MemberRole.Admin
+                        else -> MemberRole.Member
+                    }
+                    when (val sender = member.memberId) {
+                        is TdApi.MessageSenderUser -> {
+                            val user = getPeerUser(sender.userId)
+                            val deleted = user?.type is TdApi.UserTypeDeleted
+                            val name = user?.let {
+                                listOf(it.firstName, it.lastName)
+                                    .filter { n -> n.isNotEmpty() }
+                                    .joinToString(" ")
+                                    .ifEmpty { it.phoneNumber ?: "" }
+                            } ?: ""
+                            SupergroupMember(
+                                userId = sender.userId,
+                                displayName = if (deleted) "已删除账号" else name,
+                                username = user?.usernames?.activeUsernames?.firstOrNull(),
+                                avatarFile = userAvatarFile(sender.userId),
+                                role = role,
+                                isDeleted = deleted,
+                            )
+                        }
+                        is TdApi.MessageSenderChat -> {
+                            val subChat = fetchChat(sender.chatId)
+                            SupergroupMember(
+                                userId = 0L,
+                                displayName = subChat?.title ?: "",
+                                username = null,
+                                avatarFile = subChat?.photo?.small?.id
+                                    ?.takeIf { it != 0 }?.let { downloadFileById(it) },
+                                role = role,
+                                isDeleted = false,
+                            )
+                        }
+                        else -> null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+        return SupergroupMembersPage(
+            totalCount = page.totalCount,
+            members = members,
+            fetched = rawMembers.size,
+        )
+    }
+
     /**
      * 加入群组/频道。inviteLink 非空（从 t.me/+xxx 邀请链接进来）时走
      * JoinChatByInviteLink，否则走 JoinChat。两个调用都返回 ChatJoinResult：
