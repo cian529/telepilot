@@ -143,14 +143,16 @@ sealed class Screen {
 }
 
 /** 777000 登录提示的两种形态（0.2.52 带按钮 / 0.2.53 纯文字 New login）。 */
-internal enum class LoginAlertKind { ConfirmButtons, NewLoginText }
+enum class LoginAlertKind { ConfirmButtons, NewLoginText }
 
 /**
  * 777000 登录确认弹窗的数据（0.2.52 / 0.2.53）：对话 id + 对话标题 + 形态。
  * NewLoginText 时 deviceInfo / locationInfo 是消息里解析出的设备与地点，
  * messageDate 是消息时间（秒），[不是我] 靠它定位刚登录的会话。
+ * 须是 public：TelePilotApp.pendingLoginAlert（public 属性）存的就是它，
+ * internal 会让编译报“public property exposes its internal type”。
  */
-internal data class LoginAlert(
+data class LoginAlert(
     val chatId: Long,
     val title: String,
     val kind: LoginAlertKind = LoginAlertKind.ConfirmButtons,
