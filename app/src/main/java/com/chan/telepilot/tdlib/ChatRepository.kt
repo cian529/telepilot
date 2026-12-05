@@ -1236,6 +1236,12 @@ class ChatRepository(
      * - UNKNOWN：查不到（GetChatMember 报错等），失败时放行、显示输入框，不挡路。
      * ChatActionBarJoinRequest 是 TDLib 给“要申请的群/频道”的 actionBar：
      * requestDate == 0 还没申请，!= 0 已申请（日期即申请时间）。
+     * 0.2.55：inviteCreatesJoinRequest 是从邀请链接进来的提示
+     * （ChatInviteLinkInfo.createsJoinRequest，javap 核过 1.8.71）——
+     * 没加过的私密频道/群组 GetChatMember 常直接报错（UNKNOWN），actionBar 也
+     * 拿不到；这时靠它决定加入栏文案是“加入”还是“申请加入”，而不是放行到
+     * 输入框/静音行、让加入栏消失（0.2.54 的问题 2）。不是从邀请链接进来的
+     * 对话不传，行为与原来一致。
      */
     enum class JoinState { UNKNOWN, MEMBER, JOINABLE, REQUEST_NEEDED, REQUEST_SENT }
 
@@ -1245,7 +1251,10 @@ class ChatRepository(
         data class Failed(val message: String) : JoinOutcome
     }
 
-    suspend fun getJoinState(chatId: Long): JoinState {
+    suspend fun getJoinState(
+        chatId: Long,
+        inviteCreatesJoinRequest: Boolean? = null,
+    ): JoinState {
         val targetId = chatId
         val myId = myUserId()
         if (myId == 0L) {
@@ -1265,6 +1274,13 @@ class ChatRepository(
                 "JoinState chat=$targetId: GetChatMember failed " +
                     (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
             )
+            // 0.2.55：从邀请链接进来、又查不到成员身份时，别回 UNKNOWN（对话页
+            // 会放行到输入框/静音行，加入栏直接消失——0.2.54 的问题 2）：
+            // 链接说了要批准就是 REQUEST_NEEDED，否则 JOINABLE；点加入后服务端
+            // 会再校验（已是成员会直接成功），不会错加。
+            if (inviteCreatesJoinRequest != null) {
+                return if (inviteCreatesJoinRequest) JoinState.REQUEST_NEEDED else JoinState.JOINABLE
+            }
             return JoinState.UNKNOWN
         }
         // Left/Banned = 不是成员；其余（Member/Creator/Administrator/Restricted）= 成员。
@@ -1276,6 +1292,10 @@ class ChatRepository(
         val bar = fetchChat(targetId)?.actionBar as? TdApi.ChatActionBarJoinRequest
         return if (bar != null) {
             if (bar.requestDate != 0) JoinState.REQUEST_SENT else JoinState.REQUEST_NEEDED
+        } else if (inviteCreatesJoinRequest == true) {
+            // 0.2.55：没加过的对话 actionBar 常拿不到（对话不在本地列表），
+            // 但链接本身说了要批准——按钮文案用“申请加入”。
+            JoinState.REQUEST_NEEDED
         } else {
             JoinState.JOINABLE
         }
@@ -1544,6 +1564,40 @@ class ChatRepository(
         }
     }
 
+    /**
+     * 0.2.55：只走邀请链接的加入（JoinChatByInviteLink），供搜索预览行 /
+     * 链接确认框在 chatId 还拿不到（非成员，CheckChatInviteLink 回 chatId=0）
+     * 时用——不用先有 chatId，成功时 ChatJoinResultSuccess 里直接给 chatId。
+     * 四种结果与 joinChat 一致（Success/RequestSent/Declined/
+     * GuardBotApprovalRequired），调用方按结果给反馈。
+     */
+    suspend fun joinChatByInviteLink(inviteLink: String): JoinOutcome {
+        return try {
+            val result = sendAwait(TdApi.JoinChatByInviteLink(inviteLink))
+            val joined = result as? TdApi.ChatJoinResult
+            if (joined != null) {
+                val extra = if (joined is TdApi.ChatJoinResultGuardBotApprovalRequired) {
+                    " botUserId=${joined.botUserId} queryId=${joined.queryId}"
+                } else {
+                    ""
+                }
+                CrashLogger.log(
+                    "JoinChatByInviteLink account=${myUserId()} " +
+                        "result=${joined.javaClass.simpleName}$extra",
+                )
+                JoinOutcome.Done(joined)
+            } else {
+                val error = result as? TdApi.Error
+                val msg = error?.message ?: "加入失败"
+                CrashLogger.log("JoinChatByInviteLink failed: $msg")
+                JoinOutcome.Failed(msg)
+            }
+        } catch (e: Exception) {
+            CrashLogger.log("JoinChatByInviteLink exception: ${e.message}")
+            JoinOutcome.Failed(e.message ?: "加入失败")
+        }
+    }
+
     /** LeaveChat 的返回：Done（Ok）或 Failed（服务端错误原文）。 */
     sealed interface LeaveOutcome {
         data object Done : LeaveOutcome
@@ -1650,10 +1704,29 @@ class ChatRepository(
         return webAppUrl?.url
     }
 
-    /** 邀请链接解析（CheckChatInviteLink），供 t.me/+xxx 入口用；解不开返回 null。 */
+    /**
+     * 邀请链接解析（CheckChatInviteLink），供 t.me/+xxx 入口用；解不开返回 null。
+     * 0.2.55：注意 chatId == 0 不是失败——TDLib 口径（文档 + 原生核实）：
+     * 非成员加入前拿不到 chatId，但 title/memberCount/createsJoinRequest 都在，
+     * 预览行照常显示；调用方不要再把 chatId == 0 当解不开丢掉（0.2.54 的问题 1）。
+     * 链接本身不记日志（里面是私密 hash），只记解析结果。
+     */
     suspend fun checkInviteLink(inviteLink: String): TdApi.ChatInviteLinkInfo? {
         val result = sendAwait(TdApi.CheckChatInviteLink(inviteLink))
-        return result as? TdApi.ChatInviteLinkInfo
+        val info = result as? TdApi.ChatInviteLinkInfo
+        if (info == null) {
+            val error = result as? TdApi.Error
+            CrashLogger.log(
+                "CheckInviteLink failed " +
+                    (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+            )
+        } else {
+            CrashLogger.log(
+                "CheckInviteLink chatId=${info.chatId} title=${info.title} " +
+                    "members=${info.memberCount} createsJoinRequest=${info.createsJoinRequest}",
+            )
+        }
+        return info
     }
 
     /** 公开用户名解析（SearchPublicChat），供 t.me/<用户名> 入口用；找不到返回 null。 */

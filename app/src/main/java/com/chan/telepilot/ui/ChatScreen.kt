@@ -242,6 +242,10 @@ fun ChatScreen(
     // 0.2.41：加群——从 t.me/+xxx 邀请链接进来时带上原始链接，
     // 加入时走 JoinChatByInviteLink（公开群/频道走 JoinChat）。
     inviteLink: String? = null,
+    // 0.2.55：链接是否只创建加入申请（ChatInviteLinkInfo.createsJoinRequest）。
+    // 没加过的私密频道/群组 GetChatMember 常直接报错，对话页靠它决定加入栏
+    // 文案是“加入”还是“申请加入”（见 getJoinState 的 invite 提示）。
+    createsJoinRequest: Boolean = false,
     // 0.2.42：申请页验证横条——点开守卫机器人私聊（MainActivity 里压栈进该对话，
     // 打开就跳未读、落在验证消息上）。
     onOpenChat: (chatId: Long, title: String) -> Unit = { _, _ -> },
@@ -438,6 +442,9 @@ fun ChatScreen(
     // 非成员时底部不显示输入框、改显示加入栏（直接加 / 申请加入 / 已申请三态）。
     // JoinState 在 ChatRepository 里（UNKNOWN=查不到，放行显示输入框）。
     var joinState by remember(chatId) { mutableStateOf(ChatRepository.JoinState.UNKNOWN) }
+    // 0.2.55：邀请链接带来的“须批准”提示——只在从邀请链接进来时传给
+    // getJoinState（不是链接进来的传 null，行为与原来一致）。
+    val inviteJoinHint: Boolean? = if (inviteLink != null) createsJoinRequest else null
     // 0.2.47：频道发帖权——创建者/有发帖权的管理员才显示输入框，纯订阅者
     // 只显示静音开关。默认 false（没查到也不放行，见 canPostToChannel）。
     var canPostToChannel by remember(chatId) { mutableStateOf(false) }
@@ -514,7 +521,7 @@ fun ChatScreen(
                 is ChatRepository.JoinOutcome.Done -> when (val r = outcome.result) {
                     is TdApi.ChatJoinResultSuccess -> {
                         Toast.makeText(context, text.joinSuccess, Toast.LENGTH_SHORT).show()
-                        joinState = repository.getJoinState(chatId)
+                        joinState = repository.getJoinState(chatId, inviteJoinHint)
                         repository.loadHistory(chatId)
                     }
                     is TdApi.ChatJoinResultRequestSent -> {
@@ -551,7 +558,7 @@ fun ChatScreen(
                     // 0.2.42：失败后重查加入态——封禁 120 秒期间再点就是这个
                     // 分支，状态要立刻反映出来，别让用户连点触发“不要频繁请求”。
                     Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
-                    joinState = repository.getJoinState(chatId)
+                    joinState = repository.getJoinState(chatId, inviteJoinHint)
                 }
             }
             joining = false
@@ -643,7 +650,7 @@ fun ChatScreen(
         muted = repository.isChatMuted(chatId)
         // 0.2.41：加群——headerItem 已取好（isChannel 已知），再查成员状态，
         // 非成员时底部换成加入栏；查不到（UNKNOWN）时保持原样（输入框），不挡路。
-        joinState = repository.getJoinState(chatId)
+        joinState = repository.getJoinState(chatId, inviteJoinHint)
         // 0.2.47：频道——查自己有没有发帖权（创建者/有发帖权的管理员），有就
         // 显示输入框，没有（纯订阅者）才显示静音开关。headerItem 刚取好，这里
         // 读的是当前值（isChannel 是组合时快照，不能用）。非频道不查。
@@ -678,7 +685,7 @@ fun ChatScreen(
                     when (result.result) {
                         is TdApi.ChatJoinRequestResultApproved -> {
                             Toast.makeText(context, text.guardBotApproved, Toast.LENGTH_SHORT).show()
-                            joinState = repository.getJoinState(chatId)
+                            joinState = repository.getJoinState(chatId, inviteJoinHint)
                             repository.loadHistory(chatId)
                         }
                         is TdApi.ChatJoinRequestResultDeclined -> {
@@ -695,7 +702,7 @@ fun ChatScreen(
                     val msg = update.message
                     if (msg.chatId == chatId) {
                         // 本群有新消息：可能是“已加入”的服务消息，重查加入态。
-                        joinState = repository.getJoinState(chatId)
+                        joinState = repository.getJoinState(chatId, inviteJoinHint)
                         if (joinState == ChatRepository.JoinState.MEMBER) {
                             repository.loadHistory(chatId)
                         }
@@ -709,7 +716,7 @@ fun ChatScreen(
                     if (update.chatId != chatId) return@collect
                     if (joinState == ChatRepository.JoinState.REQUEST_SENT) {
                         // 成员变了（机器人通过/拒绝申请都走这里）：重查加入态。
-                        joinState = repository.getJoinState(chatId)
+                        joinState = repository.getJoinState(chatId, inviteJoinHint)
                         if (joinState == ChatRepository.JoinState.MEMBER) {
                             repository.loadHistory(chatId)
                         }

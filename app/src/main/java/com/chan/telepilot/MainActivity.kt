@@ -133,6 +133,9 @@ sealed class Screen {
         // 0.2.41：加群——从 t.me/+xxx 邀请链接进来时带原始链接，
         // 对话页加入时走 JoinChatByInviteLink。
         val inviteLink: String? = null,
+        // 0.2.55：链接是否只创建加入申请（ChatInviteLinkInfo.createsJoinRequest），
+        // 对话页靠它决定加入栏文案是“加入”还是“申请加入”。
+        val createsJoinRequest: Boolean = false,
     ) : Screen()
     // 0.2.8：Settings 可带初始子页（ProfileScreen“编辑信息”直进账号页）。
     data class Settings(val initialSubPage: SettingsSubPage? = null) : Screen()
@@ -232,6 +235,17 @@ private data class ScreenTarget(
     val aiPrompt: String? = null,
     // 0.2.41：加群——t.me/+xxx 邀请链接的原始链接（对话页加入时用）。
     val inviteLink: String? = null,
+    // 0.2.55：链接是否只创建加入申请（对话页加入栏文案用）。
+    val createsJoinRequest: Boolean = false,
+)
+
+/** 0.2.55：点 t.me 邀请链接时非成员的加入确认——CheckChatInviteLink 回 chatId=0 */
+private data class PendingInviteJoin(
+    val link: String,
+    val title: String,
+    val memberCount: Int,
+    val isChannel: Boolean,
+    val createsJoinRequest: Boolean,
 )
 
 class MainActivity : ComponentActivity() {
@@ -384,6 +398,11 @@ private fun MainContent(app: TelePilotApp) {
     // 终止刚登录的会话（找不到就进设置 > 设备手动终止）。
     var loginAlert by remember { mutableStateOf<LoginAlert?>(null) }
     val loginScope = rememberCoroutineScope()
+    // 0.2.55：邀请链接加入确认框——非成员点链接时 chatId 拿不到，先弹框确认加入/
+    // 申请加入，确认后走 JoinChatByInviteLink（见文末对话框）。
+    var pendingInviteJoin by remember { mutableStateOf<PendingInviteJoin?>(null) }
+    var pendingInviteJoining by remember { mutableStateOf(false) }
+    val inviteJoinScope = rememberCoroutineScope()
     // 底部导航当前 tab；Chat 从任何 tab 打开时都先切回聊天 tab，返回即回到聊天 tab。
     var selectedTab by remember { mutableStateOf(MainTab.Chats) }
     // 登录流程内的返回覆盖：null 表示按 authState 派生，否则强制显示该登录屏。
@@ -622,9 +641,29 @@ private fun MainContent(app: TelePilotApp) {
             val first = segments[0]
             if (first.startsWith("+") || first == "joinchat") {
                 val info = repo.checkInviteLink(link)
-                if (info != null && info.chatId != 0L) {
-                    selectedTab = MainTab.Chats
-                    backStack.add(Screen.Chat(info.chatId, info.title ?: "", inviteLink = link))
+                if (info != null) {
+                    if (info.chatId != 0L) {
+                        selectedTab = MainTab.Chats
+                        backStack.add(
+                            Screen.Chat(
+                                info.chatId,
+                                info.title ?: "",
+                                inviteLink = link,
+                                createsJoinRequest = info.createsJoinRequest,
+                            ),
+                        )
+                    } else {
+                        // 0.2.55：非成员——chatId 为 0 是正常返回（加入前拿不到
+                        // chatId），不是链接无效；弹加入确认框，确认后走
+                        // JoinChatByInviteLink，成功再进对话。
+                        pendingInviteJoin = PendingInviteJoin(
+                            link = link,
+                            title = info.title ?: "",
+                            memberCount = info.memberCount,
+                            isChannel = info.type is TdApi.InviteLinkChatTypeChannel,
+                            createsJoinRequest = info.createsJoinRequest,
+                        )
+                    }
                 } else {
                     Toast.makeText(appContext, "打不开这个邀请链接", Toast.LENGTH_SHORT).show()
                     openLink(appContext, link, true)
@@ -755,7 +794,7 @@ private fun MainContent(app: TelePilotApp) {
     // 0.2.8：平滑过渡开关也参与（动画开 + 省电没生效 + 平滑过渡开才有转场）。
     val animEnabled = animationsOn && !powerSaver && smoothTransitions
     val screenTarget = when {
-        top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title, inviteLink = top.inviteLink)
+        top is Screen.Chat -> ScreenTarget("chat", chatId = top.chatId, title = top.title, inviteLink = top.inviteLink, createsJoinRequest = top.createsJoinRequest)
         top is Screen.Settings -> ScreenTarget("settings", settingsSubPage = top.initialSubPage)
         top is Screen.Accounts -> ScreenTarget("accounts")
         top is Screen.AiAssistant -> ScreenTarget("ai", aiPrompt = top.initialPrompt)
@@ -810,6 +849,7 @@ private fun MainContent(app: TelePilotApp) {
                 translator = translator,
                 onBack = { backStack.removeLast() },
                 inviteLink = target.inviteLink,
+                createsJoinRequest = target.createsJoinRequest,
                 // 0.2.42：申请页验证横条——点开守卫机器人私聊，压栈进该对话。
                 onOpenChat = { id, t -> backStack.add(Screen.Chat(id, t)) },
             )
@@ -894,9 +934,16 @@ private fun MainContent(app: TelePilotApp) {
                             },
                             // 0.2.53：搜索框解析出的 t.me 链接——带邀请链接进对话页，
                             // 非成员时底部显示加入栏（邀请链接走 JoinChatByInviteLink）。
-                            onOpenInviteLink = { chatId, title, inviteLink ->
+                            onOpenInviteLink = { chatId, title, inviteLink, createsJoinRequest ->
                                 selectedTab = MainTab.Chats
-                                backStack.add(Screen.Chat(chatId, title, inviteLink = inviteLink))
+                                backStack.add(
+                                    Screen.Chat(
+                                        chatId,
+                                        title,
+                                        inviteLink = inviteLink,
+                                        createsJoinRequest = createsJoinRequest,
+                                    ),
+                                )
                             },
                             // 0.2.11：⋮ 菜单——切换账号进账号管理页。
                             onOpenAccounts = { backStack.add(Screen.Accounts) },
@@ -1025,6 +1072,107 @@ private fun MainContent(app: TelePilotApp) {
             },
             dismissButton = {
                 TextButton(onClick = { loginAlert = null }) { Text("稍后") }
+            },
+        )
+    }
+
+    // 0.2.55：邀请链接加入确认——非成员点 t.me/+xxx 链接时 CheckChatInviteLink
+    // 回 chatId=0（加入前拿不到），进不了对话页；先弹框给预览（标题 + N 位成员），
+    // 点加入/申请加入走 JoinChatByInviteLink，成功再进对话；申请/被拒/机器人验证
+    // 都给 Toast/跳机器人私聊，不静默。
+    val pendingJoin = pendingInviteJoin
+    if (pendingJoin != null) {
+        AlertDialog(
+            onDismissRequest = { if (!pendingInviteJoining) pendingInviteJoin = null },
+            title = { Text(pendingJoin.title) },
+            text = {
+                Text(
+                    buildString {
+                        if (pendingJoin.memberCount > 0) append("${pendingJoin.memberCount} 位成员")
+                        if (pendingJoin.createsJoinRequest) {
+                            if (isNotEmpty()) append("\n")
+                            append("加入需要管理员批准")
+                        }
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (pendingInviteJoining) return@TextButton
+                        val currentClient = client ?: return@TextButton
+                        pendingInviteJoining = true
+                        inviteJoinScope.launch {
+                            val repo = ChatRepository(currentClient)
+                            try {
+                                when (val outcome = repo.joinChatByInviteLink(pendingJoin.link)) {
+                                    is ChatRepository.JoinOutcome.Done -> when (val r = outcome.result) {
+                                        is TdApi.ChatJoinResultSuccess -> {
+                                            pendingInviteJoin = null
+                                            Toast.makeText(appContext, text.joinSuccess, Toast.LENGTH_SHORT).show()
+                                            selectedTab = MainTab.Chats
+                                            backStack.add(
+                                                Screen.Chat(
+                                                    r.chatId,
+                                                    pendingJoin.title,
+                                                    inviteLink = pendingJoin.link,
+                                                    createsJoinRequest = pendingJoin.createsJoinRequest,
+                                                ),
+                                            )
+                                        }
+                                        is TdApi.ChatJoinResultRequestSent -> {
+                                            pendingInviteJoin = null
+                                            Toast.makeText(appContext, text.joinRequestSent, Toast.LENGTH_SHORT).show()
+                                        }
+                                        is TdApi.ChatJoinResultDeclined -> {
+                                            pendingInviteJoin = null
+                                            Toast.makeText(appContext, text.joinDeclined, Toast.LENGTH_SHORT).show()
+                                        }
+                                        is TdApi.ChatJoinResultGuardBotApprovalRequired -> {
+                                            pendingInviteJoin = null
+                                            val bot = repo.openGuardBotChat(r.botUserId)
+                                            if (bot != null) {
+                                                selectedTab = MainTab.Chats
+                                                backStack.add(Screen.Chat(bot.chatId, bot.title))
+                                            } else {
+                                                Toast.makeText(appContext, text.guardBotOpenFailed, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                    is ChatRepository.JoinOutcome.Failed -> {
+                                        pendingInviteJoin = null
+                                        Toast.makeText(appContext, outcome.message, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            } finally {
+                                repo.close()
+                                pendingInviteJoining = false
+                            }
+                        }
+                    },
+                    enabled = !pendingInviteJoining,
+                ) {
+                    if (pendingInviteJoining) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Text(
+                            if (pendingJoin.createsJoinRequest) {
+                                if (pendingJoin.isChannel) text.requestJoinChannel else text.requestJoinGroup
+                            } else {
+                                if (pendingJoin.isChannel) text.joinChannel else text.joinGroup
+                            },
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { if (!pendingInviteJoining) pendingInviteJoin = null },
+                    enabled = !pendingInviteJoining,
+                ) { Text(text.cancel) }
             },
         )
     }

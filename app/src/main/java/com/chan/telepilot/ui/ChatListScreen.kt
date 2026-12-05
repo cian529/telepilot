@@ -153,6 +153,12 @@ private data class LinkSearchResult(
     val inviteLink: String?,
     val isChannel: Boolean,
     val type: ChatType,
+    /**
+     * 0.2.55：链接是否只创建加入申请（ChatInviteLinkInfo.createsJoinRequest）。
+     * chatId == 0 的非成员预览行点开先加入，按钮文案靠它定“加入/申请加入”；
+     * 公开用户名固定 false。
+     */
+    val createsJoinRequest: Boolean,
 )
 
 /**
@@ -176,7 +182,12 @@ private fun extractTelegramLink(query: String): String? {
  * 解析搜索框里的 t.me 链接（0.2.53）：邀请链接走 CheckChatInviteLink，
  * 公开用户名走 SearchPublicChat；解不开返回 null。TDLib 口径 javap 核过
  * 1.8.71：CheckChatInviteLink(inviteLink) / ChatInviteLinkInfo{chatId,
- * title, memberCount, description, type} / SearchPublicChat(username)。
+ * title, memberCount, description, type, createsJoinRequest} /
+ * SearchPublicChat(username)。
+ * 0.2.55：chatId == 0 不是解不开——非成员加入前拿不到 chatId（TDLib 文档
+ * 原话 + 原生核实），但标题/成员数/createsJoinRequest 都在，预览行照常出；
+ * 0.2.53 在这里 return null，是 0.2.54 搜不到的根因。成员（比如自己频道
+ * 的创建者）chatId 正常返回，同样出预览行。
  */
 private suspend fun resolveTelegramLink(
     repository: ChatRepository,
@@ -188,7 +199,6 @@ private suspend fun resolveTelegramLink(
     val first = segments[0]
     return if (first.startsWith("+") || first == "joinchat") {
         val info = repository.checkInviteLink(link) ?: return null
-        if (info.chatId == 0L) return null
         val subtitle = when {
             info.memberCount > 0 -> "${info.memberCount} 位成员"
             !info.description.isNullOrBlank() -> info.description ?: ""
@@ -202,6 +212,7 @@ private suspend fun resolveTelegramLink(
             inviteLink = link,
             isChannel = isChannel,
             type = if (isChannel) ChatType.Channel else ChatType.Group,
+            createsJoinRequest = info.createsJoinRequest,
         )
     } else {
         val username = if (first == "s" && segments.size > 1) segments[1] else first
@@ -220,6 +231,7 @@ private suspend fun resolveTelegramLink(
             inviteLink = null,
             isChannel = type == ChatType.Channel,
             type = type,
+            createsJoinRequest = false,
         )
     }
 }
@@ -239,7 +251,9 @@ fun ChatListScreen(
     onAskAi: (String) -> Unit = {},
     // 0.2.53：搜索框解析出的 t.me 链接结果——点开带邀请链接进对话页
     // （非成员时底部显示加入栏，点加入走 JoinChatByInviteLink）。
-    onOpenInviteLink: (chatId: Long, title: String, inviteLink: String?) -> Unit = { _, _, _ -> },
+    // 0.2.55：第四个参数是链接的 createsJoinRequest，对话页靠它决定加入栏
+    // 文案是“加入”还是“申请加入”。
+    onOpenInviteLink: (chatId: Long, title: String, inviteLink: String?, createsJoinRequest: Boolean) -> Unit = { _, _, _, _ -> },
 ) {
     val repository = remember(client) { ChatRepository(client) }
     DisposableEffect(repository) { onDispose { repository.close() } }
@@ -287,6 +301,8 @@ fun ChatListScreen(
     // 0.2.53：搜索框里的 t.me 链接解析结果（邀请链接 / 公开用户名）。
     // 私密频道没有公开用户名，普通全局搜索永远搜不到，只能走这条路。
     var linkResult by remember { mutableStateOf<LinkSearchResult?>(null) }
+    // 0.2.55：chatId == 0 的预览行点开正在走 JoinChatByInviteLink 时防连点。
+    var linkJoining by remember { mutableStateOf(false) }
     LaunchedEffect(query) {
         val q = query.trim()
         if (q.isEmpty()) {
@@ -780,6 +796,57 @@ fun ChatListScreen(
             // 点开进对话页，非成员时底部显示加入栏（邀请链接走 JoinChatByInviteLink）。
             val link = linkResult
             if (query.trim().isNotEmpty() && link != null) {
+                // 0.2.55：chatId == 0 的预览行（非成员，加入前拿不到 chatId）——
+                // 点开先走 JoinChatByInviteLink，成功拿到 chatId 再进对话；
+                // 申请/被拒/机器人验证都给反馈，别静默。成员（chatId 非 0）直接进对话。
+                val onLinkClick: () -> Unit = {
+                    if (link.chatId != 0L) {
+                        onOpenInviteLink(link.chatId, link.title, link.inviteLink, link.createsJoinRequest)
+                    } else {
+                        val invite = link.inviteLink
+                        if (invite != null && !linkJoining) {
+                            linkJoining = true
+                            scope.launch {
+                                when (val outcome = repository.joinChatByInviteLink(invite)) {
+                                    is ChatRepository.JoinOutcome.Done -> when (val r = outcome.result) {
+                                        is TdApi.ChatJoinResultSuccess -> {
+                                            Toast.makeText(context, text.joinSuccess, Toast.LENGTH_SHORT).show()
+                                            onOpenInviteLink(r.chatId, link.title, invite, link.createsJoinRequest)
+                                        }
+                                        is TdApi.ChatJoinResultRequestSent -> {
+                                            Toast.makeText(context, text.joinRequestSent, Toast.LENGTH_SHORT).show()
+                                        }
+                                        is TdApi.ChatJoinResultDeclined -> {
+                                            Toast.makeText(context, text.joinDeclined, Toast.LENGTH_SHORT).show()
+                                        }
+                                        is TdApi.ChatJoinResultGuardBotApprovalRequired -> {
+                                            val bot = repository.openGuardBotChat(r.botUserId)
+                                            if (bot != null) {
+                                                onOpenChat(
+                                                    ChatItem(
+                                                        id = bot.chatId,
+                                                        title = bot.title,
+                                                        lastMessageText = "",
+                                                        lastMessageTime = 0L,
+                                                        unreadCount = 0,
+                                                        avatarFileId = 0,
+                                                        isChannel = false,
+                                                    ),
+                                                )
+                                            } else {
+                                                Toast.makeText(context, text.guardBotOpenFailed, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                    is ChatRepository.JoinOutcome.Failed -> {
+                                        Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                                linkJoining = false
+                            }
+                        }
+                    }
+                }
                 Text(
                     text = "链接",
                     style = MaterialTheme.typography.titleSmall,
@@ -801,7 +868,7 @@ fun ChatListScreen(
                     showUnreadBadge = showUnreadBadge,
                     previewLines = previewLines,
                     text = text,
-                    onClick = { onOpenInviteLink(link.chatId, link.title, link.inviteLink) },
+                    onClick = onLinkClick,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
