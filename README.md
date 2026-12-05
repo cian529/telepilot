@@ -8,6 +8,8 @@ official TDLib. No root required.
 - **Multi-account** — several Telegram accounts in one app (v1).
 - **Themes & chat backgrounds** — make your own theme and chat wallpaper (v1).
 
+Current version: 0.2.62 (CianGram). Website: [cian.198112.xyz/app/ciangram/](https://cian.198112.xyz/app/ciangram/) — download the latest APK and read the full feature list.
+
 ## Status
 
 **0.1.0 — skeleton / spike.** The app starts TDLib and shows a status screen
@@ -54,6 +56,8 @@ Apache License 2.0. Copyright 2026 cien121.
 - **去广告** — 大频道的赞助消息不渲染（v1）。
 - **多账号** — 一个 App 登多个 Telegram 账号（v1）。
 - **主题与聊天背景** — 自己做自己想要的主题和聊天背景（v1）。
+
+当前版本：0.2.62（CianGram）。官网：[cian.198112.xyz/app/ciangram/](https://cian.198112.xyz/app/ciangram/)，下载最新 APK、看完整功能介绍。
 
 ## 状态
 
