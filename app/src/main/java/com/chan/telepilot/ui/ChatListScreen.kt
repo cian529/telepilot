@@ -1380,7 +1380,6 @@ private fun FolderChip(
  * 0.2.39：顶部常驻新建频道 / 新联系人两个入口——没联系人时也不再是死胡同
  * （用户 0.2.38 反馈：空状态只有“暂无联系人”+ 取消，哪也去不了）。
  */
-@Composable
 /**
  * 主菜单内容（0.2.59：从顶栏抽出来——玻璃胶囊的汉堡与原来顶栏的 ⋮ 共用同一套菜单）。
  * 调用方自己包 DropdownMenu（锚点不同：汉堡在左、⋮ 在右）。
@@ -1511,6 +1510,7 @@ private fun OverflowMenuContent(
     )
 }
 
+@Composable
 private fun NewMessageDialog(
     repository: ChatRepository,
     text: AppText,
