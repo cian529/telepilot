@@ -93,6 +93,7 @@ import com.chan.telepilot.ui.ProfileScreen
 import com.chan.telepilot.ui.SettingsScreen
 import com.chan.telepilot.ui.SettingsSubPage
 import com.chan.telepilot.ui.ShareTargetScreen
+import com.chan.telepilot.ui.SplashScreen
 import com.chan.telepilot.ui.rememberAppText
 import org.drinkless.tdlib.TdApi
 import com.chan.telepilot.ui.theme.AccentColors
@@ -295,19 +296,27 @@ class MainActivity : ComponentActivity() {
                 // 0.2.3：状态栏/导航栏图标跟随 App 自己的主题走（深色浅字、浅色深字），
                 // 别跟系统走——用户在 App 里切了浅色、系统还是深色时图标会糊。
                 // 栏本身是透明的，颜色就是底下的 App 背景，整屏一个色。
+                // 0.2.63：冷启动开屏动画——已定版的玻璃纸飞机播一次就进主界面。
+                // 只在进程冷启动播一次（remember，跟锁屏码同一层级）；点跳过/
+                // 播完/播失败/12 秒超时都进主界面，绝不堵住入口。
+                var showSplash by remember { mutableStateOf(true) }
                 val view = LocalView.current
                 SideEffect {
                     val window = (view.context as? Activity)?.window ?: return@SideEffect
                     WindowCompat.getInsetsController(window, view).apply {
-                        isAppearanceLightStatusBars = !darkTheme
-                        isAppearanceLightNavigationBars = !darkTheme
+                        // 开屏是白底，状态栏/导航栏图标要深色才看得见；
+                        // 进主界面后再按 App 主题走。
+                        isAppearanceLightStatusBars = !darkTheme || showSplash
+                        isAppearanceLightNavigationBars = !darkTheme || showSplash
                     }
                 }
                 // 0.2.8：锁屏码——设了 PIN 且本进程还没解锁，先锁屏再进 App
                 //（只在进程内记 unlocked，杀掉重进要重新输）。
                 val hasPasscode = settings.hasPasscode()
                 var passcodeUnlocked by remember { mutableStateOf(false) }
-                if (hasPasscode && !passcodeUnlocked) {
+                if (showSplash) {
+                    SplashScreen(onFinished = { showSplash = false })
+                } else if (hasPasscode && !passcodeUnlocked) {
                     PasscodeLockScreen(
                         settings = settings,
                         onUnlocked = { passcodeUnlocked = true },
