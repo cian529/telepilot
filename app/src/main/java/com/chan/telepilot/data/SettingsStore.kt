@@ -128,6 +128,11 @@ class SettingsStore(context: Context) {
     val animationsEnabled: StateFlow<Boolean> = _animationsEnabled.asStateFlow()
     fun setAnimationsEnabled(value: Boolean) = putBoolean("animations_enabled", value, _animationsEnabled)
 
+    // 0.2.64：开屏动画开关，默认开；关了冷启动直接进主界面，不播玻璃纸飞机。
+    private val _splashEnabled = booleanFlow("splash_enabled", true)
+    val splashEnabled: StateFlow<Boolean> = _splashEnabled.asStateFlow()
+    fun setSplashEnabled(value: Boolean) = putBoolean("splash_enabled", value, _splashEnabled)
+
     private val _powerSaver = booleanFlow("power_saver", false)
     val powerSaver: StateFlow<Boolean> = _powerSaver.asStateFlow()
     fun setPowerSaver(value: Boolean) = putBoolean("power_saver", value, _powerSaver)

@@ -299,7 +299,9 @@ class MainActivity : ComponentActivity() {
                 // 0.2.63：冷启动开屏动画——已定版的玻璃纸飞机播一次就进主界面。
                 // 只在进程冷启动播一次（remember，跟锁屏码同一层级）；点跳过/
                 // 播完/播失败/12 秒超时都进主界面，绝不堵住入口。
-                var showSplash by remember { mutableStateOf(true) }
+                // 0.2.64：开屏动画有关才播（默认开；关了冷启动直接进主界面）。
+                val splashEnabled by settings.splashEnabled.collectAsState()
+                var showSplash by remember { mutableStateOf(splashEnabled) }
                 val view = LocalView.current
                 SideEffect {
                     val window = (view.context as? Activity)?.window ?: return@SideEffect
@@ -314,7 +316,7 @@ class MainActivity : ComponentActivity() {
                 //（只在进程内记 unlocked，杀掉重进要重新输）。
                 val hasPasscode = settings.hasPasscode()
                 var passcodeUnlocked by remember { mutableStateOf(false) }
-                if (showSplash) {
+                if (showSplash && splashEnabled) {
                     SplashScreen(onFinished = { showSplash = false })
                 } else if (hasPasscode && !passcodeUnlocked) {
                     PasscodeLockScreen(

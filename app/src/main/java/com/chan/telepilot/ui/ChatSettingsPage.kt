@@ -125,6 +125,24 @@ fun ChatSettingsPage(
                     )
                 },
             )
+            // 0.2.64：开屏动画开关（默认开；关了冷启动直接进主界面，不播纸飞机）。
+            SettingsDivider()
+            val splashEnabled by settings.splashEnabled.collectAsState()
+            SettingsRow(
+                title = "开屏动画",
+                subtitle = if (splashEnabled) {
+                    "启动时播放纸飞机动画"
+                } else {
+                    "已关闭，启动直接进主界面"
+                },
+                onClick = { settings.setSplashEnabled(!splashEnabled) },
+                trailing = {
+                    Switch(
+                        checked = splashEnabled,
+                        onCheckedChange = { settings.setSplashEnabled(it) },
+                    )
+                },
+            )
             // 0.2.56：Liquid Glass（实验功能，默认关）——顶栏、底部导航、悬浮按钮、
             // 弹窗变玻璃（Haze 实时模糊 + AGSL 折射 + 边缘高光），聊天列表每行变
             // 轻量玻璃。省电模式开着时模糊自动降级成半透明底（开关本身不用关）。
