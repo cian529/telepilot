@@ -51,9 +51,7 @@ import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import com.chan.telepilot.ui.theme.liquidGlassRow
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
-import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 账号管理页（MainActivity 的 Screen.Accounts）。
@@ -121,23 +119,11 @@ fun AccountsScreen(
     // 下不到返回 null，不阻塞页面）。0.2.33：进页先给每个账号起 Client
     // （startAccountClient，幂等、常驻）——0.2.29 没启动过的账号没有 Client，
     // 直接跳过画占位，3 个号的头像才一直出不来。加载中先显示占位，下载完换真实头像。
-    var avatarByAccount by remember { mutableStateOf<Map<String, File?>>(emptyMap()) }
-    LaunchedEffect(accounts) {
-        val map = mutableMapOf<String, File?>()
-        for (account in accounts) {
-            manager.startAccountClient(account.id)
-            val client = manager.clientFor(account.id) ?: continue
-            val repo = ChatRepository(client)
-            try {
-                map[account.id] = withTimeoutOrNull(20_000) { repo.ownAvatarFile() }
-            } catch (_: Exception) {
-                // 下不到就不显示头像，不阻塞页面。
-            } finally {
-                repo.close()
-            }
-        }
-        avatarByAccount = map
-    }
+    // 0.2.66：改走共享 rememberAccountAvatars——0.2.65 抽屉的教训：不等
+    // Client 就绪就 GetMe 会直接失败，且一次性加载永不重试；这里每次进页
+    // 组合新鲜，本来就会跑，但就绪等待 + 逐个增量写入同样适用（见
+    // AccountAvatarLoader.kt 的根因注释）。
+    val avatarByAccount = rememberAccountAvatars(manager = manager, accounts = accounts)
 
     Scaffold(
         topBar = {

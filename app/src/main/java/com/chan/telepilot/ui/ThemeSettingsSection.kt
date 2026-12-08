@@ -37,7 +37,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.R
 import com.chan.telepilot.data.SettingsStore
-import com.chan.telepilot.ui.theme.AppBackgroundBrush
+import com.chan.telepilot.ui.theme.AccentColors
+import com.chan.telepilot.ui.theme.TelePilotColors
 
 /**
  * 设置页里的主题 + 聊天背景（0.2.2，拆成两个独立小节，供设置菜单的子页面复用）。
@@ -109,6 +110,12 @@ fun ChatBackgroundSettings(settings: SettingsStore) {
 
     val isCustomImage = chatBackground.startsWith("image:")
 
+    // 0.2.66：预览圆点改显示各背景真正的主色（之前全是深色背景色：默认的
+    // 深蓝灰渐变、绿 0B2E1F、蓝 0B1E33、紫 1D1528、纯黑，在日间模式白底下
+    // 全糊成黑色、根本分不出来）。默认用 CianGram 主色 #5288C1；蓝不用
+    // AccentColors 的蓝（#5288C1，会和默认撞色），改用更鲜明的 #1971C2；
+    // 纯黑保持黑色，靠外圈描边（BackgroundOptionRow 自带 outline 描边）区分。
+    // 五个圆点在白底下颜色各不相同。
     SettingsGroup(title = "聊天背景") {
         BackgroundOptionRow(
             label = "默认",
@@ -117,7 +124,7 @@ fun ChatBackgroundSettings(settings: SettingsStore) {
             preview = {
                 Box(
                     modifier = Modifier.size(24.dp).clip(CircleShape)
-                        .background(brush = AppBackgroundBrush)
+                        .background(TelePilotColors.Primary)
                 )
             },
         )
@@ -129,7 +136,7 @@ fun ChatBackgroundSettings(settings: SettingsStore) {
             preview = {
                 Box(
                     modifier = Modifier.size(24.dp).clip(CircleShape)
-                        .background(Color(0xFF0B2E1F))
+                        .background(AccentColors.colorFor("green"))
                 )
             },
         )
@@ -141,7 +148,7 @@ fun ChatBackgroundSettings(settings: SettingsStore) {
             preview = {
                 Box(
                     modifier = Modifier.size(24.dp).clip(CircleShape)
-                        .background(Color(0xFF0B1E33))
+                        .background(Color(0xFF1971C2))
                 )
             },
         )
@@ -153,7 +160,7 @@ fun ChatBackgroundSettings(settings: SettingsStore) {
             preview = {
                 Box(
                     modifier = Modifier.size(24.dp).clip(CircleShape)
-                        .background(Color(0xFF1D1528))
+                        .background(AccentColors.colorFor("purple"))
                 )
             },
         )

@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
@@ -303,7 +302,8 @@ fun ChatListScreen(
     var longPressChat by remember { mutableStateOf<ChatItem?>(null) }
     var showArchived by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ChatItem?>(null) }
-    // 0.2.11：右上角 ⋮ 弹出菜单（日间模式/通话/我的收藏/切换账号）。
+    // 0.2.11：右上角 ⋮ 弹出菜单（日间模式/通话/我的收藏）。
+    // 0.2.66：“切换账号”已去掉——抽屉里点头像就能切，菜单里重复了。
     // 0.2.39：新建入口移到右下角 + 号弹出菜单，⋮ 菜单不再放新建项；联系人项
     // 也去掉（底部导航本来就有联系人 tab，菜单里重复了）。
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -422,6 +422,8 @@ fun ChatListScreen(
                     manager = manager,
                     onOpenAccounts = onOpenAccounts,
                     onCloseDrawer = { scope.launch { drawerState.close() } },
+                    // 0.2.66：头像/未读只在抽屉打开时加载，每次打开都重跑一轮。
+                    isOpen = drawerState.isOpen,
                 )
             }
         },
@@ -535,7 +537,6 @@ fun ChatListScreen(
                                     isDark = isDark,
                                     themeMode = themeMode,
                                     nightMode = nightMode,
-                                    onOpenAccounts = onOpenAccounts,
                                     onOpenChat = onOpenChat,
                                     onDismiss = { showOverflowMenu = false },
                                 )
@@ -625,7 +626,6 @@ fun ChatListScreen(
                                 isDark = isDark,
                                 themeMode = themeMode,
                                 nightMode = nightMode,
-                                onOpenAccounts = onOpenAccounts,
                                 onOpenChat = onOpenChat,
                                 onDismiss = { showOverflowMenu = false },
                             )
@@ -1453,7 +1453,6 @@ private fun OverflowMenuContent(
     isDark: Boolean,
     themeMode: String,
     nightMode: String,
-    onOpenAccounts: () -> Unit,
     onOpenChat: (ChatItem) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1551,22 +1550,6 @@ private fun OverflowMenuContent(
                 )
                 onOpenChat(item)
             }
-        },
-    )
-    // 4. 切换账号：进账号管理页（带未读角标、点切换、底部加账号）——
-    // 用户 12:43 反馈“切换账户很不方便”的解法：主页点两下就能切，
-    // 不用再进设置 → 账号页翻。
-    DropdownMenuItem(
-        text = { Text(text.switchAccount) },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Default.SwitchAccount,
-                contentDescription = null,
-            )
-        },
-        onClick = {
-            onDismiss()
-            onOpenAccounts()
         },
     )
 }

@@ -35,8 +35,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibManager
-import java.io.File
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 0.2.65：主页侧边抽屉切号（ModalNavigationDrawer 的 drawerContent）。
@@ -47,6 +45,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - 未读角标与真实头像照 AccountsScreen 的模式（0.2.8 / 0.2.29 / 0.2.33）：
  *   进抽屉时对每个账号起 Client（startAccountClient，幂等、常驻），
  *   未读是 loadChatListOnce 求和，头像是 ownAvatarFile（GetMe → 小图下载）。
+ *   0.2.66：头像加载改走共享 rememberAccountAvatars——先等各号 Client
+ *   就绪再取、逐个增量写入、每次打开抽屉重跑补漏（0.2.65 只跑一次且不等
+ *   就绪，非当前号全是 null，见 AccountAvatarLoader.kt）。
  * - 抽屉里不用任何 Haze / LiquidGlassBox：抽屉是覆盖在主页上的层，
  *   不进列表的 Haze 源，也不在里面画 hazeChild（Haze 1.1.0 禁止同 state
  *   源后代）。玻璃开关关着时抽屉就是标准 Material 抽屉，与原来一模一样。
@@ -57,12 +58,19 @@ fun AccountDrawerContent(
     manager: TdLibManager,
     onOpenAccounts: () -> Unit,
     onCloseDrawer: () -> Unit,
+    // 0.2.66：抽屉是否打开——头像/未读只在打开时加载，每次打开都重跑一轮
+    // （0.2.65 的教训：drawerContent 在主页组合时就 eager 组合，effect 只
+    // 跑一次，启动时 Client 还没就绪就全取成 null，此后再也不重跑）。
+    isOpen: Boolean = false,
 ) {
     val accounts by manager.accounts.collectAsState()
     val activeAccountId by manager.activeAccountId.collectAsState()
     // 0.2.8：每账号未读角标——对每个已有 Client 的账号拉一次主列表求未读总数。
+    // 0.2.66：key 上 isOpen，每次打开抽屉都刷新（之前只跑一次，启动时
+    // Client 还没起来就可能漏掉角标，且永不补）。
     var unreadByAccount by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
-    LaunchedEffect(accounts) {
+    LaunchedEffect(accounts, isOpen) {
+        if (!isOpen) return@LaunchedEffect
         val map = mutableMapOf<String, Int>()
         for (account in accounts) {
             val client = manager.clientFor(account.id) ?: continue
@@ -78,24 +86,14 @@ fun AccountDrawerContent(
         }
         unreadByAccount = map
     }
-    // 0.2.29 / 0.2.33：每账号真实头像——先给每个账号起 Client 再取自己的头像小图。
-    var avatarByAccount by remember { mutableStateOf<Map<String, File?>>(emptyMap()) }
-    LaunchedEffect(accounts) {
-        val map = mutableMapOf<String, File?>()
-        for (account in accounts) {
-            manager.startAccountClient(account.id)
-            val client = manager.clientFor(account.id) ?: continue
-            val repo = ChatRepository(client)
-            try {
-                map[account.id] = withTimeoutOrNull(20_000) { repo.ownAvatarFile() }
-            } catch (_: Exception) {
-                // 下不到就不显示头像，不阻塞抽屉。
-            } finally {
-                repo.close()
-            }
-        }
-        avatarByAccount = map
-    }
+    // 0.2.66：头像走共享加载器（等各号 Client 就绪再取、逐个增量写入、
+    // 每次打开重跑补漏）——见 AccountAvatarLoader.kt 的根因注释。
+    val avatarByAccount = rememberAccountAvatars(
+        manager = manager,
+        accounts = accounts,
+        enabled = isOpen,
+        refreshKey = isOpen,
+    )
     // 当前账号置顶、其余按原顺序。
     val ordered = remember(accounts, activeAccountId) {
         val active = accounts.firstOrNull { it.id == activeAccountId }
