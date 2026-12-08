@@ -51,6 +51,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,7 +60,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,6 +100,7 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.tdlib.TdLibManager
 import com.chan.telepilot.ui.theme.DialogBlurBehindEffect
 import com.chan.telepilot.ui.theme.GlassCircleButton
 import com.chan.telepilot.ui.theme.HomeBadgeStyle
@@ -255,6 +260,8 @@ private suspend fun resolveTelegramLink(
 @Composable
 fun ChatListScreen(
     client: TdLibClient,
+    // 0.2.65：侧边抽屉切号用——点头像直接 manager.switchAccount(id)。
+    manager: TdLibManager,
     settings: SettingsStore,
     onOpenChat: (ChatItem) -> Unit,
     // 0.2.11：右上角 ⋮ 菜单用——切换账号进账号管理页。
@@ -285,6 +292,10 @@ fun ChatListScreen(
     val text = rememberAppText(settings)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 0.2.65：侧边抽屉切号——ModalNavigationDrawer 包住主页 Scaffold；
+    // 左边缘右滑打开，顶栏汉堡也开；点别的账号直接切（manager.switchAccount，
+    // MainActivity 按 activeAccountId 重取 client，主页整体重组到新账号）。
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(ChatFilter.All) }
@@ -337,6 +348,10 @@ fun ChatListScreen(
             searchActive = false
             keyboardController?.hide()
         }
+    }
+    // 0.2.65：抽屉开着时返回键先关抽屉（后注册的 BackHandler 优先）。
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
     }
     // 全局搜索结果（SearchChats + SearchPublicChats，防抖 300ms）。
     var globalResults by remember { mutableStateOf<List<ChatItem>?>(null) }
@@ -397,6 +412,20 @@ fun ChatListScreen(
         ChatFilter.entries.associateWith { f -> chats.filter { f.matches(it) }.sumOf { it.unreadCount } }
     }
 
+    // 0.2.65：抽屉包在 Scaffold 外面——抽屉是覆盖层，不进列表的 Haze 源，
+    // 抽屉里不画任何 hazeChild（Haze 1.1.0 禁止同 state 源后代）。
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                AccountDrawerContent(
+                    manager = manager,
+                    onOpenAccounts = onOpenAccounts,
+                    onCloseDrawer = { scope.launch { drawerState.close() } },
+                )
+            }
+        },
+    ) {
     Scaffold(
         // 0.2.60：不要底图（用户 14:40 实测：霓虹城壁纸太亮太花，亮背景透过
         // 玻璃把名字/预览的字衬花了、看不清）。背景恢复原来的深蓝灰渐变
@@ -431,32 +460,14 @@ fun ChatListScreen(
                             .padding(start = 8.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // 汉堡菜单：锚在它外面的 Box 上（DropdownMenu 找父级 Box 定位）。
-                        Box {
-                            IconButton(onClick = { showOverflowMenu = true }) {
-                                Icon(
-                                    imageVector = Icons.Default.Menu,
-                                    contentDescription = "菜单",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showOverflowMenu,
-                                onDismissRequest = { showOverflowMenu = false },
-                            ) {
-                                OverflowMenuContent(
-                                    repository = repository,
-                                    settings = settings,
-                                    text = text,
-                                    isDark = isDark,
-                                    themeMode = themeMode,
-                                    nightMode = nightMode,
-                                    onOpenAccounts = onOpenAccounts,
-                                    onOpenChat = onOpenChat,
-                                    onDismiss = { showOverflowMenu = false },
-                                )
-                            }
+                        // 0.2.65：汉堡开侧边抽屉切号；⋮ 菜单挪到右侧圆钮。
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(
+                                imageVector = Icons.Default.Menu,
+                                contentDescription = "菜单",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp),
+                            )
                         }
                         // 标题 + 连接状态副标题（同原来顶栏）。
                         Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
@@ -498,6 +509,38 @@ fun ChatListScreen(
                                 modifier = Modifier.size(22.dp),
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        // 0.2.65：⋮ 菜单（原来汉堡的位置）：锚在它外面的 Box 上
+                        // （DropdownMenu 找父级 Box 定位）。
+                        Box {
+                            GlassCircleButton(
+                                onClick = { showOverflowMenu = true },
+                                isDark = isDark,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "更多",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                            ) {
+                                OverflowMenuContent(
+                                    repository = repository,
+                                    settings = settings,
+                                    text = text,
+                                    isDark = isDark,
+                                    themeMode = themeMode,
+                                    nightMode = nightMode,
+                                    onOpenAccounts = onOpenAccounts,
+                                    onOpenChat = onOpenChat,
+                                    onDismiss = { showOverflowMenu = false },
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -521,9 +564,17 @@ fun ChatListScreen(
                 Column(modifier = Modifier) {
                 Row(
                     modifier = Modifier.fillMaxWidth().height(48.dp)
-                        .padding(start = 16.dp, end = 4.dp),
+                        .padding(start = 4.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // 0.2.65：汉堡开侧边抽屉切号。
+                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = "菜单",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                     // 0.2.9：标题必须写死颜色。0.2.8 换成自定义顶栏后不再经过 TopAppBar，
                     // TopAppBar 原来会把标题的 LocalContentColor 置成 onSurface；现在没有它，
                     // TextStyle 里又没写 color，LocalContentColor 默认是黑色，黑字落在深色底
@@ -1073,6 +1124,7 @@ fun ChatListScreen(
                 }
             }
         }
+    }
     }
 
     if (showNewMessage) {

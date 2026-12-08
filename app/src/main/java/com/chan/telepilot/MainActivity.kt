@@ -970,6 +970,7 @@ private fun MainContent(app: TelePilotApp) {
                     when (target.tab) {
                         MainTab.Chats -> ChatListScreen(
                             client = client,
+                            manager = manager,
                             settings = settings,
                             onOpenChat = { chat ->
                                 selectedTab = MainTab.Chats
