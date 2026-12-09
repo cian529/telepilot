@@ -219,6 +219,16 @@ class SettingsStore(context: Context) {
     fun setLiquidGlassEnabled(enabled: Boolean) =
         putBoolean("liquid_glass_enabled", enabled, _liquidGlassEnabled)
 
+    /**
+     * 0.2.67：统一收件箱开关（主页聊天列表顶部“全部账号”）。默认关：
+     * 关着只看当前账号，与原来一模一样；开着 4 个账号的对话合并到
+     * 同一个列表、按最后消息时间排序。开关持久化，重启后保持。
+     */
+    private val _unifiedInboxEnabled = booleanFlow("unified_inbox_enabled", false)
+    val unifiedInboxEnabled: StateFlow<Boolean> = _unifiedInboxEnabled.asStateFlow()
+    fun setUnifiedInboxEnabled(enabled: Boolean) =
+        putBoolean("unified_inbox_enabled", enabled, _unifiedInboxEnabled)
+
     /** 回车键发送消息：开着输入框按回车直接发，关着回车换行。默认关（沿用现习惯）。 */
     private val _sendOnEnter = booleanFlow("send_on_enter", false)
     val sendOnEnter: StateFlow<Boolean> = _sendOnEnter.asStateFlow()

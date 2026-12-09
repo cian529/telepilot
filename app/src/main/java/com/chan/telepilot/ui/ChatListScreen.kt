@@ -4,6 +4,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -64,6 +65,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -115,6 +117,7 @@ import com.chan.telepilot.ui.theme.glassDialogContainerColor
 import com.chan.telepilot.ui.theme.liquidGlassRow
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -279,6 +282,23 @@ fun ChatListScreen(
     val repository = remember(client) { ChatRepository(client) }
     DisposableEffect(repository) { onDispose { repository.close() } }
     val chats by repository.chats.collectAsState()
+    // 0.2.67：统一收件箱——开关（持久化，默认关）、合并列表、各号仓库、
+    // 各号小头像。开着时列表用合并后的 unifiedInbox.chats；关着与原来
+    // 一模一样（只读当前号的 chats）。
+    val unified by settings.unifiedInboxEnabled.collectAsState()
+    val accounts by manager.accounts.collectAsState()
+    val unifiedInbox = rememberUnifiedInbox(manager, unified)
+    val accountAvatars = rememberAccountAvatars(
+        manager = manager,
+        accounts = accounts,
+        enabled = unified,
+        refreshKey = unified,
+    )
+    /** 行所属账号的仓库（统一模式下按 chat.accountId 取，取不到回落当前号）。 */
+    fun repoFor(chat: ChatItem): ChatRepository =
+        if (unified) unifiedInbox.repositories[chat.accountId] ?: repository else repository
+    // 统一模式下的基列表（过滤/角标/空状态都以它为准）。
+    val displayChats = if (unified) unifiedInbox.chats else chats
     // 0.2.37：连接状态副标题——TdLibClientImpl 跟的 connectionState，之前没任何 UI 消费。
     val connectionState by client.connectionState.collectAsState()
     // 0.2.37：副标题出现/消失记一行诊断（StateFlow 只在值变化时发射，不刷屏）。
@@ -389,17 +409,18 @@ fun ChatListScreen(
             selectedFolderId = null
         }
     }
-    LaunchedEffect(repository, selectedFolderId) {
-        val folderId = selectedFolderId
+    LaunchedEffect(repository, selectedFolderId, unified) {
+        // 0.2.67：统一模式下文件夹是分号的、不跨号，忽略选中文件夹、只拉主列表。
+        val folderId = if (unified) null else selectedFolderId
         repository.loadChats(
             if (folderId == null) TdApi.ChatListMain()
             else TdApi.ChatListFolder().apply { chatFolderId = folderId },
         )
     }
 
-    val filtered = remember(chats, query, filter) {
+    val filtered = remember(displayChats, query, filter) {
         val q = query.trim()
-        chats.filter { chat ->
+        displayChats.filter { chat ->
             filter.matches(chat) &&
                 (q.isEmpty() ||
                     chat.title.contains(q, ignoreCase = true) ||
@@ -408,8 +429,8 @@ fun ChatListScreen(
                     chat.lastMessageText.contains(q, ignoreCase = true))
         }
     }
-    val unreadByFilter = remember(chats) {
-        ChatFilter.entries.associateWith { f -> chats.filter { f.matches(it) }.sumOf { it.unreadCount } }
+    val unreadByFilter = remember(displayChats) {
+        ChatFilter.entries.associateWith { f -> displayChats.filter { f.matches(it) }.sumOf { it.unreadCount } }
     }
 
     // 0.2.65：抽屉包在 Scaffold 外面——抽屉是覆盖层，不进列表的 Haze 源，
@@ -745,6 +766,37 @@ fun ChatListScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            // 0.2.67：统一收件箱开关（列表顶部常驻）——开着 4 个账号的对话
+            // 合并到同一个列表、按最后消息时间排序，每行带账号标识；关着
+            // 只看当前账号，与原来一模一样。开关持久化，重启后保持。
+            // 开着时右边显示合并后的未读总数。
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = text.allAccounts,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (unified) {
+                    val totalUnifiedUnread = displayChats.sumOf { it.unreadCount }
+                    if (totalUnifiedUnread > 0) {
+                        Text(
+                            text = "$totalUnifiedUnread 条未读",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                }
+                Switch(
+                    checked = unified,
+                    onCheckedChange = { settings.setUnifiedInboxEnabled(it) },
+                )
+            }
             // 0.2.59：独立搜索框不要了——只在搜索模式下出现（点顶部胶囊的放大镜），
             // 平时主页没有这条框；“问 AI”与 t.me 链接解析都在搜索结果里，不动。
             if (searchActive || query.isNotEmpty()) {
@@ -900,7 +952,8 @@ fun ChatListScreen(
             }
             // 0.2.5：文件夹 chips（分类胶囊条下面一行）：全部 + 各文件夹名，
             // 点了切该文件夹的对话列表（ChatListFolder），再点“全部”回主列表。
-            if (folders.isNotEmpty()) {
+            // 0.2.67：统一模式下文件夹是分号的、不跨号，隐藏这行。
+            if (!unified && folders.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
@@ -1087,7 +1140,7 @@ fun ChatListScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (chats.isEmpty()) text.noChats else text.noMatchingChats,
+                        text = if (displayChats.isEmpty()) text.noChats else text.noMatchingChats,
                         // 0.2.6：空状态文案跟预览一样 15sp。
                         style = HomePreviewStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1107,10 +1160,13 @@ fun ChatListScreen(
                     // 开玻璃/关玻璃都生效（标准 FAB 也是 56dp）。
                     contentPadding = PaddingValues(bottom = 88.dp),
                 ) {
-                    items(filtered, key = { it.id }) { chat ->
+                    // 0.2.67：key 带上账号——两个号可能有相同 chatId（各号独立编号），
+                    // 只按 id 作 key 会在合并列表里撞 key。
+                    items(filtered, key = { "${it.accountId}:${it.id}" }) { chat ->
                         ChatRow(
                             chat = chat,
-                            repository = repository,
+                            // 0.2.67：行头像按行所属号的仓库解析（头像 fileId 是分号的）。
+                            repository = repoFor(chat),
                             showUnreadBadge = showUnreadBadge,
                             previewLines = previewLines,
                             text = text,
@@ -1119,6 +1175,18 @@ fun ChatListScreen(
                             // 0.2.56：每行轻量玻璃（半透明底 + 细高光，不走 Haze）。
                             liquidGlass = liquidGlass,
                             isDark = isDark,
+                            // 0.2.67：统一收件箱——行上的账号标识（小头像/色点），
+                            // 单号模式不传、不画。
+                            accountColor = if (unified) {
+                                accountColorFor(accounts, chat.accountId)
+                            } else {
+                                null
+                            },
+                            accountAvatarFile = if (unified) {
+                                accountAvatars[chat.accountId]
+                            } else {
+                                null
+                            },
                         )
                     }
                 }
@@ -1204,7 +1272,8 @@ fun ChatListScreen(
     if (pressed != null) {
         ChatLongPressMenu(
             chat = pressed,
-            repository = repository,
+            // 0.2.67：置顶/静音/归档/标已读/删除都要走行所属号的仓库。
+            repository = repoFor(pressed),
             text = text,
             onDismiss = { longPressChat = null },
             onDelete = { deleteTarget = it },
@@ -1240,7 +1309,8 @@ fun ChatListScreen(
                     deleteTarget = null
                     longPressChat = null
                     scope.launch {
-                        val ok = repository.deleteChat(toDelete.id, revoke)
+                        // 0.2.67：删除走行所属号的仓库（repoFor 按 accountId 取）。
+                        val ok = repoFor(toDelete).deleteChat(toDelete.id, revoke)
                         Toast.makeText(
                             context,
                             if (ok) "已删除" else "删除失败",
@@ -1722,6 +1792,11 @@ private fun ChatRow(
     // 滑动不卡）；关着时下面 modifier 与原来一模一样。
     liquidGlass: Boolean = false,
     isDark: Boolean = true,
+    // 0.2.67：统一收件箱——行上的账号标识（小头像/色点），只在统一模式下传；
+    // 单号模式两个都是 null，不画。accountAvatarFile 是该号自己的头像文件
+    //（rememberAccountAvatars 取的），有就画小头像，没有画色点。
+    accountColor: Color? = null,
+    accountAvatarFile: File? = null,
 ) {
     // 0.2.2：行与行之间没有分隔线（官方/Turrit 样式），只用 12dp 纵向留白区分。
     // 0.2.56：开玻璃时改成卡片——外 padding 留出行与行的 8dp 缝，内 padding 放内容。
@@ -1748,7 +1823,34 @@ private fun ChatRow(
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AvatarImage(chat = chat, repository = repository, size = 48.dp)
+        // 0.2.67：头像右下角的账号标识（统一模式才有）：有小头像画 14dp
+        // 小头像（没解出来画首字母圆块兜底），没有画 12dp 色点；描边用
+        // surface 色把角标和大头像隔开。单号模式不画，与原来一模一样。
+        Box(modifier = Modifier.size(48.dp)) {
+            AvatarImage(chat = chat, repository = repository, size = 48.dp)
+            if (accountAvatarFile != null || accountColor != null) {
+                // 外圈 18dp、内图 14dp：2dp 描边环露在外面，小头像/色点在里面。
+                Box(
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                        .background(
+                            accountColor ?: MaterialTheme.colorScheme.surface,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val avatarFile = accountAvatarFile
+                    if (avatarFile != null) {
+                        AvatarImage(
+                            file = avatarFile,
+                            name = "",
+                            size = 14.dp,
+                        )
+                    }
+                }
+            }
+        }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             // 0.2.10：名字行改左对齐——之前用 SpaceBetween，置顶/静音图标和 4dp

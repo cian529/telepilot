@@ -365,6 +365,9 @@ class ChatRepository(
             isArchived = archivePosition != null,
             draftText = draftText,
             isDeletedAccount = isDeletedAccount,
+            // 0.2.67：统一收件箱——行归属账号（client.accountId 就是
+            // TdLibAccount.id），合并列表与跨号打开都靠它。
+            accountId = client.accountId,
         )
     }
 

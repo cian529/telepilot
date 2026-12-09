@@ -420,6 +420,21 @@ private fun MainContent(app: TelePilotApp) {
     var pendingInviteJoin by remember { mutableStateOf<PendingInviteJoin?>(null) }
     var pendingInviteJoining by remember { mutableStateOf(false) }
     val inviteJoinScope = rememberCoroutineScope()
+    // 0.2.67：统一收件箱——点别的号的对话时先切号（manager.switchAccount），
+    // 切号会清 backStack（下面的 LaunchedEffect(activeId)），所以进对话要
+    // 等切完：这里只记下来，等新号 Ready 后再压栈。delay(100) 是保险——
+    // 清栈的 effect 与本 effect 同一轮重组启动，先声明的先跑，但万一顺序
+    // 颠倒，压栈也会被清掉；等一帧再压就稳了。
+    var pendingCrossAccountChat by remember { mutableStateOf<ChatItem?>(null) }
+    LaunchedEffect(pendingCrossAccountChat, authState, activeId) {
+        val pending = pendingCrossAccountChat ?: return@LaunchedEffect
+        if (pending.accountId.isBlank() || pending.accountId != activeId) return@LaunchedEffect
+        if (authState !is AuthState.Ready) return@LaunchedEffect
+        delay(100)
+        pendingCrossAccountChat = null
+        selectedTab = MainTab.Chats
+        backStack.add(Screen.Chat(pending.id, pending.title))
+    }
     // 底部导航当前 tab；Chat 从任何 tab 打开时都先切回聊天 tab，返回即回到聊天 tab。
     var selectedTab by remember { mutableStateOf(MainTab.Chats) }
     // 登录流程内的返回覆盖：null 表示按 authState 派生，否则强制显示该登录屏。
@@ -972,9 +987,18 @@ private fun MainContent(app: TelePilotApp) {
                             client = client,
                             manager = manager,
                             settings = settings,
+                            // 0.2.67：统一收件箱——别的号的对话：先切号，等新号
+                            // Ready 后再进对话（pendingCrossAccountChat 的
+                            // effect 负责压栈）；本号的直接进。
                             onOpenChat = { chat ->
-                                selectedTab = MainTab.Chats
-                                backStack.add(Screen.Chat(chat.id, chat.title))
+                                val ownerId = chat.accountId
+                                if (ownerId.isBlank() || ownerId == activeId) {
+                                    selectedTab = MainTab.Chats
+                                    backStack.add(Screen.Chat(chat.id, chat.title))
+                                } else {
+                                    pendingCrossAccountChat = chat
+                                    manager.switchAccount(ownerId)
+                                }
                             },
                             // 0.2.53：搜索框解析出的 t.me 链接——带邀请链接进对话页，
                             // 非成员时底部显示加入栏（邀请链接走 JoinChatByInviteLink）。

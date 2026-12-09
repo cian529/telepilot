@@ -79,6 +79,13 @@ data class ChatItem(
      * 预览；UI 用 [displayTitle] 显示“已删除账号”。
      */
     val isDeletedAccount: Boolean = false,
+    /**
+     * 0.2.67：统一收件箱——这条对话属于哪个账号（TdLibAccount.id）。
+     * ChatRepository.toChatItem 回填；空表示未知/当前账号（旧构造点、
+     * 兜底 ChatItem 不用改）。合并列表靠它找行所属账号的仓库与色点，
+     * 点开跨号对话时靠它先切号。
+     */
+    val accountId: String = "",
 ) {
     /**
      * 0.2.42：显示用标题。已删号的对话显示“已删除账号”（调用方传本地化
