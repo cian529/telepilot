@@ -425,6 +425,9 @@ private fun MainContent(app: TelePilotApp) {
     // 等切完：这里只记下来，等新号 Ready 后再压栈。delay(100) 是保险——
     // 清栈的 effect 与本 effect 同一轮重组启动，先声明的先跑，但万一顺序
     // 颠倒，压栈也会被清掉；等一帧再压就稳了。
+    // 底部导航当前 tab；Chat 从任何 tab 打开时都先切回聊天 tab，返回即回到聊天 tab。
+    // 0.2.67：必须先于下面的跨号 effect 声明——effect 里要写它。
+    var selectedTab by remember { mutableStateOf(MainTab.Chats) }
     var pendingCrossAccountChat by remember { mutableStateOf<ChatItem?>(null) }
     LaunchedEffect(pendingCrossAccountChat, authState, activeId) {
         val pending = pendingCrossAccountChat ?: return@LaunchedEffect
@@ -435,8 +438,6 @@ private fun MainContent(app: TelePilotApp) {
         selectedTab = MainTab.Chats
         backStack.add(Screen.Chat(pending.id, pending.title))
     }
-    // 底部导航当前 tab；Chat 从任何 tab 打开时都先切回聊天 tab，返回即回到聊天 tab。
-    var selectedTab by remember { mutableStateOf(MainTab.Chats) }
     // 登录流程内的返回覆盖：null 表示按 authState 派生，否则强制显示该登录屏。
     var loginOverride by remember { mutableStateOf<Screen?>(null) }
     // 0.2.18：登录页打开的账号列表（独立于 backStack——authState 非 Ready 时
