@@ -273,6 +273,18 @@ fun ChatScreen(
     val voiceRecorder = remember { VoiceRecorder(context) }
     val voicePlayer = remember { VoicePlayer() }
     var voiceRecording by remember { mutableStateOf<VoiceRecordingUiState?>(null) }
+    // 0.2.69：同群换号发言——只在群组/频道显示，私聊不显示。
+    // sendAsAccountId == null 表示用当前号发；选了别的号后，发完自动
+    // 回到当前号（下次默认仍是当前号）；当前账号本身绝不切走。
+    // 声明放 DisposableEffect 前面：onDispose 里要关 sendAsRepos 的仓库，
+    // 声明在后面会报 Unresolved reference（0.2.69 首版 CI 即因此失败）。
+    val accounts by manager.accounts.collectAsState()
+    val currentAccountId = client.accountId
+    var sendAsAccountId by remember(chatId) { mutableStateOf<String?>(null) }
+    var showSendAsPicker by remember { mutableStateOf(false) }
+    var sendAsCheckingId by remember { mutableStateOf<String?>(null) }
+    // 其他账号的仓库（按需建；离页时随当前仓库一起 close，不留后台订阅）。
+    val sendAsRepos = remember { mutableMapOf<String, ChatRepository>() }
     DisposableEffect(repository) {
         onDispose {
             // 先告诉 TDLib 对话关了，再停仓库（closeChat 是 fire-and-forget，不等结果）。
@@ -309,16 +321,6 @@ fun ChatScreen(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
-    // 0.2.69：同群换号发言——只在群组/频道显示，私聊不显示。
-    // sendAsAccountId == null 表示用当前号发；选了别的号后，发完自动
-    // 回到当前号（下次默认仍是当前号）；当前账号本身绝不切走。
-    val accounts by manager.accounts.collectAsState()
-    val currentAccountId = client.accountId
-    var sendAsAccountId by remember(chatId) { mutableStateOf<String?>(null) }
-    var showSendAsPicker by remember { mutableStateOf(false) }
-    var sendAsCheckingId by remember { mutableStateOf<String?>(null) }
-    // 其他账号的仓库（按需建；离页时随当前仓库一起 close，不留后台订阅）。
-    val sendAsRepos = remember { mutableMapOf<String, ChatRepository>() }
     // 0.2.8：纯黑主题（themeMode == "pureblack" 时对方气泡提亮，见 MessageBubble）。
     val themeMode by settings.themeMode.collectAsState()
     val pureBlack = themeMode == "pureblack"
