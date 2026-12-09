@@ -887,6 +887,8 @@ private fun MainContent(app: TelePilotApp) {
                 chatId = target.chatId,
                 title = target.title,
                 client = client,
+                // 0.2.69：同群换号发言——输入框旁选号要 manager（各号 Client/账号列表）。
+                manager = manager,
                 settings = settings,
                 translator = translator,
                 onBack = { backStack.removeLast() },

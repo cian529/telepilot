@@ -1153,33 +1153,53 @@ class ChatRepository(
     fun sendText(chatId: Long, text: String, replyToMessageId: Long = 0L) {
         val body = text.trim()
         if (body.isEmpty()) return
-        val targetChatId = chatId
-        val targetReplyId = replyToMessageId
         scope.launch {
-            val content = TdApi.InputMessageText().apply {
-                this.text = TdApi.FormattedText().apply { this.text = body }
-            }
-            val request = TdApi.SendMessage().apply {
-                this.chatId = targetChatId
-                // 0.2.7：有回复目标时带上 replyTo——SendMessage.replyTo 是
-                // InputMessageReplyTo，回复消息用 InputMessageReplyToMessage
-                //（只有 messageId，没有 chatId 字段；目标聊天就是 SendMessage.chatId）。
-                // 没有回复目标时留 null。
-                if (targetReplyId != 0L) {
-                    replyTo = TdApi.InputMessageReplyToMessage().apply {
-                        this.messageId = targetReplyId
-                    }
-                }
-                inputMessageContent = content
-            }
-            val result = sendAwait(request)
-            if (result is TdApi.Message) {
+            val sent = sendTextAwait(chatId, body, replyToMessageId)
+            if (sent != null) {
                 // 自己的消息随后也会经 UpdateNewMessage / UpdateMessageSendSucceeded 到达；
                 // 这里先行补位，发送后列表不留白。失败时不走这里，
                 // UpdateMessageSendFailed 会把该消息标进 failedIds。
-                onNewMessage(result)
+                onNewMessage(sent)
             }
         }
+    }
+
+    /**
+     * 0.2.69：同群换号发言——发文字并等回包。
+     * 成功返回服务端消息，失败（Error / 30 秒超时）返回 null；失败不写
+     * failedIds，调用方自己 Toast——跨号发送的失败不会进本号仓库的
+     * UpdateMessageSendFailed，必须可见报错，不能静默。
+     */
+    suspend fun sendTextAwait(
+        chatId: Long,
+        text: String,
+        replyToMessageId: Long = 0L,
+    ): TdApi.Message? {
+        val body = text.trim()
+        if (body.isEmpty()) return null
+        val content = TdApi.InputMessageText().apply {
+            this.text = TdApi.FormattedText().apply { this.text = body }
+        }
+        val request = TdApi.SendMessage().apply {
+            this.chatId = chatId
+            // 0.2.7：有回复目标时带上 replyTo——SendMessage.replyTo 是
+            // InputMessageReplyTo，回复消息用 InputMessageReplyToMessage
+            //（只有 messageId，没有 chatId 字段；目标聊天就是 SendMessage.chatId）。
+            // 没有回复目标时留 null。
+            if (replyToMessageId != 0L) {
+                replyTo = TdApi.InputMessageReplyToMessage().apply {
+                    this.messageId = replyToMessageId
+                }
+            }
+            inputMessageContent = content
+        }
+        val result = sendAwait(request)
+        if (result is TdApi.Error) {
+            CrashLogger.log(
+                "SendTextAwait failed chat=$chatId code=${result.code} msg=${result.message}",
+            )
+        }
+        return result as? TdApi.Message
     }
 
     /**
@@ -1351,6 +1371,16 @@ class ChatRepository(
 
     /** 当前账号的 userId（GetMe），UI 层判断“这次成员变化是不是自己”用。 */
     suspend fun myId(): Long = myUserId()
+
+    /**
+     * 0.2.69：同群换号发言——该账号能不能在这个对话发消息。
+     * 群组：是成员即可（getJoinState == MEMBER；查不到按不能处理，否则
+     * 选了发不出去还要再报错一次）；频道：须有发帖权（canPostToChannel，
+     * 创建者 / 有 canPostMessages 的管理员）。
+     */
+    suspend fun canSendAs(chatId: Long, isChannel: Boolean): Boolean {
+        return if (isChannel) canPostToChannel(chatId) else getJoinState(chatId) == JoinState.MEMBER
+    }
 
     /**
      * 频道/群组邀请链接（0.2.52）：自己是群主/管理员时返回主邀请链接，

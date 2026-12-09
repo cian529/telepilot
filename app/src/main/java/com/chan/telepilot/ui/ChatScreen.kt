@@ -159,6 +159,7 @@ import com.chan.telepilot.ai.AiChatClient
 import com.chan.telepilot.ai.AiKeyStore
 import com.chan.telepilot.ai.AiOutcome
 import com.chan.telepilot.ai.AiProvider
+import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
@@ -167,6 +168,7 @@ import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
+import com.chan.telepilot.tdlib.TdLibManager
 import com.chan.telepilot.tdlib.ChatRepository.MemberRole
 import com.chan.telepilot.tdlib.ChatRepository.SupergroupMember
 import com.chan.telepilot.tdlib.TdLibClient
@@ -244,6 +246,7 @@ fun ChatScreen(
     chatId: Long,
     title: String,
     client: TdLibClient,
+    manager: TdLibManager,
     settings: SettingsStore,
     translator: Translator,
     onBack: () -> Unit,
@@ -275,6 +278,9 @@ fun ChatScreen(
             // 先告诉 TDLib 对话关了，再停仓库（closeChat 是 fire-and-forget，不等结果）。
             repository.closeChat(chatId)
             repository.close()
+            // 0.2.69：换号仓库一起停（各号的订阅不留到对话页之外）。
+            sendAsRepos.values.forEach { it.close() }
+            sendAsRepos.clear()
             // 0.2.41：退聊天时正在录的丢掉、正在播的停掉。
             voiceRecorder.discard()
             voicePlayer.stop()
@@ -303,6 +309,16 @@ fun ChatScreen(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
+    // 0.2.69：同群换号发言——只在群组/频道显示，私聊不显示。
+    // sendAsAccountId == null 表示用当前号发；选了别的号后，发完自动
+    // 回到当前号（下次默认仍是当前号）；当前账号本身绝不切走。
+    val accounts by manager.accounts.collectAsState()
+    val currentAccountId = client.accountId
+    var sendAsAccountId by remember(chatId) { mutableStateOf<String?>(null) }
+    var showSendAsPicker by remember { mutableStateOf(false) }
+    var sendAsCheckingId by remember { mutableStateOf<String?>(null) }
+    // 其他账号的仓库（按需建；离页时随当前仓库一起 close，不留后台订阅）。
+    val sendAsRepos = remember { mutableMapOf<String, ChatRepository>() }
     // 0.2.8：纯黑主题（themeMode == "pureblack" 时对方气泡提亮，见 MessageBubble）。
     val themeMode by settings.themeMode.collectAsState()
     val pureBlack = themeMode == "pureblack"
@@ -387,6 +403,15 @@ fun ChatScreen(
     val quotedCache = remember { mutableStateMapOf<Long, ChatMessage>() }
     val isGroup = headerItem?.type == ChatType.Group
     val isChannel = headerItem?.type == ChatType.Channel
+    // 0.2.69：换号头像——进群组/频道对话时加载各号头像（refreshKey 跟着
+    // isGroup/isChannel 走：headerItem 到达后才变 true，effect 才启动；
+    // 私聊不加载）。输入框旁的头像钮与选号弹窗共用这份 map。
+    val senderAvatars = rememberAccountAvatars(
+        manager = manager,
+        accounts = accounts,
+        enabled = isGroup || isChannel,
+        refreshKey = isGroup || isChannel,
+    )
     // 0.2.7：⋮ 菜单 / 静音 / 本聊天搜索 / 频道信息 / 讨论串。
     var showOverflowMenu by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(false) }
@@ -1151,12 +1176,40 @@ fun ChatScreen(
     val send = {
         val body = input.trim()
         if (body.isNotEmpty()) {
-            // 0.2.8：带着回复发（replyingTo != null 时）；发完清草稿、响发送提示音。
-            repository.sendText(chatId, body, replyToMessageId = replyingTo?.id ?: 0L)
-            input = ""
-            replyingTo = null
-            scope.launch { repository.saveDraft(chatId, "") }
-            NotificationHelper.playSendSound(context, settings)
+            val asId = sendAsAccountId
+            if (asId != null && asId != currentAccountId) {
+                // 0.2.69：换号发——走所选号的仓库调 SendMessage，不切当前
+                // 账号、不动主页状态；该号发的消息随后经 UpdateNewMessage
+                // 回到本号视图（显示为对方成员的消息，约 1 秒）。
+                // 成功后回到当前号（下次默认仍是当前号）；失败 Toast，不静默。
+                val asRepo = sendAsRepos[asId]
+                if (asRepo == null) {
+                    Toast.makeText(context, text.sendFailed, Toast.LENGTH_SHORT).show()
+                    CrashLogger.log("SendAs no repo chat=$chatId account=$asId")
+                } else {
+                    val replyId = replyingTo?.id ?: 0L
+                    scope.launch {
+                        val sent = asRepo.sendTextAwait(chatId, body, replyToMessageId = replyId)
+                        if (sent != null) {
+                            input = ""
+                            replyingTo = null
+                            sendAsAccountId = null
+                            repository.saveDraft(chatId, "")
+                            NotificationHelper.playSendSound(context, settings)
+                        } else {
+                            Toast.makeText(context, text.sendFailed, Toast.LENGTH_SHORT).show()
+                            CrashLogger.log("SendAs failed chat=$chatId account=$asId")
+                        }
+                    }
+                }
+            } else {
+                // 0.2.8：带着回复发（replyingTo != null 时）；发完清草稿、响发送提示音。
+                repository.sendText(chatId, body, replyToMessageId = replyingTo?.id ?: 0L)
+                input = ""
+                replyingTo = null
+                scope.launch { repository.saveDraft(chatId, "") }
+                NotificationHelper.playSendSound(context, settings)
+            }
         }
     }
     // 0.2.7：静音开关（⋮ 菜单与频道底栏共用）：先改界面态，再写服务端，失败回滚。
@@ -1674,7 +1727,43 @@ fun ChatScreen(
                         .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    // 0.2.4：表情按钮放最左（官方样式），点开表情面板。
+                    // 0.2.69：同群换号发言——输入框最左的发消息账号头像（只在
+                    // 群组/频道显示，私聊没有意义）；点开选号弹窗。选了别的号
+                    // 时头像换成那个号，右下角带该号色点，一眼能看出来。
+                    if (isGroup || isChannel) {
+                        val senderId = sendAsAccountId ?: currentAccountId
+                        val senderAccount = accounts.firstOrNull { it.id == senderId }
+                        val senderName = senderAccount?.let {
+                            it.displayName.ifBlank { it.phone }
+                        } ?: ""
+                        Box(
+                            modifier = Modifier.size(40.dp)
+                                .clip(CircleShape)
+                                .clickable { showSendAsPicker = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AvatarImage(
+                                file = senderAvatars[senderId],
+                                name = senderName,
+                                size = 40.dp,
+                            )
+                            if (sendAsAccountId != null) {
+                                Box(
+                                    modifier = Modifier.align(Alignment.BottomEnd)
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(accountColorFor(accounts, senderId))
+                                        .border(
+                                            2.dp,
+                                            MaterialTheme.colorScheme.surface,
+                                            CircleShape,
+                                        ),
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    // 0.2.4：表情按钮（0.2.69 起换号头像在它左边），点开表情面板。
                     // 0.2.61：开玻璃时是玻璃圆钮（GlassCircleButton，40dp），
                     // 关着时还是原来的 IconButton（48dp），位置与功能不变。
                     if (liquidGlass) {
@@ -2521,6 +2610,122 @@ fun ChatScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { aiDraftTarget = null }) { Text(text.cancel) }
+            },
+        )
+    }
+
+    // 0.2.69：同群换号发言——输入框旁头像点开的账号选择。
+    // 点别的号：先等该号 Client 就绪，再查它能不能在这个对话发消息
+    //（群组成员 / 频道发帖权）；不在群里或没权限就 Toast，不静默失败，
+    // 弹窗不关、可以再选别的号。点当前号直接回到当前号发。
+    if (showSendAsPicker) {
+        AlertDialog(
+            onDismissRequest = { showSendAsPicker = false },
+            // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
+            containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(text.sendAsTitle) },
+            text = {
+                // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
+                if (liquidGlass) DialogBlurBehindEffect()
+                Column {
+                    for (account in accounts) {
+                        val isCurrent = account.id == currentAccountId
+                        val isSelected = (sendAsAccountId ?: currentAccountId) == account.id
+                        val checking = sendAsCheckingId == account.id
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                                    else Color.Transparent,
+                                )
+                                .clickable(enabled = sendAsCheckingId == null) {
+                                    if (isCurrent) {
+                                        sendAsAccountId = null
+                                        showSendAsPicker = false
+                                        return@clickable
+                                    }
+                                    sendAsCheckingId = account.id
+                                    scope.launch {
+                                        manager.startAccountClient(account.id)
+                                        val otherClient = manager.clientFor(account.id)
+                                        if (otherClient == null) {
+                                            Toast.makeText(context, text.sendAsNotReady, Toast.LENGTH_SHORT).show()
+                                            sendAsCheckingId = null
+                                            return@launch
+                                        }
+                                        val ready = withTimeoutOrNull(30_000) {
+                                            otherClient.authState.first { it is AuthState.Ready }
+                                        } != null
+                                        if (!ready) {
+                                            Toast.makeText(context, text.sendAsNotReady, Toast.LENGTH_SHORT).show()
+                                            CrashLogger.log("SendAs not ready account=${account.id}")
+                                            sendAsCheckingId = null
+                                            return@launch
+                                        }
+                                        val otherRepo = sendAsRepos.getOrPut(account.id) {
+                                            ChatRepository(otherClient)
+                                        }
+                                        val canSend = otherRepo.canSendAs(chatId, isChannel)
+                                        if (canSend) {
+                                            sendAsAccountId = account.id
+                                            showSendAsPicker = false
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                if (isChannel) text.sendAsCannotPost else text.sendAsNotMember,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            CrashLogger.log(
+                                                "SendAs cannot send chat=$chatId account=${account.id} isChannel=$isChannel",
+                                            )
+                                        }
+                                        sendAsCheckingId = null
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AvatarImage(
+                                file = senderAvatars[account.id],
+                                name = account.displayName.ifBlank { account.phone },
+                                size = 40.dp,
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = account.displayName.ifBlank { account.phone },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (account.displayName.isNotBlank()) {
+                                    Text(
+                                        text = account.phone,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (checking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else if (isCurrent) {
+                                Text(
+                                    text = text.sendAsCurrent,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showSendAsPicker = false }) { Text(text.cancel) }
             },
         )
     }
