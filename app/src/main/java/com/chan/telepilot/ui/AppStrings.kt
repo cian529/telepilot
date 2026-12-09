@@ -56,6 +56,8 @@ data class AppText(
     val all: String,
     // 0.2.67：统一收件箱开关文案（主页聊天列表顶部）。
     val allAccounts: String,
+    // 0.2.68：一键已读按钮文案（统一收件箱行）。
+    val markAllRead: String,
     val groups: String,
     val bots: String,
     val channels: String,
@@ -232,6 +234,7 @@ private val ZH = AppText(
     newMessage = "新建消息",
     all = "所有",
     allAccounts = "全部账号",
+    markAllRead = "一键已读",
     groups = "群组",
     bots = "机器人",
     channels = "频道",
@@ -405,6 +408,7 @@ private val EN = AppText(
     newMessage = "New message",
     all = "All",
     allAccounts = "All accounts",
+    markAllRead = "Mark all read",
     groups = "Groups",
     bots = "Bots",
     channels = "Channels",

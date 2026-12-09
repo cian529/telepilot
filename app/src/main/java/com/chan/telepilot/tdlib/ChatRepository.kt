@@ -1842,6 +1842,42 @@ class ChatRepository(
         return result is TdApi.Ok
     }
 
+    /**
+     * 0.2.68：一键已读——把本仓库当前列表里所有未读对话逐个标已读。
+     * 复用已验证的 [markChatReadAwait]（fresh GetChat + ViewMessages
+     * forceRead + 核对 unreadCount==0 + 最多重试一次）；标成功后再调
+     * ReadAllChatMentions 清 @ 提醒（javap 核过 1.8.71：
+     * ReadAllChatMentions(chatId)，@ 提醒是独立计数，ViewMessages
+     * 不一定清掉；失败只记日志，不算标读失败）。
+     * 逐个顺序标（不并发，免得 TDLib 请求互相挤）；返回 Pair(成功数, 失败数)。
+     * 调用方在后台协程里跑，不要在 UI 线程调。
+     */
+    suspend fun markAllChatsRead(): Pair<Int, Int> {
+        val targets = chats.value.filter { it.unreadCount > 0 }
+        var marked = 0
+        var failed = 0
+        for (chat in targets) {
+            val ok = markChatReadAwait(chat.id)
+            if (ok) {
+                marked++
+                val mentionResult = sendAwait(
+                    TdApi.ReadAllChatMentions().apply { chatId = chat.id },
+                )
+                if (mentionResult !is TdApi.Ok) {
+                    CrashLogger.log(
+                        "MarkAllRead chat=${chat.id} ReadAllChatMentions not Ok",
+                    )
+                }
+            } else {
+                failed++
+            }
+        }
+        CrashLogger.log(
+            "MarkAllRead repo marked=$marked failed=$failed total=${targets.size}",
+        )
+        return marked to failed
+    }
+
     /** 0.2.29：当前账号自己的头像小图文件（账号管理页用）。 */
     suspend fun ownAvatarFile(): File? {
         val result = sendAwait(TdApi.GetMe())

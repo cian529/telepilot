@@ -333,6 +333,8 @@ fun ChatListScreen(
     var showNewContact by remember { mutableStateOf(false) }
     // 0.2.39：右下角 + 号弹出新建菜单（新建消息/群组/频道/联系人）。
     var showNewMenu by remember { mutableStateOf(false) }
+    // 0.2.68：一键已读进行中（按钮变“标读中…”、防连点）。
+    var markingAll by remember { mutableStateOf(false) }
     // 0.2.11：日间/夜间切换——当前是不是深色（system 跟系统走）与上一次的夜间模式。
     val themeMode by settings.themeMode.collectAsState()
     val nightMode by settings.themeNightMode.collectAsState()
@@ -791,6 +793,47 @@ fun ChatListScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     }
+                    // 0.2.68：一键已读——把 4 个账号所有会话的未读一次清掉；
+                    // 后台逐号逐会话标（markAllUnifiedRead），未就绪的号跳过；
+                    // 标完 Toast 报结果，顶部合并未读数随列表流自动归零。
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                markingAll = true
+                                try {
+                                    val result = markAllUnifiedRead(
+                                        manager,
+                                        unifiedInbox.repositories,
+                                    )
+                                    val message = when {
+                                        result.marked == 0 && result.failed == 0 &&
+                                            result.skippedAccounts == 0 -> "没有未读消息"
+                                        result.failed == 0 && result.skippedAccounts == 0 ->
+                                            "已全部标为已读"
+                                        result.failed == 0 ->
+                                            "已标 ${result.marked} 个，" +
+                                                "${result.skippedAccounts} 个号未就绪（可再点一次）"
+                                        result.skippedAccounts == 0 ->
+                                            "已标 ${result.marked} 个，${result.failed} 个失败"
+                                        else ->
+                                            "已标 ${result.marked} 个，${result.failed} 个失败，" +
+                                                "${result.skippedAccounts} 个号未就绪"
+                                    }
+                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    markingAll = false
+                                }
+                            }
+                        },
+                        enabled = !markingAll && totalUnifiedUnread > 0,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            text = if (markingAll) "标读中…" else text.markAllRead,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
                 Switch(
                     checked = unified,

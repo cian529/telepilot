@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.TdLibAccount
+import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.TdLibManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -125,4 +126,41 @@ fun rememberUnifiedInbox(
         chats = mergedChats,
         repositories = repos.toMap(),
     )
+}
+
+/** 0.2.68 一键已读的结果。 */
+data class MarkAllReadResult(
+    val marked: Int,
+    val failed: Int,
+    /** 未就绪被跳过的账号数（用户可等就绪后再次点按）。 */
+    val skippedAccounts: Int,
+)
+
+/**
+ * 0.2.68：一键已读——逐号逐会话清未读。
+ * 未就绪的号跳过（不卡死、不重试，等就绪后用户再点一次）；就绪的号走
+ * 各号仓库的 markAllChatsRead。调用方在后台协程里跑，不要在 UI 线程调。
+ */
+suspend fun markAllUnifiedRead(
+    manager: TdLibManager,
+    repositories: Map<String, ChatRepository>,
+): MarkAllReadResult {
+    var marked = 0
+    var failed = 0
+    var skipped = 0
+    for ((accountId, repo) in repositories) {
+        val client = manager.clientFor(accountId)
+        if (client == null || client.authState.value !is AuthState.Ready) {
+            skipped++
+            CrashLogger.log("MarkAllRead skip account=$accountId not ready")
+            continue
+        }
+        val (m, f) = repo.markAllChatsRead()
+        marked += m
+        failed += f
+    }
+    CrashLogger.log(
+        "MarkAllRead unified marked=$marked failed=$failed skippedAccounts=$skipped",
+    )
+    return MarkAllReadResult(marked, failed, skipped)
 }
