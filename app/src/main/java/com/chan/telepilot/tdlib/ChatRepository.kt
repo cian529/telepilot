@@ -1174,6 +1174,8 @@ class ChatRepository(
         chatId: Long,
         text: String,
         replyToMessageId: Long = 0L,
+        // 0.2.70：定时发送——sendDate>0（Unix 秒）时带 schedulingState。
+        sendDate: Int = 0,
     ): TdApi.Message? {
         val body = text.trim()
         if (body.isEmpty()) return null
@@ -1191,6 +1193,14 @@ class ChatRepository(
                     this.messageId = replyToMessageId
                 }
             }
+            // 0.2.70：定时发送——javap 核过 1.8.71：
+            // MessageSendOptions.schedulingState /
+            // MessageSchedulingStateSendAtDate(sendDate, repeatPeriod)。
+            if (sendDate > 0) {
+                options = TdApi.MessageSendOptions().apply {
+                    schedulingState = TdApi.MessageSchedulingStateSendAtDate(sendDate, 0)
+                }
+            }
             inputMessageContent = content
         }
         val result = sendAwait(request)
@@ -1200,6 +1210,38 @@ class ChatRepository(
             )
         }
         return result as? TdApi.Message
+    }
+
+    /** 已定时消息（0.2.70）：GetChatScheduledMessages 返回的消息 + 定时时间。 */
+    data class ScheduledMessage(
+        val id: Long,
+        val text: String,
+        val sendDate: Int,
+    )
+
+    /** 拉本聊天已定时未发的消息（按定时时间升序）。失败返回空列表。 */
+    suspend fun getScheduledMessages(chatId: Long): List<ScheduledMessage> {
+        val result = sendAwait(TdApi.GetChatScheduledMessages(chatId))
+        val messages = (result as? TdApi.Messages)?.messages ?: return emptyList()
+        return messages.mapNotNull { msg ->
+            val sendDate = (msg.schedulingState as? TdApi.MessageSchedulingStateSendAtDate)
+                ?.sendDate ?: return@mapNotNull null
+            val content = msg.content
+            val preview = if (content is TdApi.MessageText) content.text.text else "[消息]"
+            ScheduledMessage(id = msg.id, text = preview, sendDate = sendDate)
+        }.sortedBy { it.sendDate }
+    }
+
+    /** 取消一条已定时消息（DeleteMessages revoke=true）。成功返回 true。 */
+    suspend fun deleteScheduledMessage(chatId: Long, messageId: Long): Boolean {
+        val result = sendAwait(
+            TdApi.DeleteMessages().apply {
+                this.chatId = chatId
+                messageIds = longArrayOf(messageId)
+                revoke = true
+            },
+        )
+        return result is TdApi.Ok
     }
 
     /**

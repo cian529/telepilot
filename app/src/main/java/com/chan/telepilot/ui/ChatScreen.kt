@@ -79,6 +79,7 @@ import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
@@ -89,6 +90,12 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -419,6 +426,9 @@ fun ChatScreen(
     var muted by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showChannelInfo by remember { mutableStateOf(false) }
+    // 0.2.70：定时发送——长按发送键打开日期/时间选择；已定时消息在 ⋮ 菜单里查看/取消。
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var showScheduledList by remember { mutableStateOf(false) }
     var threadMessage by remember { mutableStateOf<ChatMessage?>(null) }
     // 0.2.40：AI 四项——写回复（语气选择器目标）、聊天总结、语音转文字。
     // Key 存 AiKeyStore（本机加密），四项共用一套供应商与 Key。
@@ -452,6 +462,8 @@ fun ChatScreen(
     var photosToSend by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var photoCaption by remember { mutableStateOf("") }
     var sendingPhoto by remember { mutableStateOf(false) }
+    // 0.2.70：原图发送开关（发图预览框里），开着按文件发、不压缩。
+    var sendOriginal by remember { mutableStateOf(false) }
 
     // 0.2.48：发图前编辑——正在编辑的图（Uri + 解出来的 Bitmap），
     // 编辑器确认后把改好的图存临时文件、替换 photosToSend 里的原 Uri 再发。
@@ -1214,6 +1226,38 @@ fun ChatScreen(
             }
         }
     }
+    // 0.2.70：定时发送——长按发送键选时间后走这里。当前号用 sendTextAwait
+    // 带 sendDate；换号时同样走所选号的仓库（sendTextAwait 同款参数）。
+    // 定时消息不进 onNewMessage 补位（服务端还没发出来，塞进列表会错位），
+    // 成功只清输入框 + Toast，失败 Toast。
+    val sendScheduled: (Int) -> Unit = { sendDateSec ->
+        val body = input.trim()
+        if (body.isNotEmpty()) {
+            val asId = sendAsAccountId
+            val replyId = replyingTo?.id ?: 0L
+            scope.launch {
+                val sent = if (asId != null && asId != currentAccountId) {
+                    sendAsRepos[asId]?.sendTextAwait(
+                        chatId, body, replyToMessageId = replyId, sendDate = sendDateSec,
+                    )
+                } else {
+                    repository.sendTextAwait(
+                        chatId, body, replyToMessageId = replyId, sendDate = sendDateSec,
+                    )
+                }
+                if (sent != null) {
+                    input = ""
+                    replyingTo = null
+                    sendAsAccountId = null
+                    repository.saveDraft(chatId, "")
+                    Toast.makeText(context, text.scheduledDone, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, text.sendFailed, Toast.LENGTH_SHORT).show()
+                    CrashLogger.log("ScheduleSend failed chat=$chatId date=$sendDateSec")
+                }
+            }
+        }
+    }
     // 0.2.7：静音开关（⋮ 菜单与频道底栏共用）：先改界面态，再写服务端，失败回滚。
     // 显式标 () -> Unit：lambda 末尾是 scope.launch（返回 Job），不标类型会变成 () -> Job，
     // 传给 onClick: () -> Unit / TextButton 时类型对不上。
@@ -1419,6 +1463,17 @@ fun ChatScreen(
                             },
                             leadingIcon = {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                            },
+                        )
+                        // 0.2.70：已定时消息——看本聊天已定时未发的消息，可取消。
+                        DropdownMenuItem(
+                            text = { Text(text.scheduledList) },
+                            onClick = {
+                                showOverflowMenu = false
+                                showScheduledList = true
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Schedule, contentDescription = null)
                             },
                         )
                         if (isChannel || isGroup) {
@@ -1909,7 +1964,11 @@ fun ChatScreen(
                             modifier = Modifier.size(48.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary)
-                                .clickable { send() },
+                                // 0.2.70：长按发送键打开定时发送（点按仍是直接发）。
+                                .combinedClickable(
+                                    onClick = { send() },
+                                    onLongClick = { showScheduleDialog = true },
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -2261,6 +2320,9 @@ fun ChatScreen(
                                             voicePlaying = voicePlayer.isPlaying(message.id),
                                             voicePositionSec = if (voicePlayer.isPlaying(message.id)) voicePlayer.positionSec else 0,
                                             onVoicePlayToggle = { toggleVoicePlay(message) },
+                                            // 0.2.70：语音倍速——倍速态与切换回调由父级传下来。
+                                            voiceSpeed = voicePlayer.speed,
+                                            onVoiceSpeedCycle = { voicePlayer.cycleSpeed() },
                                             // 0.2.48：单张图的长按回调（图上点按吃手势，不传就没菜单）。
                                             onLongPressMessage = { longPressMessage = it },
                                         )
@@ -2307,6 +2369,9 @@ fun ChatScreen(
                                             voicePlaying = voicePlayer.isPlaying(message.id),
                                             voicePositionSec = if (voicePlayer.isPlaying(message.id)) voicePlayer.positionSec else 0,
                                             onVoicePlayToggle = { toggleVoicePlay(message) },
+                                            // 0.2.70：语音倍速——倍速态与切换回调由父级传下来。
+                                            voiceSpeed = voicePlayer.speed,
+                                            onVoiceSpeedCycle = { voicePlayer.cycleSpeed() },
                                             // 0.2.48：单张图的长按回调（图上点按吃手势，不传就没菜单）。
                                             onLongPressMessage = { longPressMessage = it },
                                         )
@@ -2350,6 +2415,9 @@ fun ChatScreen(
                                 voicePlaying = voicePlayer.isPlaying(message.id),
                                 voicePositionSec = if (voicePlayer.isPlaying(message.id)) voicePlayer.positionSec else 0,
                                 onVoicePlayToggle = { toggleVoicePlay(message) },
+                                // 0.2.70：语音倍速——倍速态与切换回调由父级传下来。
+                                voiceSpeed = voicePlayer.speed,
+                                onVoiceSpeedCycle = { voicePlayer.cycleSpeed() },
                                 // 0.2.48：单张图的长按回调（图上点按吃手势，不传就没菜单）。
                                 onLongPressMessage = { longPressMessage = it },
                             )
@@ -2842,6 +2910,8 @@ fun ChatScreen(
             uris = pendingPhotos,
             caption = photoCaption,
             onCaptionChange = { photoCaption = it },
+            sendOriginal = sendOriginal,
+            onSendOriginalChange = { sendOriginal = it },
             onRemoveUri = { uri ->
                 photosToSend = photosToSend.filter { it != uri }
                 if (photosToSend.isEmpty()) photoCaption = ""
@@ -2850,7 +2920,14 @@ fun ChatScreen(
             onSend = {
                 sendingPhoto = true
                 scope.launch {
-                    val ok = if (pendingPhotos.size == 1) {
+                    // 0.2.70：原图开关开着按文件发、不压缩；关着走老路（相册/单张）。
+                    val ok = if (sendOriginal) {
+                        if (pendingPhotos.size == 1) {
+                            mediaRepository.sendPhotoOriginal(chatId, pendingPhotos[0], photoCaption.trim(), context)
+                        } else {
+                            mediaRepository.sendPhotoAlbumOriginal(chatId, pendingPhotos, photoCaption.trim(), context)
+                        }
+                    } else if (pendingPhotos.size == 1) {
                         mediaRepository.sendPhoto(chatId, pendingPhotos[0], photoCaption.trim(), context)
                     } else {
                         mediaRepository.sendPhotoAlbum(chatId, pendingPhotos, photoCaption.trim(), context)
@@ -2859,6 +2936,7 @@ fun ChatScreen(
                     if (ok) {
                         photosToSend = emptyList()
                         photoCaption = ""
+                        sendOriginal = false
                     } else {
                         Toast.makeText(context, text.sendFailed, Toast.LENGTH_SHORT).show()
                     }
@@ -2867,12 +2945,34 @@ fun ChatScreen(
             onDismiss = {
                 photosToSend = emptyList()
                 photoCaption = ""
+                sendOriginal = false
             },
             // 0.2.48：发图前编辑入口（单张/多张都能逐张编辑）。
             onEditUri = openPhotoEditor,
             liquidGlass = liquidGlass,
             isDark = isDark,
             text = text,
+        )
+    }
+
+    // 0.2.70：定时发送对话框（长按发送键打开）。
+    if (showScheduleDialog) {
+        ScheduleSendDialog(
+            text = text,
+            onDismiss = { showScheduleDialog = false },
+            onConfirm = { epochSec ->
+                showScheduleDialog = false
+                sendScheduled(epochSec)
+            },
+        )
+    }
+    // 0.2.70：已定时消息列表（⋮ 菜单打开）。
+    if (showScheduledList) {
+        ScheduledMessagesDialog(
+            repository = repository,
+            chatId = chatId,
+            text = text,
+            onDismiss = { showScheduledList = false },
         )
     }
 
@@ -3711,6 +3811,10 @@ private fun MessageBubble(
     voicePlaying: Boolean = false,
     voicePositionSec: Int = 0,
     onVoicePlayToggle: (() -> Unit)? = null,
+    // 0.2.70：语音倍速——倍速态由父级 ChatScreen 传下来（VoicePlayer 的 speed），
+    // 点倍速 chip 的切换也由父级回调做；讨论串里的气泡用默认值（不播、不显示倍速）。
+    voiceSpeed: Float = 1f,
+    onVoiceSpeedCycle: (() -> Unit)? = null,
     // 0.2.48：长按回调——传给单张图的 PhotoMessageContent（图里的点按全屏
     // 会吃掉外层气泡的长按，不传进去图上就长按不出菜单）。主列表三处传，
     // 讨论串里不传（默认 null，那里没有菜单态，不回退）。
@@ -3891,6 +3995,8 @@ private fun MessageBubble(
                             playing = voicePlaying,
                             positionSec = voicePositionSec,
                             onPlayToggle = onVoicePlayToggle,
+                            speed = voiceSpeed,
+                            onSpeedCycle = onVoiceSpeedCycle,
                         )
                         // 0.2.40：语音转文字——转出的文字显示在气泡下方，点一下复制；
                         // 转的过程中显示“转文字中…”。文字与状态由父级传参进来。
@@ -4314,6 +4420,9 @@ private fun PhotoCaptionDialog(
     onDismiss: () -> Unit,
     // 0.2.48：发图前编辑入口（单张/多张都能逐张编辑），不传就不显示编辑按钮。
     onEditUri: ((Uri) -> Unit)? = null,
+    // 0.2.70：原图开关（发图预览框里），开着按文件发、不压缩。
+    sendOriginal: Boolean = false,
+    onSendOriginalChange: ((Boolean) -> Unit)? = null,
     text: AppText,
     // 0.2.61：Liquid Glass 全面开铺——调用方传开关与深色判断（默认关 = 原样）。
     liquidGlass: Boolean = false,
@@ -4448,10 +4557,183 @@ private fun PhotoCaptionDialog(
                     maxLines = 4,
                     enabled = !sending,
                 )
+                // 0.2.70：原图开关——开着按文件发、不压缩。
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text.originalPhoto, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text.originalPhotoHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = sendOriginal,
+                        onCheckedChange = { onSendOriginalChange?.invoke(it) },
+                        enabled = !sending,
+                    )
+                }
             }
         },
     )
 }
+
+/**
+ * 定时发送对话框（0.2.70）：长按发送键打开。两步：先选日期（DatePickerDialog），
+ * 再选时间（TimePicker）；确认时把本地时间转成 Unix 秒回给调用方。
+ * 过去的时间不让确认（服务端会拒，提前 Toast）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScheduleSendDialog(
+    text: AppText,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    var step by remember { mutableStateOf(0) } // 0 日期，1 时间
+    val nowCal = remember { Calendar.getInstance() }
+    val dateState = rememberDatePickerState(
+        initialSelectedDateMillis = nowCal.timeInMillis,
+    )
+    val timeState = rememberTimePickerState(
+        initialHour = (nowCal.get(Calendar.HOUR_OF_DAY) + 1) % 24,
+        initialMinute = nowCal.get(Calendar.MINUTE),
+        is24Hour = true,
+    )
+    if (step == 0) {
+        DatePickerDialog(
+            onDismissRequest = onDismiss,
+            confirmButton = {
+                TextButton(onClick = { step = 1 }) { Text(text.scheduleNext) }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text(text.cancel) }
+            },
+        ) {
+            DatePicker(state = dateState)
+        }
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(text.scheduleTime) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    TimePicker(state = timeState)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val dateMillis = dateState.selectedDateMillis ?: return@TextButton
+                    val cal = Calendar.getInstance().apply {
+                        timeInMillis = dateMillis
+                        set(Calendar.HOUR_OF_DAY, timeState.hour)
+                        set(Calendar.MINUTE, timeState.minute)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    val epochSec = (cal.timeInMillis / 1000).toInt()
+                    if (epochSec <= System.currentTimeMillis() / 1000 + 30) {
+                        Toast.makeText(context, text.scheduledPast, Toast.LENGTH_SHORT).show()
+                    } else {
+                        onConfirm(epochSec)
+                    }
+                }) {
+                    Text(text.scheduleSend)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text(text.cancel) }
+            },
+        )
+    }
+}
+
+/**
+ * 已定时消息列表（0.2.70）：⋮ 菜单打开，拉 GetChatScheduledMessages；
+ * 每条显示内容预览 + 定时时间，可逐条取消（DeleteMessages revoke=true）。
+ */
+@Composable
+private fun ScheduledMessagesDialog(
+    repository: ChatRepository,
+    chatId: Long,
+    text: AppText,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf<List<ChatRepository.ScheduledMessage>?>(null) }
+    var cancellingId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(chatId) {
+        items = repository.getScheduledMessages(chatId)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text.scheduledList) },
+        text = {
+            val list = items
+            when {
+                list == null -> {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                list.isEmpty() -> Text(text.scheduledEmpty)
+                else -> Column {
+                    list.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = formatScheduledTime(item.sendDate),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    cancellingId = item.id
+                                    scope.launch {
+                                        repository.deleteScheduledMessage(chatId, item.id)
+                                        cancellingId = null
+                                        items = repository.getScheduledMessages(chatId)
+                                    }
+                                },
+                                enabled = cancellingId != item.id,
+                            ) {
+                                Text(text.scheduledCancel)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(text.cancel) }
+        },
+    )
+}
+
+/** 已定时消息的时间文案（0.2.70）："12-10 18:30"。 */
+private fun formatScheduledTime(epochSec: Int): String =
+    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(epochSec * 1000L))
 
 /** 图片还没解出来时的占位块（160dp 高 + 回形针图标）。 */
 @Composable
@@ -4508,6 +4790,10 @@ private fun MediaCaption(
 }
 
 /** 秒数 → m:ss（视频/语音时长用）。 */
+/** 倍速 chip 文案（0.2.70）：1 → "1x"，1.5 → "1.5x"，2 → "2x"。 */
+private fun speedLabel(speed: Float): String =
+    if (speed == speed.toInt().toFloat()) "${speed.toInt()}x" else "${speed}x"
+
 private fun formatDuration(seconds: Int): String {
     if (seconds <= 0) return "0:00"
     return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
@@ -4557,6 +4843,9 @@ private fun VideoLikeMessageContent(
     }
     var downloading by remember { mutableStateOf(false) }
     var downloaded by remember { mutableStateOf(false) }
+    // 0.2.70：应用内视频播放——下完不直接调系统播放器，改开应用内播放器
+    //（带倍速）；播放器里的“用其他应用打开”仍走老路。
+    var playingVideo by remember { mutableStateOf<File?>(null) }
 
     LaunchedEffect(thumbFileId) {
         if (thumbFileId != 0 && repository != null) {
@@ -4585,9 +4874,8 @@ private fun VideoLikeMessageContent(
                     }
                     downloaded = true
                     if (streamEnabled) {
-                        if (!openMediaFile(context, file, mimeType)) {
-                            Toast.makeText(context, "没有能打开这个文件的应用", Toast.LENGTH_SHORT).show()
-                        }
+                        // 0.2.70：开应用内播放器（带倍速）。
+                        playingVideo = file
                     } else {
                         Toast.makeText(context, "$label 已下载到本地", Toast.LENGTH_SHORT).show()
                     }
@@ -4658,6 +4946,20 @@ private fun VideoLikeMessageContent(
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
         }
+    }
+    // 0.2.70：应用内视频播放器（带倍速 + 进度条 + 用其他应用打开）。
+    val videoFile = playingVideo
+    if (videoFile != null) {
+        VideoPlayerDialog(
+            file = videoFile,
+            onDismiss = { playingVideo = null },
+            onOpenExternal = {
+                playingVideo = null
+                if (!openMediaFile(context, videoFile, mimeType)) {
+                    Toast.makeText(context, "没有能打开这个文件的应用", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
     }
 }
 
@@ -4964,6 +5266,9 @@ private fun VoiceMessageContent(
     playing: Boolean = false,
     positionSec: Int = 0,
     onPlayToggle: (() -> Unit)? = null,
+    // 0.2.70：语音倍速——倍速值与切换回调由父级传；不传就不显示倍速 chip。
+    speed: Float = 1f,
+    onSpeedCycle: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth()
@@ -5004,6 +5309,25 @@ private fun VoiceMessageContent(
             style = ChatBodyStyle,
             color = color,
         )
+        // 0.2.70：倍速 chip——点按 1x → 1.5x → 2x 循环；内层 clickable
+        // 吃掉点按，不触发外层 Row 的播放/暂停切换。
+        if (onSpeedCycle != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(color.copy(alpha = 0.15f))
+                    .clickable { onSpeedCycle() }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = speedLabel(speed),
+                    style = ChatTimeStyle,
+                    color = color,
+                )
+            }
+        }
     }
 }
 

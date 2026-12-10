@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.os.SystemClock
 import android.util.Log
 import com.chan.telepilot.data.SettingsStore
@@ -141,6 +143,118 @@ class MediaRepository(
         }
         if (!ok) dest.delete()
         return ok
+    }
+
+    /** 通用：一个 InputMessageContent 走 SendMessage 发出，等回包（30 秒上限）。 */
+    private suspend fun sendContentAwait(chatId: Long, content: TdApi.InputMessageContent): Boolean {
+        val request = TdApi.SendMessage()
+        request.chatId = chatId
+        request.topicId = null
+        request.replyTo = null
+        request.options = TdApi.MessageSendOptions()
+        request.replyMarkup = null
+        request.inputMessageContent = content
+        return try {
+            withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    try {
+                        client.send(request) { result ->
+                            if (cont.isActive) cont.resume(result !is TdApi.Error)
+                        }
+                    } catch (t: Throwable) {
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+            } ?: false
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 选图 Uri → 拷到应用 files 目录，保留原文件名与扩展名（原图发送用；
+     * 扩展名拿不到时按 MIME 猜，猜不到回落 .jpg）。拿不到名字返回 null。
+     */
+    private fun copyUriToFilePreservingName(uri: Uri, context: Context, prefix: String): File? {
+        var displayName: String? = null
+        try {
+            context.contentResolver.query(
+                uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) displayName = cursor.getString(0)
+            }
+        } catch (_: Exception) {
+        }
+        val rawExt = displayName?.substringAfterLast('.', "")?.takeIf {
+            it.isNotEmpty() && it.length <= 5 && '/' !in it
+        }
+        val mimeExt = rawExt ?: try {
+            MimeTypeMap.getSingleton().getExtensionFromMimeType(context.contentResolver.getType(uri))
+        } catch (_: Exception) {
+            null
+        }
+        val safeExt = (mimeExt ?: "jpg").replace(Regex("[^A-Za-z0-9]"), "").ifEmpty { "jpg" }
+        val base = displayName?.substringBeforeLast('.')
+            ?.replace(Regex("[^A-Za-z0-9_\-\u4e00-\u9fa5]"), "_")
+            ?.takeIf { it.isNotEmpty() } ?: prefix
+        val dest = File(
+            context.filesDir,
+            "${prefix}_${base}_${System.currentTimeMillis()}_${(0..9999).random()}.$safeExt",
+        )
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            } ?: run {
+                dest.delete()
+                return null
+            }
+        } catch (e: Exception) {
+            dest.delete()
+            return null
+        }
+        return dest
+    }
+
+    /**
+     * 原图发送（0.2.70）：不走 InputMessagePhoto（服务端会压缩），走
+     * InputMessageDocument + InputDocument(InputFileLocal) 按文件发，服务端
+     * 不压缩。javap 核过 1.8.71：InputDocument(inputFile, thumbnail,
+     * disableContentTypeDetection)。发送失败时删掉刚拷过去的临时文件。
+     */
+    suspend fun sendPhotoOriginal(chatId: Long, uri: Uri, caption: String, context: Context): Boolean {
+        val dest = copyUriToFilePreservingName(uri, context, "orig") ?: return false
+        val inputFile = TdApi.InputFileLocal()
+        inputFile.path = dest.absolutePath
+        val captionText = TdApi.FormattedText()
+        captionText.text = caption
+        captionText.entities = arrayOf<TdApi.TextEntity>()
+        val content = TdApi.InputMessageDocument().apply {
+            document = TdApi.InputDocument().apply {
+                document = inputFile
+                thumbnail = null
+                disableContentTypeDetection = false
+            }
+            this.caption = captionText
+        }
+        val ok = sendContentAwait(chatId, content)
+        if (!ok) dest.delete()
+        return ok
+    }
+
+    /** 多图原图发送（0.2.70）：文件不拼相册，一张一张按文件发，配文只放第一张上。 */
+    suspend fun sendPhotoAlbumOriginal(
+        chatId: Long,
+        uris: List<Uri>,
+        caption: String,
+        context: Context,
+    ): Boolean {
+        if (uris.isEmpty()) return false
+        var allOk = true
+        uris.forEachIndexed { index, uri ->
+            val ok = sendPhotoOriginal(chatId, uri, if (index == 0) caption else "", context)
+            if (!ok) allOk = false
+        }
+        return allOk
     }
 
     /**

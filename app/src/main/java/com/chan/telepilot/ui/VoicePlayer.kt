@@ -1,6 +1,7 @@
 package com.chan.telepilot.ui
 
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,28 @@ class VoicePlayer {
 
     var playingId by mutableStateOf<Long?>(null)
         private set
+
+    /** 倍速（0.2.70）：1x → 1.5x → 2x 循环，MediaPlayer.setPlaybackParams。 */
+    var speed by mutableStateOf(1f)
+        private set
+
+    fun cycleSpeed() {
+        speed = when (speed) {
+            1f -> 1.5f
+            1.5f -> 2f
+            else -> 1f
+        }
+        applySpeed()
+    }
+
+    private fun applySpeed() {
+        val mp = mediaPlayer ?: return
+        try {
+            mp.playbackParams = PlaybackParams().setSpeed(speed)
+        } catch (e: Exception) {
+            Log.w("VoicePlayer", "setPlaybackParams failed", e)
+        }
+    }
     var positionSec by mutableStateOf(0)
         private set
 
@@ -43,6 +66,7 @@ class VoicePlayer {
         pausedId = null
         playingId = id
         startPositionJob(scope)
+        applySpeed()
         try {
             mp.start()
         } catch (e: Exception) {
@@ -77,6 +101,7 @@ class VoicePlayer {
         mediaPlayer = mp
         pausedId = null
         playingId = messageId
+        applySpeed()
         positionSec = 0
         startPositionJob(scope)
         try {
