@@ -7517,10 +7517,10 @@ private fun ChatSearchScreen(
                                     // 否则整行是空的）；语音/视频/文件同理。
                                     text = message.text.ifBlank {
                                         when {
-                                            message.photoFileId != 0L -> "[图片]"
-                                            message.videoFileId != 0L -> "[视频]"
-                                            message.documentFileId != 0L -> "[文件]"
-                                            message.voiceFileId != 0L -> "[语音]"
+                                            message.photoFileId != 0 -> "[图片]"
+                                            message.videoFileId != 0 -> "[视频]"
+                                            message.documentFileId != 0 -> "[文件]"
+                                            message.voiceFileId != 0 -> "[语音]"
                                             else -> "[消息]"
                                         }
                                     },
