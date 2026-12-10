@@ -121,6 +121,10 @@ class SettingsStore(context: Context) {
     private val _showUnreadBadge = booleanFlow("show_unread_badge", true)
     val showUnreadBadge: StateFlow<Boolean> = _showUnreadBadge.asStateFlow()
     fun setShowUnreadBadge(value: Boolean) = putBoolean("show_unread_badge", value, _showUnreadBadge)
+    // 0.2.74：主页只看未读——开着只显示有未读消息的对话（ChatListScreen 过滤用），默认关。
+    private val _unreadOnly = booleanFlow("home_unread_only", false)
+    val unreadOnly: StateFlow<Boolean> = _unreadOnly.asStateFlow()
+    fun setUnreadOnly(value: Boolean) = putBoolean("home_unread_only", value, _unreadOnly)
 
     // ---- 0.2.5 第二批：动画 / 省电 / 语言 ----
 

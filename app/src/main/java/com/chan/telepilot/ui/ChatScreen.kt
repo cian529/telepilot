@@ -1,12 +1,19 @@
 package com.chan.telepilot.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
+import android.provider.ContactsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.WebView
@@ -32,6 +39,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -66,12 +75,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Comment
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
@@ -80,11 +92,14 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -95,6 +110,7 @@ import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -177,7 +193,10 @@ import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
+import com.chan.telepilot.data.ContactData
 import com.chan.telepilot.data.LinkPreviewData
+import com.chan.telepilot.data.LocationData
+import com.chan.telepilot.data.PollData
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
@@ -217,8 +236,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 /**
  * 对话页（0.2.2，Turrit 干净感）。
@@ -514,6 +535,107 @@ fun ChatScreen(
             fileToSend = uri
             fileCaption = ""
         }
+    }
+
+    // 0.2.74：发起投票——问题 + 选项（2~10 个）+ 匿名/多选两个开关，弹窗里填完发送。
+    var showPollDialog by remember { mutableStateOf(false) }
+    var pollQuestion by remember { mutableStateOf("") }
+    var pollOptions by remember { mutableStateOf(listOf("", "")) }
+    var pollAnonymous by remember { mutableStateOf(true) }
+    var pollMultiple by remember { mutableStateOf(false) }
+    var sendingPoll by remember { mutableStateOf(false) }
+
+    // 0.2.74：发送位置——定位权限（精细/粗略任一即可）+ 取当前位置。
+    // 权限在 Manifest 里已声明，运行时在这里申请；没权限就不发，Toast 说明。
+    var locating by remember { mutableStateOf(false) }
+    val sendCurrentLocation: () -> Unit = {
+        if (!locating) {
+            locating = true
+            scope.launch {
+                val loc = fetchCurrentLocation(context)
+                locating = false
+                if (loc == null) {
+                    Toast.makeText(context, text.locationFailed, Toast.LENGTH_SHORT).show()
+                } else {
+                    val ok = repository.sendLocationAwait(
+                        chatId,
+                        loc.latitude,
+                        loc.longitude,
+                        loc.accuracy.toDouble(),
+                    )
+                    Toast.makeText(
+                        context,
+                        if (ok) text.locationSent else text.locationSendFailed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants.values.any { it }) {
+            sendCurrentLocation()
+        } else {
+            Toast.makeText(context, text.locationFailed, Toast.LENGTH_SHORT).show()
+        }
+    }
+    val requestLocationAndSend: () -> Unit = {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (fineGranted || coarseGranted) {
+            sendCurrentLocation()
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
+            )
+        }
+    }
+
+    // 0.2.74：分享联系人——系统联系人选择器（ACTION_PICK），选完读名片发过去。
+    // 选择器会给返回的 Uri 临时授权，读那一条不需要再单独申请 READ_CONTACTS。
+    val contactPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uri = result.data?.data
+        if (uri == null) {
+            Toast.makeText(context, text.contactNoSelection, Toast.LENGTH_SHORT).show()
+        } else {
+            scope.launch(Dispatchers.IO) {
+                val picked = readPickedContact(context, uri)
+                withContext(Dispatchers.Main) {
+                    if (picked == null) {
+                        Toast.makeText(context, text.contactNoSelection, Toast.LENGTH_SHORT).show()
+                    } else if (picked.phone.isBlank()) {
+                        Toast.makeText(context, text.contactNoPhone, Toast.LENGTH_SHORT).show()
+                    } else {
+                        val ok = repository.sendContactAwait(
+                            chatId, picked.phone, picked.firstName, picked.lastName,
+                        )
+                        if (!ok) {
+                            Toast.makeText(context, text.contactSendFailed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 0.2.74：机器人命令菜单——进对话拉一次该聊天机器人可用命令（GetCommands，
+    // 私聊机器人返回该机器人命令，群组返回适用该群的命令；空了输入 / 时不弹菜单）。
+    var botCommands by remember(chatId) {
+        mutableStateOf<List<ChatRepository.BotCommandData>>(emptyList())
+    }
+    LaunchedEffect(chatId) {
+        botCommands = repository.getBotCommands(chatId)
     }
 
     // 0.2.41：加群——打开对话时查自己是不是成员（GetChatMember + actionBar），
@@ -1802,6 +1924,58 @@ fun ChatScreen(
                     }
                     }
                 }
+                // 0.2.74：机器人命令菜单——输入框以 / 开头时，在输入框上方列出该聊天
+                // 机器人可用命令（按已输前缀过滤）；点一下直接发出去（带换号发也走
+                // 同一条 send，行为与手动输完点发送一致）。输了空格（开始写参数）
+                // 就收起来，不挡输入。
+                if (botCommands.isNotEmpty() && input.startsWith("/") && !input.contains(" ")) {
+                    val prefix = input.drop(1)
+                    val matched = botCommands.filter {
+                        it.command.startsWith(prefix, ignoreCase = true)
+                    }
+                    if (matched.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 4.dp)
+                                .heightIn(max = 216.dp)
+                                .verticalScroll(rememberScrollState())
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    RoundedCornerShape(16.dp),
+                                )
+                                .padding(vertical = 4.dp),
+                        ) {
+                            matched.forEach { cmd ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clickable {
+                                            input = "/${cmd.command}"
+                                            send()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "/${cmd.command}",
+                                        style = ChatBodyStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    if (cmd.description.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = cmd.description,
+                                            style = ChatBodyStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
@@ -2003,6 +2177,46 @@ fun ChatScreen(
                             },
                             leadingIcon = {
                                 Icon(Icons.Default.AttachFile, contentDescription = null)
+                            },
+                        )
+                        // 0.2.74：附件菜单加三项——投票（弹窗填问题+选项）、位置（取当前位置发出去）、联系人（系统选择器选名片）。
+                        DropdownMenuItem(
+                            text = { Text(text.attachPoll) },
+                            onClick = {
+                                showAttachMenu = false
+                                pollQuestion = ""
+                                pollOptions = listOf("", "")
+                                pollAnonymous = true
+                                pollMultiple = false
+                                showPollDialog = true
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Poll, contentDescription = null)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (locating) text.locationSending else text.attachLocation) },
+                            onClick = {
+                                showAttachMenu = false
+                                requestLocationAndSend()
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.LocationOn, contentDescription = null)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(text.attachContact) },
+                            onClick = {
+                                showAttachMenu = false
+                                contactPicker.launch(
+                                    Intent(
+                                        Intent.ACTION_PICK,
+                                        ContactsContract.Contacts.CONTENT_URI,
+                                    ),
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Person, contentDescription = null)
                             },
                         )
                     }
@@ -3051,6 +3265,45 @@ fun ChatScreen(
             chatId = chatId,
             text = text,
             onDismiss = { showScheduledList = false },
+        )
+    }
+    // 0.2.74：发起投票弹窗（附件菜单“投票”打开；问题 + 2~10 个选项 + 匿名/多选开关）。
+    if (showPollDialog) {
+        PollCreateDialog(
+            text = text,
+            question = pollQuestion,
+            onQuestionChange = { pollQuestion = it },
+            options = pollOptions,
+            onOptionsChange = { pollOptions = it },
+            isAnonymous = pollAnonymous,
+            onAnonymousChange = { pollAnonymous = it },
+            allowsMultiple = pollMultiple,
+            onMultipleChange = { pollMultiple = it },
+            sending = sendingPoll,
+            onDismiss = { if (!sendingPoll) showPollDialog = false },
+            onConfirm = {
+                val q = pollQuestion.trim()
+                val opts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }
+                if (q.isEmpty()) {
+                    Toast.makeText(context, text.pollNeedQuestion, Toast.LENGTH_SHORT).show()
+                } else if (opts.size < 2) {
+                    Toast.makeText(context, text.pollNeedOptions, Toast.LENGTH_SHORT).show()
+                } else {
+                    sendingPoll = true
+                    scope.launch {
+                        val ok = repository.sendPollAwait(
+                            chatId, q, opts, pollAnonymous, pollMultiple,
+                        )
+                        sendingPoll = false
+                        if (ok) {
+                            showPollDialog = false
+                            NotificationHelper.playSendSound(context, settings)
+                        } else {
+                            Toast.makeText(context, text.pollSendFailed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
         )
     }
 
@@ -4109,6 +4362,45 @@ private fun MessageBubble(
                             text = text,
                         )
                         MediaCaption(message = message, own = own, isDark = isDark, bodyStyle = bodyStyle)
+                        BubbleTimestampRow(
+                            message = message,
+                            own = own,
+                            isRead = isRead,
+                            color = bubbleSecondary,
+                        )
+                    } else if (message.poll != null) {
+                        // 0.2.74：投票消息——问题 + 选项 + 票数，点选投票；结果变化
+                        // 经 UpdateMessageContent 推回来（见 onMessageContentChanged）。
+                        PollMessageContent(
+                            message = message,
+                            repository = repository,
+                            text = text,
+                            bubbleSecondary = bubbleSecondary,
+                            bodyStyle = bodyStyle,
+                        )
+                        BubbleTimestampRow(
+                            message = message,
+                            own = own,
+                            isRead = isRead,
+                            color = bubbleSecondary,
+                        )
+                    } else if (message.location != null) {
+                        // 0.2.74：位置消息——经纬度 + 在地图中打开（系统地图应用）。
+                        LocationMessageContent(
+                            message = message,
+                            text = text,
+                        )
+                        BubbleTimestampRow(
+                            message = message,
+                            own = own,
+                            isRead = isRead,
+                            color = bubbleSecondary,
+                        )
+                    } else if (message.contact != null) {
+                        // 0.2.74：联系人名片——姓名 + 电话，点按拨号。
+                        ContactMessageContent(
+                            message = message,
+                        )
                         BubbleTimestampRow(
                             message = message,
                             own = own,
@@ -5231,6 +5523,457 @@ private fun formatFileSize(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024) return "%.1f MB".format(mb)
     return "%.1f GB".format(mb / 1024.0)
+}
+
+/**
+ * 投票消息（0.2.74）：问题 + 选项 + 票数。
+ * - 单选点一下即投；已选的再点一次：允许重投就撤回，不允许就忽略。
+ * - 多选先点选、再点底部“投票”提交；没选时按钮不可点。
+ * - 结果条只在能看结果时显示（canSeeResults / 已结束 / 自己已投）；没投过
+ *   的匿名投票服务端可能不让看，只显示选项、不显示票数。
+ * - 投完靠 UpdateMessageContent 推回来的新 Poll 刷新（见
+ *   onMessageContentChanged）；这里也先乐观更新已选态，点下去立刻有反馈。
+ */
+@Composable
+private fun PollMessageContent(
+    message: ChatMessage,
+    repository: ChatRepository?,
+    text: AppText,
+    bubbleSecondary: Color,
+    bodyStyle: TextStyle,
+) {
+    val poll = message.poll ?: return
+    val scope = rememberCoroutineScope()
+    var voting by remember(message.id) { mutableStateOf(false) }
+    var selectedIds by remember(message.id, poll) {
+        mutableStateOf(poll.options.filter { it.isChosen }.map { it.id }.toSet())
+    }
+    // 选项 id 转 SetPollAnswer 要的 IntArray（javap：PollOption.id 是 String，
+    // SetPollAnswer 要 IntArray；id 一般是 "0"/"1" 这种数字串，转不出就按下标兜底）。
+    fun toIntIds(ids: Set<String>): IntArray =
+        ids.map { id ->
+            id.toIntOrNull()
+                ?: poll.options.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+                ?: -1
+        }.filter { it >= 0 }.toIntArray()
+
+    fun submit(ids: Set<String>) {
+        val repo = repository ?: return
+        if (voting) return
+        voting = true
+        scope.launch {
+            val ok = repo.setPollAnswerAwait(message.chatId, message.id, toIntIds(ids))
+            voting = false
+            if (ok) selectedIds = ids
+        }
+    }
+    val showResults = poll.canSeeResults || poll.isClosed || selectedIds.isNotEmpty()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = poll.question.ifEmpty { text.attachPoll },
+            style = bodyStyle,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        poll.options.forEach { opt ->
+            val chosen = opt.id in selectedIds
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !poll.isClosed && repository != null && !voting) {
+                        if (poll.allowsMultipleAnswers) {
+                            selectedIds = if (chosen) selectedIds - opt.id else selectedIds + opt.id
+                        } else if (chosen) {
+                            if (poll.allowsRevoting) submit(emptySet())
+                        } else {
+                            submit(setOf(opt.id))
+                        }
+                    }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 选中态圆点（多选画方框感的勾选圆、单选画实心圆；未选画空心圆）。
+                Box(
+                    modifier = Modifier.size(20.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (chosen) MaterialTheme.colorScheme.primary
+                            else Color.Transparent,
+                        )
+                        .border(
+                            2.dp,
+                            if (chosen) MaterialTheme.colorScheme.primary
+                            else bubbleSecondary,
+                            CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (chosen) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = opt.text,
+                        style = bodyStyle,
+                    )
+                    if (showResults) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        // 票数条（不用 LinearProgressIndicator 的 progress 入参，
+                        // material3 各版本签名不一；手动两层 Box 画，更稳）。
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth((opt.votePercentage / 100f).coerceIn(0f, 1f))
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = text.pollVotes.format(opt.voterCount) +
+                                " · ${opt.votePercentage}%",
+                            style = ChatTimeStyle,
+                            color = bubbleSecondary,
+                        )
+                    }
+                }
+            }
+        }
+        if (poll.allowsMultipleAnswers && !poll.isClosed && repository != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Button(
+                onClick = { submit(selectedIds) },
+                enabled = selectedIds.isNotEmpty() && !voting,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (voting) text.sending else text.pollVote)
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = buildString {
+                append(text.pollVotes.format(poll.totalVoterCount))
+                if (poll.isAnonymous) append(" · 匿名")
+                if (poll.allowsMultipleAnswers) append(" · 多选")
+                if (poll.isQuiz) append(" · ${text.pollQuiz}")
+                if (poll.isClosed) append(" · ${text.pollClosed}")
+            },
+            style = ChatTimeStyle,
+            color = bubbleSecondary,
+        )
+    }
+}
+
+/** 位置消息（0.2.74）：图钉 + 经纬度 + “在地图中打开”（geo: 唤起系统地图应用；没有地图应用就 Toast，不静默失败）。 */
+@Composable
+private fun LocationMessageContent(
+    message: ChatMessage,
+    text: AppText,
+) {
+    val loc = message.location ?: return
+    val context = LocalContext.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.LocationOn,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(36.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = text.attachLocation,
+                    style = ChatBodyStyle,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "%.6f, %.6f".format(loc.latitude, loc.longitude),
+                    style = ChatTimeStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        TextButton(
+            onClick = {
+                val uri = Uri.parse("geo:${loc.latitude},${loc.longitude}?q=${loc.latitude},${loc.longitude}")
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                } catch (e: ActivityNotFoundException) {
+                    Toast.makeText(context, text.locationNoMapApp, Toast.LENGTH_SHORT).show()
+                }
+            },
+        ) {
+            Text(text.locationOpenMap)
+        }
+    }
+}
+
+/** 联系人名片（0.2.74）：首字头像 + 姓名 + 电话，点按拨号（ACTION_DIAL，不用打电话权限）。 */
+@Composable
+private fun ContactMessageContent(
+    message: ChatMessage,
+) {
+    val contact = message.contact ?: return
+    val context = LocalContext.current
+    val name = listOf(contact.firstName, contact.lastName)
+        .filter { it.isNotEmpty() }.joinToString(" ")
+        .ifEmpty { contact.phoneNumber }
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable {
+                if (contact.phoneNumber.isNotBlank()) {
+                    context.startActivity(
+                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phoneNumber}")),
+                    )
+                }
+            }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = name.firstOrNull()?.toString() ?: "?",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = ChatBodyStyle,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = contact.phoneNumber,
+                style = ChatTimeStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            Icons.Default.Person,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * 发起投票弹窗（0.2.74）：问题 + 选项（默认 2 个，最多 10 个，2 个以上可删）
+ * + 匿名投票（默认开）/ 允许多选（默认关）两个开关。校验在调用方做（问题非空、
+ * 至少 2 个非空选项），这里只管填。
+ */
+@Composable
+private fun PollCreateDialog(
+    text: AppText,
+    question: String,
+    onQuestionChange: (String) -> Unit,
+    options: List<String>,
+    onOptionsChange: (List<String>) -> Unit,
+    isAnonymous: Boolean,
+    onAnonymousChange: (Boolean) -> Unit,
+    allowsMultiple: Boolean,
+    onMultipleChange: (Boolean) -> Unit,
+    sending: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text.pollCreate) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = onQuestionChange,
+                    label = { Text(text.pollQuestionHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                options.forEachIndexed { index, opt ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = opt,
+                            onValueChange = { v ->
+                                onOptionsChange(
+                                    options.toMutableList().also { it[index] = v },
+                                )
+                            },
+                            label = { Text(text.pollOptionHint.format(index + 1)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (options.size > 2) {
+                            IconButton(
+                                onClick = {
+                                    onOptionsChange(
+                                        options.toMutableList().also { it.removeAt(index) },
+                                    )
+                                },
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+                if (options.size < 10) {
+                    TextButton(
+                        onClick = { onOptionsChange(options + "") },
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(text.pollAddOption)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = isAnonymous, onCheckedChange = onAnonymousChange)
+                    Text(text.pollAnonymous, style = ChatBodyStyle)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = allowsMultiple, onCheckedChange = onMultipleChange)
+                    Text(text.pollMultiple, style = ChatBodyStyle)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm, enabled = !sending) {
+                Text(if (sending) text.sending else text.pollCreate)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !sending) { Text(text.cancel) }
+        },
+    )
+}
+
+/**
+ * 取当前位置（0.2.74）：先用 5 分钟内的最后一次定位（GPS 优先、网络兜底），
+ * 没有新鲜的就单次请求（GPS + 网络双通道，谁先回用谁），10 秒超时返回 null。
+ * 调用方已确认定位权限；这里仍接 SecurityException（权限中途被收回也不崩）。
+ */
+private suspend fun fetchCurrentLocation(context: Context): Location? {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        ?: return null
+    val freshEnough: (Location?) -> Boolean = { loc ->
+        loc != null && System.currentTimeMillis() - loc.time < 5 * 60 * 1000
+    }
+    val last = try {
+        lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+    } catch (e: SecurityException) {
+        null
+    }
+    if (freshEnough(last)) return last
+    val single = withTimeoutOrNull(10_000) {
+        suspendCancellableCoroutine { cont ->
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    if (cont.isActive) {
+                        cont.resume(location)
+                    }
+                    try {
+                        lm.removeUpdates(this)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            try {
+                lm.requestSingleUpdate(
+                    LocationManager.GPS_PROVIDER, listener, Looper.getMainLooper(),
+                )
+                lm.requestSingleUpdate(
+                    LocationManager.NETWORK_PROVIDER, listener, Looper.getMainLooper(),
+                )
+            } catch (e: SecurityException) {
+                if (cont.isActive) cont.resume(null)
+            } catch (e: Exception) {
+                if (cont.isActive) cont.resume(null)
+            }
+            cont.invokeOnCancellation {
+                try {
+                    lm.removeUpdates(listener)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+    return single ?: last
+}
+
+/** 系统联系人选择器选中的一条（0.2.74）：名字按第一个空格拆姓/名（中文名没空格就全进 firstName）。 */
+private data class PickedContact(
+    val firstName: String,
+    val lastName: String,
+    val phone: String,
+)
+
+/**
+ * 读选择器返回的联系人 Uri（0.2.74）：先取 _ID + DISPLAY_NAME，再按 CONTACT_ID
+ * 取第一个电话号码。读不到 / 没号码返回 null（调用方 Toast），不抛异常。
+ */
+private fun readPickedContact(context: Context, uri: Uri): PickedContact? {
+    val cr = context.contentResolver
+    return try {
+        var contactId = ""
+        var displayName = ""
+        cr.query(
+            uri,
+            arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME),
+            null, null, null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            contactId = cursor.getString(0) ?: ""
+            displayName = cursor.getString(1) ?: ""
+        }
+        if (contactId.isEmpty()) return null
+        var phone = ""
+        cr.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+            "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID}=?",
+            arrayOf(contactId),
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) phone = cursor.getString(0) ?: ""
+        }
+        val parts = displayName.trim().split(" ").filter { it.isNotEmpty() }
+        PickedContact(
+            firstName = parts.firstOrNull() ?: "",
+            lastName = parts.drop(1).joinToString(" "),
+            phone = phone.trim(),
+        )
+    } catch (e: Exception) {
+        CrashLogger.log("PickContact failed: ${e.message}")
+        null
+    }
 }
 
 /**
@@ -6825,8 +7568,10 @@ private fun ChannelInfoScreen(
 /**
  * 0.2.54：频道 / 群组成员列表（GetSupergroupMembers 分页，50 条一页，滑到底自动加载）。
  * 只显示 TDLib 返回的成员；身份按 status 显示创建者 / 管理员 / 订阅者（群组叫“成员”）。
+ * 0.2.74：群管理——有管理权的号（创建者 / 有 canRestrictMembers 的管理员）长按
+ * 成员行弹出管理菜单（踢出 / 禁言 / 解禁）；没权限的号长按没反应，不显示入口。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun SubscribersScreen(
     item: ChatItem,
@@ -6835,6 +7580,8 @@ private fun SubscribersScreen(
     onBack: () -> Unit,
 ) {
     val isChannel = item.type == ChatType.Channel
+    val text = rememberAppText(settings)
+    val context = LocalContext.current
     var members by remember { mutableStateOf<List<SupergroupMember>>(emptyList()) }
     var totalCount by remember { mutableStateOf<Int?>(null) }
     var nextOffset by remember { mutableStateOf(0) }
@@ -6843,6 +7590,47 @@ private fun SubscribersScreen(
     var error by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    // 0.2.74：群管理态——canManage（我能不能管人）与 myUserId 进页查一次；
+    // manageTarget 是长按选中的成员，managing 是正在执行管理操作。
+    var canManage by remember { mutableStateOf(false) }
+    var myUserId by remember { mutableStateOf(0L) }
+    var manageTarget by remember { mutableStateOf<SupergroupMember?>(null) }
+    var managing by remember { mutableStateOf(false) }
+    LaunchedEffect(item.id) {
+        canManage = repository.canRestrictMembers(item.id)
+        myUserId = repository.myId()
+    }
+    fun doManage(action: ChatRepository.MemberAction) {
+        val target = manageTarget ?: return
+        if (managing) return
+        managing = true
+        scope.launch {
+            val ok = repository.setMemberStatus(item.id, target.userId, action)
+            managing = false
+            manageTarget = null
+            Toast.makeText(
+                context,
+                if (ok) text.manageDone else text.manageFailed,
+                Toast.LENGTH_SHORT,
+            ).show()
+            if (ok) {
+                when (action) {
+                    // 踢出后人就不在列表里了，直接去掉这一行。
+                    ChatRepository.MemberAction.Kick ->
+                        members = members.filter { it.userId != target.userId }
+                    // 禁言/解禁就地改态，下次长按菜单跟着变。
+                    ChatRepository.MemberAction.Mute ->
+                        members = members.map {
+                            if (it.userId == target.userId) it.copy(isRestricted = true) else it
+                        }
+                    ChatRepository.MemberAction.Unmute ->
+                        members = members.map {
+                            if (it.userId == target.userId) it.copy(isRestricted = false) else it
+                        }
+                }
+            }
+        }
+    }
     // 0.2.61：Liquid Glass 全面开铺——顶栏变玻璃胶囊，成员行变玻璃行。
     val liquidGlass by settings.liquidGlassEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
@@ -6877,6 +7665,69 @@ private fun SubscribersScreen(
         }
     }
     LaunchedEffect(nearEnd) { if (nearEnd) loadMore() }
+
+    // 0.2.74：群管理弹窗——长按成员行打开。踢出与禁言/解禁是两个并列动作，
+    // 都放正文里（AlertDialog 只有确认/取消两个槽位）；取消走确认按钮。
+    // 创建者与自己进不了菜单（长按条件已拦），这里不再重复判断。
+    val target = manageTarget
+    if (target != null) {
+        val targetName = target.displayName.ifEmpty { "未知用户" }
+        AlertDialog(
+            onDismissRequest = { if (!managing) manageTarget = null },
+            title = { Text(targetName) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val roleText = when (target.role) {
+                        MemberRole.Creator -> "创建者"
+                        MemberRole.Admin -> "管理员"
+                        MemberRole.Member -> if (isChannel) "订阅者" else "成员"
+                    }
+                    Text(
+                        text = roleText +
+                            (target.username?.let { " · @$it" } ?: "") +
+                            if (target.isRestricted) " · 已禁言" else "",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(
+                        onClick = { doManage(ChatRepository.MemberAction.Kick) },
+                        enabled = !managing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text.manageKick,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            doManage(
+                                if (target.isRestricted) ChatRepository.MemberAction.Unmute
+                                else ChatRepository.MemberAction.Mute,
+                            )
+                        },
+                        enabled = !managing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            if (target.isRestricted) text.manageUnmute else text.manageMute,
+                        )
+                    }
+                    if (managing) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { manageTarget = null },
+                    enabled = !managing,
+                ) { Text(text.cancel) }
+            },
+        )
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -6959,6 +7810,20 @@ private fun SubscribersScreen(
                                 .padding(
                                     horizontal = if (liquidGlass) 12.dp else 0.dp,
                                     vertical = if (liquidGlass) 8.dp else 0.dp,
+                                )
+                                // 0.2.74：群管理入口——有管理权的号长按成员行弹管理菜单；
+                                // 创建者、自己、频道机器人（userId=0 的 MessageSenderChat
+                                // 行）不进菜单；没权限的号长按没反应。
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        if (canManage && member.userId != 0L &&
+                                            member.userId != myUserId &&
+                                            member.role != MemberRole.Creator
+                                        ) {
+                                            manageTarget = member
+                                        }
+                                    },
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

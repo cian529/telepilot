@@ -9,6 +9,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- 0.2.41：发送语音消息（按住麦克风录音，Opus/OGG）。 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 0.2.74：发送位置（附件菜单“位置”，LocationManager 取当前位置；只在发位置时申请）。 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- 0.2.74：分享联系人（系统联系人选择器，读选中那一条的名片；选择器本身会给 URI 授权）。 -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- 0.2.8：后台服务常驻（通知页“后台服务常驻”开关，KeepAliveService 用）。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

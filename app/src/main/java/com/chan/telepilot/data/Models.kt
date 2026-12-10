@@ -165,6 +165,51 @@ data class ChatMessage(
     val documentFileName: String = "",
     val documentFileSize: Long = 0,
     val documentMimeType: String = "",
+    /** 0.2.74：投票消息（MessagePoll），null 表示不是投票；气泡里渲染问题 + 选项 + 票数，点选投票。 */
+    val poll: PollData? = null,
+    /** 0.2.74：位置消息（MessageLocation），null 表示不是位置；气泡里显示经纬度 + 打开地图。 */
+    val location: LocationData? = null,
+    /** 0.2.74：联系人名片（MessageContact），null 表示不是名片；气泡里显示姓名 + 电话，点按拨号。 */
+    val contact: ContactData? = null,
+)
+
+/** 投票消息的数据（0.2.74，TDLib 1.8.71 Poll/PollOption 的精简映射；javap 核过：PollOption.id 是 String，SetPollAnswer 的 optionIds 是 IntArray，投票时 id 转 int）。 */
+data class PollData(
+    val id: Long,
+    val question: String,
+    val options: List<PollOptionData>,
+    val totalVoterCount: Int,
+    val isAnonymous: Boolean,
+    val allowsMultipleAnswers: Boolean,
+    val allowsRevoting: Boolean,
+    val isClosed: Boolean,
+    val isQuiz: Boolean,
+    /** 服务端允不允许看结果（Poll.canSeeResults）；没投过票的匿名投票可能不让看，没投就只显示选项。 */
+    val canSeeResults: Boolean,
+)
+
+data class PollOptionData(
+    /** 选项 id（String，如 "0"；投票时转 int 传给 SetPollAnswer）。 */
+    val id: String,
+    val text: String,
+    val voterCount: Int,
+    val votePercentage: Int,
+    val isChosen: Boolean,
+)
+
+/** 位置消息的数据（0.2.74，MessageLocation.location）。 */
+data class LocationData(
+    val latitude: Double,
+    val longitude: Double,
+)
+
+/** 联系人名片的数据（0.2.74，MessageContact.contact）。 */
+data class ContactData(
+    val phoneNumber: String,
+    val firstName: String,
+    val lastName: String,
+    /** 对方在 Telegram 上的 userId，0 表示不是 Telegram 用户 / 未知。 */
+    val userId: Long,
 )
 
 /** 内联键盘上的一个按钮（0.2.33/0.2.34）：kind 为 "url"、"login_url" 或 "callback"。 */

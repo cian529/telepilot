@@ -7,7 +7,11 @@ import com.chan.telepilot.data.BusinessInfoData
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
 import com.chan.telepilot.data.ChatType
+import com.chan.telepilot.data.ContactData
 import com.chan.telepilot.data.ContactItem
+import com.chan.telepilot.data.LocationData
+import com.chan.telepilot.data.PollData
+import com.chan.telepilot.data.PollOptionData
 import com.chan.telepilot.data.InlineKeyboardButtonData
 import com.chan.telepilot.data.LinkPreviewData
 import com.chan.telepilot.data.MessageReactionData
@@ -1212,6 +1216,267 @@ class ChatRepository(
         return result as? TdApi.Message
     }
 
+    /**
+     * 0.2.74：发起投票。
+     * javap 核过 TDLib 1.8.71：InputMessagePoll(question: FormattedText,
+     * options: InputPollOption[], description, media: InputPollMedia,
+     * isAnonymous, allowsMultipleAnswers, allowsRevoting, membersOnly,
+     * countryCodes, shuffleOptions, hideResultsUntilCloses, type:
+     * InputPollType, openPeriod, closeDate, isClosed)；InputPollOption(text,
+     * media)；InputPollTypeRegular(allowAddingOptions)。只做普通投票（不做测验），
+     * description/media 留空（null / 空 FormattedText），不设时长、不提前关闭。
+     * 成功返回 true，失败记诊断日志、返回 false。
+     */
+    suspend fun sendPollAwait(
+        chatId: Long,
+        question: String,
+        options: List<String>,
+        isAnonymous: Boolean,
+        allowsMultipleAnswers: Boolean,
+    ): Boolean {
+        val cleanOptions = options.map { it.trim() }.filter { it.isNotEmpty() }
+        if (question.trim().isEmpty() || cleanOptions.size < 2) return false
+        val content = TdApi.InputMessagePoll().apply {
+            this.question = TdApi.FormattedText().apply { this.text = question.trim() }
+            this.options = cleanOptions.map { opt ->
+                TdApi.InputPollOption().apply {
+                    this.text = TdApi.FormattedText().apply { this.text = opt }
+                    media = null
+                }
+            }.toTypedArray()
+            description = TdApi.FormattedText().apply { this.text = "" }
+            media = null
+            this.isAnonymous = isAnonymous
+            this.allowsMultipleAnswers = allowsMultipleAnswers
+            allowsRevoting = true
+            membersOnly = false
+            countryCodes = arrayOf()
+            shuffleOptions = false
+            hideResultsUntilCloses = false
+            type = TdApi.InputPollTypeRegular(false)
+            openPeriod = 0
+            closeDate = 0
+            isClosed = false
+        }
+        val request = TdApi.SendMessage().apply {
+            this.chatId = chatId
+            inputMessageContent = content
+        }
+        val result = sendAwait(request)
+        if (result is TdApi.Error) {
+            CrashLogger.log(
+                "SendPoll failed chat=$chatId code=${result.code} msg=${result.message}",
+            )
+            return false
+        }
+        return result is TdApi.Message
+    }
+
+    /**
+     * 0.2.74：发送位置（InputMessageLocation + Location，javap 核过 1.8.71：
+     * Location(latitude, longitude, horizontalAccuracy)）。
+     */
+    suspend fun sendLocationAwait(
+        chatId: Long,
+        latitude: Double,
+        longitude: Double,
+        horizontalAccuracy: Double,
+    ): Boolean {
+        val content = TdApi.InputMessageLocation().apply {
+            location = TdApi.Location(latitude, longitude, horizontalAccuracy)
+        }
+        val request = TdApi.SendMessage().apply {
+            this.chatId = chatId
+            inputMessageContent = content
+        }
+        val result = sendAwait(request)
+        if (result is TdApi.Error) {
+            CrashLogger.log(
+                "SendLocation failed chat=$chatId code=${result.code} msg=${result.message}",
+            )
+            return false
+        }
+        return result is TdApi.Message
+    }
+
+    /**
+     * 0.2.74：分享联系人（InputMessageContact + Contact，javap 核过 1.8.71：
+     * Contact(phoneNumber, firstName, lastName, vcard, userId)；vcard 留空、
+     * userId 不知道就填 0，服务端只按名片发）。
+     */
+    suspend fun sendContactAwait(
+        chatId: Long,
+        phoneNumber: String,
+        firstName: String,
+        lastName: String,
+    ): Boolean {
+        if (phoneNumber.isBlank()) return false
+        val content = TdApi.InputMessageContact().apply {
+            contact = TdApi.Contact(phoneNumber, firstName, lastName, "", 0L)
+        }
+        val request = TdApi.SendMessage().apply {
+            this.chatId = chatId
+            inputMessageContent = content
+        }
+        val result = sendAwait(request)
+        if (result is TdApi.Error) {
+            CrashLogger.log(
+                "SendContact failed chat=$chatId code=${result.code} msg=${result.message}",
+            )
+            return false
+        }
+        return result is TdApi.Message
+    }
+
+    /**
+     * 0.2.74：投票点选（SetPollAnswer，javap 核过 1.8.71：
+     * SetPollAnswer(chatId, messageId, optionIds: IntArray)；PollOption.id
+     * 是 String（如 "0"），调用方先转 int；空数组表示撤回投票）。
+     */
+    suspend fun setPollAnswerAwait(
+        chatId: Long,
+        messageId: Long,
+        optionIds: IntArray,
+    ): Boolean {
+        val result = sendAwait(TdApi.SetPollAnswer(chatId, messageId, optionIds))
+        if (result is TdApi.Error) {
+            CrashLogger.log(
+                "SetPollAnswer failed chat=$chatId msg=$messageId " +
+                    "code=${result.code} msg=${result.message}",
+            )
+            return false
+        }
+        return result is TdApi.Ok
+    }
+
+    /** 机器人命令的一条（0.2.74，BotCommand.command/description）。 */
+    data class BotCommandData(
+        val command: String,
+        val description: String,
+    )
+
+    /**
+     * 0.2.74：机器人命令菜单——取该聊天机器人可用命令。
+     * 注意：1.8.71 里没有 GetBotCommands，函数名是 GetCommands(scope,
+     * languageCode)（javap 核过；任务书写的 GetBotCommands 不存在，别照抄）。
+     * 先问 BotCommandScopeChat(chatId)（私聊机器人返回该机器人命令；群组返回
+     * 适用该群的命令），空了再问 BotCommandScopeDefault() 兜底；都空返回空列表，
+     * 输入框不弹菜单。languageCode 传空串表示按账号语言。
+     */
+    suspend fun getBotCommands(chatId: Long): List<BotCommandData> {
+        val scopes = listOf<TdApi.BotCommandScope>(
+            TdApi.BotCommandScopeChat(chatId),
+            TdApi.BotCommandScopeDefault(),
+        )
+        for (cmdScope in scopes) {
+            val result = sendAwait(
+                TdApi.GetCommands().apply {
+                    scope = cmdScope
+                    languageCode = ""
+                },
+            )
+            val commands = result as? TdApi.BotCommands
+            if (commands == null) {
+                val error = result as? TdApi.Error
+                CrashLogger.log(
+                    "GetCommands failed chat=$chatId scope=${cmdScope.javaClass.simpleName} " +
+                        (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+                )
+                continue
+            }
+            val list = commands.commands?.mapNotNull { cmd ->
+                val name = cmd?.command?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                BotCommandData(name, cmd.description ?: "")
+            } ?: emptyList()
+            if (list.isNotEmpty()) return list
+        }
+        return emptyList()
+    }
+
+    /**
+     * 0.2.74：我在这个群/频道能不能管人——创建者直接能；管理员须
+     * rights.canRestrictMembers（javap 核过 1.8.71 的
+     * ChatAdministratorRights 字段）。不能就不显示管理入口。
+     */
+    suspend fun canRestrictMembers(chatId: Long): Boolean {
+        val myId = myUserId()
+        if (myId == 0L) return false
+        val memberResult = sendAwait(
+            TdApi.GetChatMember().apply {
+                this.chatId = chatId
+                memberId = TdApi.MessageSenderUser(myId)
+            },
+        )
+        val member = memberResult as? TdApi.ChatMember ?: return false
+        return when (val status = member.status) {
+            is TdApi.ChatMemberStatusCreator -> true
+            is TdApi.ChatMemberStatusAdministrator -> status.rights.canRestrictMembers
+            else -> false
+        }
+    }
+
+    /** 群管理动作（0.2.74）：踢人 / 禁言 / 解禁。 */
+    enum class MemberAction { Kick, Mute, Unmute }
+
+    /**
+     * 0.2.74：群管理——SetChatMemberStatus（javap 核过 1.8.71：
+     * SetChatMemberStatus(chatId, memberId: MessageSender, status)；
+     * ChatMemberStatusBanned(bannedUntilDate)、
+     * ChatMemberStatusRestricted(isMember, restrictedUntilDate, permissions)、
+     * ChatMemberStatusMember(memberUntilDate)、ChatMemberStatusLeft()）。
+     * - 踢人：先 Banned(0) 再 Left()——只封禁对方就回不来了，先封后解才是
+     *   “踢出、可通过邀请链接重新加入”；第二步失败也算踢出成功（人已不在群里，
+     *   只是变成了永久封禁），只记日志。
+     * - 禁言：Restricted(isMember=true, restrictedUntilDate=0,
+     *   permissions=全 false 的 ChatPermissions 无参构造）——0 表示无限期。
+     * - 解禁：Member(0) 恢复普通成员。
+     * 成功返回 true；失败（没权限、对方是创建者等）记服务端原文、返回 false。
+     */
+    suspend fun setMemberStatus(chatId: Long, userId: Long, action: MemberAction): Boolean {
+        val sender = TdApi.MessageSenderUser(userId)
+        val firstStatus: TdApi.ChatMemberStatus = when (action) {
+            MemberAction.Kick -> TdApi.ChatMemberStatusBanned(0)
+            MemberAction.Mute -> TdApi.ChatMemberStatusRestricted(
+                true,
+                0,
+                TdApi.ChatPermissions(),
+            )
+            MemberAction.Unmute -> TdApi.ChatMemberStatusMember(0)
+        }
+        val first = sendAwait(
+            TdApi.SetChatMemberStatus().apply {
+                this.chatId = chatId
+                memberId = sender
+                status = firstStatus
+            },
+        )
+        if (first !is TdApi.Ok) {
+            val error = first as? TdApi.Error
+            CrashLogger.log(
+                "SetMemberStatus failed chat=$chatId user=$userId action=$action " +
+                    (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+            )
+            return false
+        }
+        if (action == MemberAction.Kick) {
+            val second = sendAwait(
+                TdApi.SetChatMemberStatus().apply {
+                    this.chatId = chatId
+                    memberId = sender
+                    status = TdApi.ChatMemberStatusLeft()
+                },
+            )
+            if (second !is TdApi.Ok) {
+                val error = second as? TdApi.Error
+                CrashLogger.log(
+                    "SetMemberStatus kick-unban failed chat=$chatId user=$userId " +
+                        (error?.let { "code=${it.code} msg=${it.message}" } ?: "timeout"),
+                )
+            }
+        }
+        return true
+    }
+
     /** 已定时消息（0.2.70）：GetChatScheduledMessages 返回的消息 + 定时时间。 */
     data class ScheduledMessage(
         val id: Long,
@@ -1499,6 +1764,8 @@ class ChatRepository(
         val avatarFile: File?,
         val role: MemberRole,
         val isDeleted: Boolean,
+        /** 0.2.74：是不是被禁言（status 是 ChatMemberStatusRestricted）；群管理菜单据此显示“禁言”还是“解禁”。 */
+        val isRestricted: Boolean = false,
     )
 
     /** 一页成员 + 总数 + 本页实际取到的条数（分页偏移按 fetched 走，取完即停）。 */
@@ -1552,6 +1819,8 @@ class ChatRepository(
                         is TdApi.ChatMemberStatusAdministrator -> MemberRole.Admin
                         else -> MemberRole.Member
                     }
+                    // 0.2.74：禁言态（Restricted）单独记下来，管理菜单据此显示禁言/解禁。
+                    val isRestricted = member.status is TdApi.ChatMemberStatusRestricted
                     when (val sender = member.memberId) {
                         is TdApi.MessageSenderUser -> {
                             val user = getPeerUser(sender.userId)
@@ -1569,6 +1838,7 @@ class ChatRepository(
                                 avatarFile = userAvatarFile(sender.userId),
                                 role = role,
                                 isDeleted = deleted,
+                                isRestricted = isRestricted,
                             )
                         }
                         is TdApi.MessageSenderChat -> {
@@ -2052,6 +2322,21 @@ class ChatRepository(
         // 0.2.73：文件消息（MessageDocument）的文件字段；javap 核过 1.8.71：
         // Document.fileName/mimeType/document(File)，File.id/size。
         val document = (content as? TdApi.MessageDocument)?.document
+        // 0.2.74：投票 / 位置 / 联系人名片字段（javap 核过 1.8.71：
+        // MessagePoll.poll / MessageLocation.location /
+        // MessageContact.contact；Poll.question 是 FormattedText）。
+        val poll = (content as? TdApi.MessagePoll)?.let { toPollData(it) }
+        val location = (content as? TdApi.MessageLocation)?.location?.let {
+            LocationData(it.latitude, it.longitude)
+        }
+        val contact = (content as? TdApi.MessageContact)?.contact?.let {
+            ContactData(
+                it.phoneNumber ?: "",
+                it.firstName ?: "",
+                it.lastName ?: "",
+                it.userId,
+            )
+        }
         // 0.2.44：动态表情（MessageAnimatedEmoji）的贴纸也走贴纸字段（通常是 .tgs，
         // 也有 .webm 的），否则气泡里只剩占位文案“[动态表情]”。
         val animatedEmojiSticker =
@@ -2101,7 +2386,36 @@ class ChatRepository(
             documentFileName = document?.fileName ?: "",
             documentFileSize = document?.document?.size ?: 0,
             documentMimeType = document?.mimeType ?: "",
+            // 0.2.74：投票 / 位置 / 联系人名片字段。
+            poll = poll,
+            location = location,
+            contact = contact,
             inlineKeyboard = toInlineKeyboard(msg.replyMarkup),
+        )
+    }
+
+    /** MessagePoll → PollData（0.2.74）：问题、选项（id/票数/百分比/已选）、总票数、匿名/多选/重投/关闭/测验/能不能看结果。 */
+    private fun toPollData(messagePoll: TdApi.MessagePoll): PollData? {
+        val poll = messagePoll.poll ?: return null
+        return PollData(
+            id = poll.id,
+            question = poll.question?.text ?: "",
+            options = poll.options?.map { opt ->
+                PollOptionData(
+                    id = opt?.id ?: "",
+                    text = opt?.text?.text ?: "",
+                    voterCount = opt?.voterCount ?: 0,
+                    votePercentage = opt?.votePercentage ?: 0,
+                    isChosen = opt?.isChosen ?: false,
+                )
+            } ?: emptyList(),
+            totalVoterCount = poll.totalVoterCount,
+            isAnonymous = poll.isAnonymous,
+            allowsMultipleAnswers = poll.allowsMultipleAnswers,
+            allowsRevoting = poll.allowsRevoting,
+            isClosed = poll.isClosed,
+            isQuiz = poll.type is TdApi.PollTypeQuiz,
+            canSeeResults = poll.canSeeResults,
         )
     }
 
@@ -2301,8 +2615,16 @@ class ChatRepository(
         is TdApi.MessageLocation -> "[位置]"
         is TdApi.MessageLiveLocation -> "[实时位置]"
         is TdApi.MessageVenue -> "[地点]"
-        is TdApi.MessageContact -> "[联系人]"
-        is TdApi.MessagePoll -> "[投票]"
+        is TdApi.MessageContact -> {
+            val c = content.contact
+            val name = listOf(c?.firstName ?: "", c?.lastName ?: "")
+                .filter { it.isNotEmpty() }.joinToString(" ")
+            if (name.isNotEmpty()) "[联系人] $name" else "[联系人]"
+        }
+        is TdApi.MessagePoll -> {
+            val q = content.poll?.question?.text?.takeIf { it.isNotEmpty() }
+            if (q != null) "[投票] $q" else "[投票]"
+        }
         is TdApi.MessageCall -> "[通话]"
         is TdApi.MessageGame -> "[游戏]"
         is TdApi.MessageGameScore -> "[游戏得分]"
@@ -2511,6 +2833,13 @@ class ChatRepository(
                         text = newText,
                         photoFileId = newPhotoId,
                         linkPreview = toLinkPreview(newContent) ?: msg.linkPreview,
+                        // 0.2.74：投票结果变化走 UpdateMessageContent 推过来（投完票、
+                        // 别人投票、投票关闭都到这里）；只刷新投票字段，其他原样保留。
+                        poll = if (newContent is TdApi.MessagePoll) {
+                            toPollData(newContent) ?: msg.poll
+                        } else {
+                            msg.poll
+                        },
                     )
                 }
             }

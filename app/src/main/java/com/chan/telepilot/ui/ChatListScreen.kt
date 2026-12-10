@@ -306,6 +306,8 @@ fun ChatListScreen(
         CrashLogger.log("ConnState subtitle: '$connectionState'")
     }
     val showUnreadBadge by settings.showUnreadBadge.collectAsState()
+    // 0.2.74：只看未读——持久化开关（SettingsStore.unreadOnly），开着只显示有未读消息的对话。
+    val unreadOnly by settings.unreadOnly.collectAsState()
     // 0.2.7：列表预览行数（聊天设置 2 行/3 行切换，实时生效）。
     val previewLines by settings.chatListPreviewLines.collectAsState()
     val text = rememberAppText(settings)
@@ -420,10 +422,11 @@ fun ChatListScreen(
         )
     }
 
-    val filtered = remember(displayChats, query, filter) {
+    val filtered = remember(displayChats, query, filter, unreadOnly) {
         val q = query.trim()
         displayChats.filter { chat ->
             filter.matches(chat) &&
+                (!unreadOnly || chat.unreadCount > 0) &&
                 (q.isEmpty() ||
                     chat.title.contains(q, ignoreCase = true) ||
                     // 0.2.42：已删号的对话按显示标题“已删除账号”也能搜到。
@@ -990,6 +993,12 @@ fun ChatListScreen(
                             }
                         }
                     }
+                    // 0.2.74：只看未读开关（分类胶囊条末尾；开关持久化，关着与原来一模一样）。
+                    FolderChip(
+                        label = text.unreadOnly,
+                        selected = unreadOnly,
+                        onClick = { settings.setUnreadOnly(!unreadOnly) },
+                    )
                 }
             }
             }
