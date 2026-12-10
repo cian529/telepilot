@@ -2994,6 +2994,7 @@ fun ChatScreen(
         }
         MessageLongPressMenu(
             message = pressed,
+            text = text,
             isPinned = pinned?.id == pressed.id,
             liquidGlass = liquidGlass,
             isDark = isDark,
@@ -3733,6 +3734,8 @@ fun ChatScreen(
 @Composable
 private fun MessageLongPressMenu(
     message: ChatMessage,
+    // 0.2.76：合并发送行文案走 AppStrings（本函数是顶层函数，ChatScreen 的 text 传进来）。
+    text: AppText,
     isPinned: Boolean,
     onDismiss: () -> Unit,
     onReply: () -> Unit,
