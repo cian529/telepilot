@@ -28,6 +28,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -104,6 +107,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -4397,19 +4401,18 @@ private fun BubbleTimestampRow(
 }
 
 /**
- * 0.2.25：发图配文字预览（照官方）：选完图先看图、写配文，点发送才发；
- * 配文留空就直接发图。预览图按最长边 1024 解码，防大图 OOM；预览解不出来
- * 也不拦发送（发图走原图 Uri，不走这张预览位图）。发送中禁用按钮，
- * 失败 Toast 后留在对话框里可重试。
+ * 发图配文字预览（0.2.25 单张；0.2.41 多图相册；0.2.71 改全屏，照官方）：
+ * 全屏预览，底部说明输入框 + 发送按钮；多张时左右滑切换（HorizontalPager），
+ * 顶栏显示“第 x / 共 n 张”；配文共用一个，只发到第一张上（照官方相册做法）。
+ * 预览图长按用 combinedClickable 空实现吃掉，不再弹出系统菜单（截长屏 /
+ * 发送 / 小爱识屏）；点按不做任何事（不关闭预览，防误关）。
+ * 编辑图片入口放顶栏右上角（当前这张，顺手位置），原图开关放底部说明栏上方一行；
+ * 预览图按最长边 1600 解码，防大图 OOM；预览解不出来也不拦发送
+ * （发图走原图 Uri，不走这张预览位图）。发送中禁用按钮，
+ * 失败 Toast 后留在预览里可重试。
  */
 @Composable
-/**
- * 发图配文字预览（0.2.25 单张；0.2.41 多图相册）。
- *
- * 一张时跟原来完全一样（大图预览 + 配文框）；多张时缩略图横向排一排，
- * 每张右上角有个 ✕，点一下去掉那张（删光就关对话框，调用方处理）；
- * 配文共用一个，只发到第一张上（照官方相册做法）。
- */
+@OptIn(ExperimentalFoundationApi::class)
 private fun PhotoCaptionDialog(
     uris: List<Uri>,
     caption: String,
@@ -4420,167 +4423,183 @@ private fun PhotoCaptionDialog(
     onDismiss: () -> Unit,
     // 0.2.48：发图前编辑入口（单张/多张都能逐张编辑），不传就不显示编辑按钮。
     onEditUri: ((Uri) -> Unit)? = null,
-    // 0.2.70：原图开关（发图预览框里），开着按文件发、不压缩。
+    // 0.2.70：原图开关（发图预览里），开着按文件发、不压缩。
     sendOriginal: Boolean = false,
     onSendOriginalChange: ((Boolean) -> Unit)? = null,
     text: AppText,
     // 0.2.61：Liquid Glass 全面开铺——调用方传开关与深色判断（默认关 = 原样）。
+    // 0.2.71：全屏预览固定黑底（照官方），玻璃参数保留只为签名兼容，不再使用。
     liquidGlass: Boolean = false,
     isDark: Boolean = true,
 ) {
     val context = LocalContext.current
-    // 单张按老口径解到 1024；多张缩略图解到 256 就够。
-    val maxSide = if (uris.size == 1) 1024 else 256
+    // 全屏预览按最长边 1600 解码，够清晰又防大图 OOM。
+    val maxSide = 1600
     var bitmaps by remember(uris) { mutableStateOf<List<Bitmap?>>(emptyList()) }
     LaunchedEffect(uris) {
         bitmaps = withContext(Dispatchers.IO) {
             uris.map { uri -> decodeSampledBitmap(context, uri, maxSide) }
         }
     }
-    AlertDialog(
+    // 多张左右滑切换；删图后当前页越界就拉回最后一页。
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { uris.size })
+    LaunchedEffect(uris.size) {
+        if (uris.isNotEmpty()) {
+            val last = (uris.size - 1).coerceAtLeast(0)
+            if (pagerState.currentPage > last) pagerState.scrollToPage(last)
+        }
+    }
+    // 长按吃掉：空实现消费长按手势，不再弹出系统菜单（截长屏 / 发送 /
+    // 小爱识屏）；点按也不做事（不关闭预览，防误关）。指示器关掉，图上不闪波纹。
+    val previewClick = Modifier.combinedClickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onClick = {},
+        onLongClick = {},
+    )
+    Dialog(
         onDismissRequest = { if (!sending) onDismiss() },
-        // 0.2.61：玻璃弹窗——开着时半透明玻璃容器色，关着时默认色。
-        containerColor = if (liquidGlass) glassDialogContainerColor(isDark) else MaterialTheme.colorScheme.surfaceContainerHigh,
-        confirmButton = {
-            TextButton(onClick = onSend, enabled = !sending) {
-                Text(if (sending) text.sending else text.send)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !sending) { Text(text.cancel) }
-        },
-        text = {
-            // 0.2.61：玻璃弹窗——开着时窗口背后模糊，关着时不调。
-            if (liquidGlass) DialogBlurBehindEffect()
-            Column {
-                if (uris.size == 1) {
-                    val bmp = bitmaps.firstOrNull()
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                            contentScale = ContentScale.Fit,
-                        )
-                        // 0.2.48：单张图的编辑入口（马赛克/涂黑遮挡）。
-                        if (onEditUri != null && !sending) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                TextButton(onClick = { onEditUri(uris[0]) }) {
-                                    Text(text.editPhoto)
-                                }
-                            }
-                        }
-                    } else {
-                        PhotoLoadingPlaceholder()
-                    }
-                } else {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(uris.size) { index ->
-                            val uri = uris[index]
-                            val bmp = bitmaps.getOrNull(index)
-                            Box(modifier = Modifier.size(96.dp)) {
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = null,
-                                        modifier = Modifier.fillMaxSize()
-                                            .clip(RoundedCornerShape(8.dp)),
-                                        contentScale = ContentScale.Crop,
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Default.AttachFile,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(32.dp),
-                                        )
-                                    }
-                                }
-                                // 右上角 ✕：去掉这张（删光就关对话框，调用方处理）。
-                                if (!sending) {
-                                    Box(
-                                        modifier = Modifier.align(Alignment.TopEnd)
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.6f))
-                                            .clickable { onRemoveUri(uri) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = "去掉这张",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                }
-                                // 0.2.48：左上角铅笔：打开编辑器改这张。
-                                if (onEditUri != null && !sending) {
-                                    Box(
-                                        modifier = Modifier.align(Alignment.TopStart)
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.6f))
-                                            .clickable { onEditUri(uri) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Edit,
-                                            contentDescription = "编辑这张",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = onCaptionChange,
-                    placeholder = { Text(text.addCaption) },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 4,
-                    enabled = !sending,
-                )
-                // 0.2.70：原图开关——开着按文件发、不压缩。
-                Spacer(modifier = Modifier.height(8.dp))
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color.Black,
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // 顶栏：关闭 | 第 x / 共 n 张 | 编辑图片（当前这张，右上角顺手位置）。
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text.originalPhoto, style = MaterialTheme.typography.bodyMedium)
+                    IconButton(onClick = { if (!sending) onDismiss() }, enabled = !sending) {
+                        Icon(Icons.Default.Close, contentDescription = text.cancel, tint = Color.White)
+                    }
+                    if (uris.size > 1) {
                         Text(
-                            text.originalPhotoHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "${pagerState.currentPage + 1} / ${uris.size}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
                         )
                     }
-                    Switch(
-                        checked = sendOriginal,
-                        onCheckedChange = { onSendOriginalChange?.invoke(it) },
-                        enabled = !sending,
-                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (onEditUri != null && !sending) {
+                        IconButton(onClick = { onEditUri(uris[pagerState.currentPage]) }) {
+                            Icon(Icons.Default.Edit, contentDescription = text.editPhoto, tint = Color.White)
+                        }
+                    }
+                }
+                // 预览区：单张直接放图；多张左右滑切换。
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) { page ->
+                    val uri = uris[page]
+                    val bmp = bitmaps.getOrNull(page)
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize().then(previewClick),
+                                contentScale = ContentScale.Fit,
+                            )
+                        } else {
+                            PhotoLoadingPlaceholder()
+                        }
+                        // 多张时每页右上角 ✕：去掉这张（删光就关，调用方处理）。
+                        if (uris.size > 1 && !sending) {
+                            Box(
+                                modifier = Modifier.align(Alignment.TopEnd)
+                                    .padding(12.dp)
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.6f))
+                                    .clickable { onRemoveUri(uri) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "去掉这张",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                // 底部：原图开关一行 + 说明输入框 + 发送按钮（照官方）。
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(Color.Black)
+                        .imePadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    // 0.2.70：原图开关——开着按文件发、不压缩。
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text.originalPhoto,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                            )
+                            Text(
+                                text.originalPhotoHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.7f),
+                            )
+                        }
+                        Switch(
+                            checked = sendOriginal,
+                            onCheckedChange = { onSendOriginalChange?.invoke(it) },
+                            enabled = !sending,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = caption,
+                            onValueChange = onCaptionChange,
+                            placeholder = { Text(text.addCaption) },
+                            modifier = Modifier.weight(1f),
+                            maxLines = 4,
+                            enabled = !sending,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                disabledTextColor = Color.White.copy(alpha = 0.5f),
+                                focusedPlaceholderColor = Color.White.copy(alpha = 0.6f),
+                                unfocusedPlaceholderColor = Color.White.copy(alpha = 0.6f),
+                                focusedBorderColor = Color.White.copy(alpha = 0.5f),
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
+                                cursorColor = Color.White,
+                            ),
+                        )
+                        IconButton(
+                            onClick = onSend,
+                            enabled = !sending,
+                        ) {
+                            Icon(
+                                Icons.Default.Send,
+                                contentDescription = text.send,
+                                tint = if (sending) Color.White.copy(alpha = 0.4f) else Color.White,
+                            )
+                        }
+                    }
                 }
             }
-        },
-    )
+        }
+    }
 }
+
 
 /**
  * 定时发送对话框（0.2.70）：长按发送键打开。两步：先选日期（DatePickerDialog），
