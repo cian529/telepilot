@@ -98,6 +98,9 @@ sealed interface SettingsSubPage {
     data object Diagnostics : SettingsSubPage
     data object Proxy : SettingsSubPage
     data object Ai : SettingsSubPage
+    // 0.2.75：下载管理 + 关键词过滤。
+    data object Downloads : SettingsSubPage
+    data object KeywordFilter : SettingsSubPage
 }
 
 @Composable
@@ -199,6 +202,16 @@ fun SettingsScreen(
                 settings = settings,
                 onBack = { subPage = null },
                 onOpenProxy = { subPage = SettingsSubPage.Proxy },
+            )
+            // 0.2.75：下载管理 + 关键词过滤。
+            SettingsSubPage.Downloads -> DownloadsPage(
+                client = client,
+                settings = settings,
+                onBack = { subPage = null },
+            )
+            SettingsSubPage.KeywordFilter -> KeywordFilterPage(
+                settings = settings,
+                onBack = { subPage = null },
             )
             SettingsSubPage.Proxy -> ProxyPage(
                 client = client,
@@ -481,6 +494,23 @@ fun SettingsScreen(
                     icon = Icons.Default.AutoAwesome,
                     iconBackground = Color(0xFF9C27B0),
                     onClick = { subPage = SettingsSubPage.Ai },
+                )
+                SettingsDivider()
+                // 0.2.75：下载管理（暂停/继续/取消/打开）+ 关键词过滤（折叠含词消息）。
+                SettingsMenuRow(
+                    title = text.downloadsTitle,
+                    subtitle = text.downloadsSubtitle,
+                    icon = Icons.Default.Storage,
+                    iconBackground = Color(0xFF009688),
+                    onClick = { subPage = SettingsSubPage.Downloads },
+                )
+                SettingsDivider()
+                SettingsMenuRow(
+                    title = text.keywordFilterTitle,
+                    subtitle = text.keywordFilterSubtitle,
+                    icon = Icons.Default.Chat,
+                    iconBackground = Color(0xFF795548),
+                    onClick = { subPage = SettingsSubPage.KeywordFilter },
                 )
             }
 

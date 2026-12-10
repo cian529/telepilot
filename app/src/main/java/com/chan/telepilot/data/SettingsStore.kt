@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 /**
  * v1 设置（SharedPreferences + StateFlow，供各模块读）。
@@ -673,5 +674,82 @@ class SettingsStore(context: Context) {
     fun setPrivacyCache(accountId: String, cache: Map<String, String>) {
         val raw = cache.entries.joinToString(";") { "${it.key}=${it.value}" }
         prefs.edit().putString("privacy_cache_$accountId", raw).apply()
+    }
+
+    // ---- 0.2.75：关键词过滤（本地折叠） ----
+
+    /** 关键词过滤总开关，默认关；只影响本地显示，不动服务器数据。 */
+    private val _keywordFilterEnabled = booleanFlow("keyword_filter_enabled", false)
+    val keywordFilterEnabled: StateFlow<Boolean> = _keywordFilterEnabled.asStateFlow()
+    fun setKeywordFilterEnabled(value: Boolean) =
+        putBoolean("keyword_filter_enabled", value, _keywordFilterEnabled)
+
+    /**
+     * 过滤词列表（换行分隔存 "keyword_filter_words"，最多 50 个、
+     * 每个最多 30 字；空串与重复词丢掉）。
+     */
+    private val _keywordFilterWords =
+        MutableStateFlow(loadKeywordFilterWords())
+    val keywordFilterWords: StateFlow<List<String>> = _keywordFilterWords.asStateFlow()
+
+    private fun loadKeywordFilterWords(): List<String> =
+        (prefs.getString("keyword_filter_words", "") ?: "")
+            .split("\n").map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(50)
+
+    fun addKeywordFilterWord(word: String) {
+        val clean = word.trim()
+        if (clean.isEmpty() || clean.length > 30) return
+        val next = (_keywordFilterWords.value + clean).distinct().take(50)
+        prefs.edit().putString("keyword_filter_words", next.joinToString("\n")).apply()
+        _keywordFilterWords.value = next
+    }
+
+    fun removeKeywordFilterWord(word: String) {
+        val next = _keywordFilterWords.value - word
+        prefs.edit().putString("keyword_filter_words", next.joinToString("\n")).apply()
+        _keywordFilterWords.value = next
+    }
+
+    // ---- 0.2.75：本地别名（仅自己看得到的名字） ----
+
+    /**
+     * 对话别名：key 是 "账号 id:对话 id"，value 是别名（空表示没设）。
+     * 整个 map 以 JSONObject 字符串存在 "chat_aliases" 里；只在本地生效，
+     * 不上传服务器。注意：这里的别名与应用图标的 activity-alias 无关。
+     */
+    private val _chatAliases = MutableStateFlow(loadChatAliases())
+    val chatAliases: StateFlow<Map<String, String>> = _chatAliases.asStateFlow()
+
+    private fun loadChatAliases(): Map<String, String> {
+        val raw = prefs.getString("chat_aliases", "") ?: ""
+        if (raw.isBlank()) return emptyMap()
+        return try {
+            val json = JSONObject(raw)
+            val map = mutableMapOf<String, String>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = json.optString(k, "")
+                if (v.isNotBlank()) map[k] = v
+            }
+            map
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    /** 取某对话的别名，没设返回 null。 */
+    fun chatAlias(accountId: String, chatId: Long): String? =
+        _chatAliases.value["$accountId:$chatId"]
+
+    /** 设别名；名字空白表示清除（恢复原名）。 */
+    fun setChatAlias(accountId: String, chatId: Long, name: String) {
+        val key = "$accountId:$chatId"
+        val next = _chatAliases.value.toMutableMap()
+        if (name.isBlank()) next.remove(key) else next[key] = name.trim().take(30)
+        val json = JSONObject()
+        for ((k, v) in next) json.put(k, v)
+        prefs.edit().putString("chat_aliases", json.toString()).apply()
+        _chatAliases.value = next
     }
 }

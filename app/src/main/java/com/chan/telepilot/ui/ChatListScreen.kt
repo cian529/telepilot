@@ -311,6 +311,14 @@ fun ChatListScreen(
     // 0.2.7：列表预览行数（聊天设置 2 行/3 行切换，实时生效）。
     val previewLines by settings.chatListPreviewLines.collectAsState()
     val text = rememberAppText(settings)
+    // 0.2.75：本地别名——行所属号的别名（仅自己可见）；没设别名显示原标题。
+    // 统一模式下行有自己的 accountId，单号模式行 accountId 为空、回落当前号。
+    val aliases by settings.chatAliases.collectAsState()
+    fun aliasTitle(chat: ChatItem): String {
+        val owner = chat.accountId.ifEmpty { client.accountId }
+        return aliases["$owner:${chat.id}"]?.takeIf { it.isNotBlank() }
+            ?: chat.displayTitle(text.deletedAccount)
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // 0.2.65：侧边抽屉切号——ModalNavigationDrawer 包住主页 Scaffold；
@@ -324,6 +332,8 @@ fun ChatListScreen(
     var longPressChat by remember { mutableStateOf<ChatItem?>(null) }
     var showArchived by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ChatItem?>(null) }
+    // 0.2.75：重命名对话——长按菜单“重命名”打开的对话（只改本地别名）。
+    var renameTarget by remember { mutableStateOf<ChatItem?>(null) }
     // 0.2.11：右上角 ⋮ 弹出菜单（日间模式/通话/我的收藏）。
     // 0.2.66：“切换账号”已去掉——抽屉里点头像就能切，菜单里重复了。
     // 0.2.39：新建入口移到右下角 + 号弹出菜单，⋮ 菜单不再放新建项；联系人项
@@ -422,13 +432,15 @@ fun ChatListScreen(
         )
     }
 
-    val filtered = remember(displayChats, query, filter, unreadOnly) {
+    val filtered = remember(displayChats, query, filter, unreadOnly, aliases) {
         val q = query.trim()
         displayChats.filter { chat ->
             filter.matches(chat) &&
                 (!unreadOnly || chat.unreadCount > 0) &&
                 (q.isEmpty() ||
                     chat.title.contains(q, ignoreCase = true) ||
+                    // 0.2.75：按别名也能搜到（原名、别名都匹配）。
+                    aliasTitle(chat).contains(q, ignoreCase = true) ||
                     // 0.2.42：已删号的对话按显示标题“已删除账号”也能搜到。
                     chat.displayTitle(text.deletedAccount).contains(q, ignoreCase = true) ||
                     chat.lastMessageText.contains(q, ignoreCase = true))
@@ -1181,6 +1193,7 @@ fun ChatListScreen(
                             previewLines = previewLines,
                             text = text,
                             onClick = { onOpenChat(chat) },
+                            aliasTitle = aliasTitle(chat),
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1224,6 +1237,8 @@ fun ChatListScreen(
                             text = text,
                             onClick = { onOpenChat(chat) },
                             onLongClick = { longPressChat = chat },
+                            // 0.2.75：设了本地别名时行标题显示别名。
+                            aliasTitle = aliasTitle(chat),
                             // 0.2.56：每行轻量玻璃（半透明底 + 细高光，不走 Haze）。
                             liquidGlass = liquidGlass,
                             isDark = isDark,
@@ -1329,6 +1344,27 @@ fun ChatListScreen(
             text = text,
             onDismiss = { longPressChat = null },
             onDelete = { deleteTarget = it },
+            // 0.2.75：菜单标题显示别名；重命名走重命名弹窗。
+            displayTitle = aliasTitle(pressed),
+            onRename = { renameTarget = it; longPressChat = null },
+        )
+    }
+
+    // 0.2.75：重命名对话——只改本地别名（SettingsStore.setChatAlias），
+    // 留空恢复原名；保存后 Toast 报结果。
+    val toRename = renameTarget
+    if (toRename != null) {
+        val renameOwner = toRename.accountId.ifEmpty { client.accountId }
+        RenameChatDialog(
+            chat = toRename,
+            currentAlias = aliases["$renameOwner:${toRename.id}"] ?: "",
+            text = text,
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                settings.setChatAlias(renameOwner, toRename.id, name)
+                renameTarget = null
+                Toast.makeText(context, text.renameDone, Toast.LENGTH_SHORT).show()
+            },
         )
     }
 
@@ -1342,7 +1378,8 @@ fun ChatListScreen(
             text = {
                 Column {
                     // 0.2.42：已删号的对话标题显示“已删除账号”，不用空名。
-                    Text("删除与“${toDelete.displayTitle(text.deletedAccount)}”的对话记录？")
+                    // 0.2.75：设了别名时按别名显示。
+                    Text("删除与“${aliasTitle(toDelete)}”的对话记录？")
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.Checkbox(
@@ -1399,6 +1436,9 @@ private fun ChatLongPressMenu(
     text: AppText,
     onDismiss: () -> Unit,
     onDelete: (ChatItem) -> Unit,
+    // 0.2.75：显示标题（设了别名就是别名，调用方算好）；重命名打开重命名弹窗。
+    displayTitle: String,
+    onRename: (ChatItem) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1417,7 +1457,7 @@ private fun ChatLongPressMenu(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(chat.displayTitle(text.deletedAccount)) },
+        title = { Text(displayTitle) },
         text = {
             Column {
                 ChatMenuRow(
@@ -1450,6 +1490,11 @@ private fun ChatLongPressMenu(
                     label = "标为未读",
                     onClick = { act("标为未读") { repository.markChatUnread(chat.id, true) } },
                 )
+                // 0.2.75：重命名——只改本地别名（仅自己可见），留空恢复原名。
+                ChatMenuRow(
+                    label = text.renameChat,
+                    onClick = { onRename(chat) },
+                )
                 ChatMenuRow(
                     label = "删除对话",
                     danger = true,
@@ -1460,6 +1505,45 @@ private fun ChatLongPressMenu(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+/** 重命名对话（0.2.75）：只改本地别名，仅自己可见；留空恢复原名。 */
+@Composable
+private fun RenameChatDialog(
+    chat: ChatItem,
+    currentAlias: String,
+    text: AppText,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(chat.id) { mutableStateOf(currentAlias) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text.renameChatTitle) },
+        text = {
+            Column {
+                Text(
+                    text = text.renameChatHint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                TextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = { Text(chat.displayTitle(text.deletedAccount)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name.trim()) }) { Text(text.save) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(text.cancel) }
         },
     )
 }
@@ -1840,6 +1924,8 @@ private fun ChatRow(
     text: AppText,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    // 0.2.75：本地别名——调用方算好的显示标题（设了别名就是别名）；不传显示原标题。
+    aliasTitle: String? = null,
     // 0.2.56：轻量玻璃——开着时每行半透明底 + 细高光（不走 Haze、不走着色器，
     // 滑动不卡）；关着时下面 modifier 与原来一模一样。
     liquidGlass: Boolean = false,
@@ -1936,7 +2022,8 @@ private fun ChatRow(
                 }
                 Text(
                     // 0.2.42：已删号的对话显示“已删除账号”，不用空标题。
-                    text = chat.displayTitle(text.deletedAccount),
+                    // 0.2.75：设了本地别名时显示别名。
+                    text = aliasTitle ?: chat.displayTitle(text.deletedAccount),
                     // 0.2.6：聊天名字放大到 17sp（加粗不变）。
                     style = HomeChatNameStyle,
                     // 0.2.2：名字显式白色（深色底上要看得清），预览显式浅灰。

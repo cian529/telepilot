@@ -342,6 +342,9 @@ fun ChatScreen(
     val onlineMemberCounts by repository.onlineMemberCounts.collectAsState()
     val background by settings.chatBackground.collectAsState()
     val text = rememberAppText(settings)
+    // 0.2.75：本地别名——设了别名的对话，顶栏/搜索标题显示别名（仅自己可见）。
+    val aliases by settings.chatAliases.collectAsState()
+    val effectiveTitle = aliases["$currentAccountId:$chatId"]?.takeIf { it.isNotBlank() } ?: title
     // 0.2.5：动画实际开关（聊天设置里的开关 + 省电模式视为关）。
     val animationsEnabled by settings.animationsEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
@@ -453,6 +456,10 @@ fun ChatScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    // 0.2.75：只看某人发言——成员行点进来的人（userId + 名字），非空时显示按人筛选的搜索页。
+    var senderFilter by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    // 0.2.75：长按发送键打开的发送选项（定时发送 / 静默发送）。
+    var showSendOptions by remember { mutableStateOf(false) }
     var showChannelInfo by remember { mutableStateOf(false) }
     // 0.2.70：定时发送——长按发送键打开日期/时间选择；已定时消息在 ⋮ 菜单里查看/取消。
     var showScheduleDialog by remember { mutableStateOf(false) }
@@ -1332,7 +1339,8 @@ fun ChatScreen(
         }
     }
 
-    val send = {
+    // 0.2.75：静默发送——send(true) 走 disableNotification，对方收到但不响铃。
+    val send: (Boolean) -> Unit = { silent ->
         val body = input.trim()
         if (body.isNotEmpty()) {
             val asId = sendAsAccountId
@@ -1348,7 +1356,7 @@ fun ChatScreen(
                 } else {
                     val replyId = replyingTo?.id ?: 0L
                     scope.launch {
-                        val sent = asRepo.sendTextAwait(chatId, body, replyToMessageId = replyId)
+                        val sent = asRepo.sendTextAwait(chatId, body, replyToMessageId = replyId, silent = silent)
                         if (sent != null) {
                             input = ""
                             replyingTo = null
@@ -1363,7 +1371,7 @@ fun ChatScreen(
                 }
             } else {
                 // 0.2.8：带着回复发（replyingTo != null 时）；发完清草稿、响发送提示音。
-                repository.sendText(chatId, body, replyToMessageId = replyingTo?.id ?: 0L)
+                repository.sendText(chatId, body, replyToMessageId = replyingTo?.id ?: 0L, silent = silent)
                 input = ""
                 replyingTo = null
                 scope.launch { repository.saveDraft(chatId, "") }
@@ -1426,12 +1434,34 @@ fun ChatScreen(
             ChatSearchScreen(
                 chatId = chatId,
                 // 0.2.42：已删号的对话标题显示“已删除账号”。
-                title = headerItem?.displayTitle(text.deletedAccount) ?: title,
+                // 0.2.75：设了本地别名时标题显示别名。
+                title = headerItem?.displayTitle(text.deletedAccount) ?: effectiveTitle,
                 repository = repository,
                 settings = settings,
                 onBack = { showSearch = false },
                 onJumpToMessage = { targetId ->
                     showSearch = false
+                    scrollToMessage(targetId)
+                },
+            )
+        }
+        return
+    }
+    // 0.2.75：只看某人发言——成员行点进来的人，按人筛选的搜索页
+    //（可再按关键字/媒体类型筛；点一条消息跳回原位置）。
+    val sender = senderFilter
+    if (sender != null) {
+        LinkUriHandlerProvider(settings) {
+            ChatSearchScreen(
+                chatId = chatId,
+                title = headerItem?.displayTitle(text.deletedAccount) ?: effectiveTitle,
+                repository = repository,
+                settings = settings,
+                senderId = sender.first,
+                senderName = sender.second,
+                onBack = { senderFilter = null },
+                onJumpToMessage = { targetId ->
+                    senderFilter = null
                     scrollToMessage(targetId)
                 },
             )
@@ -1453,6 +1483,11 @@ fun ChatScreen(
                 onOpenSearch = {
                     showChannelInfo = false
                     showSearch = true
+                },
+                // 0.2.75：只看某人发言——成员行点进来的人，进按人筛选的搜索页。
+                onViewMemberMessages = { userId, name ->
+                    senderFilter = userId to name
+                    showChannelInfo = false
                 },
                 onBack = { showChannelInfo = false },
             )
@@ -1521,7 +1556,10 @@ fun ChatScreen(
                             Column {
                                 Text(
                                     // 0.2.42：已删号的对话顶栏显示“已删除账号”。
-                                    text = item.displayTitle(text.deletedAccount),
+                                    // 0.2.75：设了本地别名时顶栏显示别名，否则显示对话原标题
+                                    //（用 headerItem 的实时标题，不用导航时传入的 title 参数）。
+                                    text = aliases["$currentAccountId:$chatId"]?.takeIf { it.isNotBlank() }
+                                        ?: item.displayTitle(text.deletedAccount),
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1555,7 +1593,7 @@ fun ChatScreen(
                             }
                         }
                     } else {
-                        Text(title)
+                        Text(effectiveTitle)
                     }
                 },
                 navigationIcon = {
@@ -1950,7 +1988,7 @@ fun ChatScreen(
                                     modifier = Modifier.fillMaxWidth()
                                         .clickable {
                                             input = "/${cmd.command}"
-                                            send()
+                                            send(false)
                                         }
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2106,7 +2144,7 @@ fun ChatScreen(
                             imeAction = if (sendOnEnter) ImeAction.Send else ImeAction.Default,
                         ),
                         keyboardActions = KeyboardActions(
-                            onSend = { send() },
+                            onSend = { send(false) },
                         ),
                         shape = RoundedCornerShape(24.dp),
                         colors = TextFieldDefaults.colors(
@@ -2229,8 +2267,8 @@ fun ChatScreen(
                                 .background(MaterialTheme.colorScheme.primary)
                                 // 0.2.70：长按发送键打开定时发送（点按仍是直接发）。
                                 .combinedClickable(
-                                    onClick = { send() },
-                                    onLongClick = { showScheduleDialog = true },
+                                    onClick = { send(false) },
+                                    onLongClick = { showSendOptions = true },
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -3247,6 +3285,21 @@ fun ChatScreen(
         )
     }
 
+    // 0.2.75：发送选项（长按发送键打开）：定时发送 / 静默发送。
+    if (showSendOptions) {
+        SendOptionsDialog(
+            text = text,
+            onDismiss = { showSendOptions = false },
+            onSchedule = {
+                showSendOptions = false
+                showScheduleDialog = true
+            },
+            onSilentSend = {
+                showSendOptions = false
+                send(true)
+            },
+        )
+    }
     // 0.2.70：定时发送对话框（长按发送键打开）。
     if (showScheduleDialog) {
         ScheduleSendDialog(
@@ -4156,6 +4209,39 @@ private fun MessageBubble(
     // 0.2.61：回应选择器弹窗的玻璃开关（AlbumBubble 同款，见上）。
     val liquidGlass by settings.liquidGlassEnabled.collectAsState()
     val text = rememberAppText(settings)
+    // 0.2.75：关键词过滤——开关开着且正文含过滤词时，气泡折叠成占位行，
+    // 点一下展开看原文（只影响本条本次显示；展开态按消息 id 记在气泡里，
+    // 滚出列表重组后恢复折叠。相册消息不折叠，只看单条气泡）。
+    val keywordFilterEnabled by settings.keywordFilterEnabled.collectAsState()
+    val keywordFilterWords by settings.keywordFilterWords.collectAsState()
+    var filteredExpanded by remember(message.id) { mutableStateOf(false) }
+    if (keywordFilterEnabled && !filteredExpanded &&
+        keywordFilterWords.any { w -> w.isNotBlank() && message.text.contains(w, ignoreCase = true) }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(bubbleRadius.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .clickable { filteredExpanded = true }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Default.Visibility,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = text.keywordFilterCollapsed,
+                style = ChatBodyStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
     // 0.2.21：气泡透明度——只改气泡背景的 alpha，文字/时间/翻译/已读色一律不动；
     // 深浅主题、纯黑、渐变/照片壁纸都走这一个 bubbleColor，全部覆盖。
     val bubbleColor = (if (own) {
@@ -5063,6 +5149,46 @@ private fun queryFileInfo(context: android.content.Context, uri: Uri): Pair<Stri
 }
 
 /**
+ * 发送选项对话框（0.2.75）：长按发送键打开。两个并列动作都放正文里
+ *（AlertDialog 只有确认/取消两个槽位，取消走确认按钮，跟 0.2.74 的
+ * 管理对话框同款做法）。静默发送直接发当前输入框内容，不改输入框。
+ */
+@Composable
+private fun SendOptionsDialog(
+    text: AppText,
+    onDismiss: () -> Unit,
+    onSchedule: () -> Unit,
+    onSilentSend: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text.send) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TextButton(
+                    onClick = onSchedule,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(text.scheduleSend) }
+                TextButton(
+                    onClick = onSilentSend,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(text.silentSend) }
+                Text(
+                    text = text.silentSendHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(text.cancel) }
+        },
+        dismissButton = {},
+    )
+}
+
+/**
  * 定时发送对话框（0.2.70）：长按发送键打开。两步：先选日期（DatePickerDialog），
  * 再选时间（TimePicker）；确认时把本地时间转成 Unix 秒回给调用方。
  * 过去的时间不让确认（服务端会拒，提前 Toast）。
@@ -5474,7 +5600,12 @@ private fun DocumentMessageContent(
                 downloading = true
                 scope.launch {
                     val file = withContext(Dispatchers.IO) {
-                        repository.downloadFile(message.documentFileId)
+                        // 0.2.75：文件走下载跟踪器——下载管理页能看到进度、暂停/继续/取消。
+                repository.downloadFileTracked(
+                    message.documentFileId,
+                    message.documentFileName.ifEmpty { text.attachFile },
+                    message.documentFileSize,
+                )
                     }
                     downloading = false
                     if (file == null) {
@@ -7173,6 +7304,8 @@ private fun ThreadScreen(
 /**
  * 本聊天搜索页（0.2.7，SearchChatMessages）：
  * 输入关键字（停 400ms 后查），结果按时间升序，点一条跳回对话里那条消息。
+ * 0.2.75：只看某人发言——senderId 非空时按发送人筛选（SearchChatMessages
+ * 的 senderId 字段），关键字可空；媒体类型 chips 再筛图片/视频/文件。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -7183,26 +7316,44 @@ private fun ChatSearchScreen(
     settings: SettingsStore,
     onBack: () -> Unit,
     onJumpToMessage: (Long) -> Unit,
+    // 0.2.75：只看某人发言——传了 senderId 就按人筛选，senderName 只做显示。
+    senderId: Long? = null,
+    senderName: String? = null,
 ) {
     val scope = rememberCoroutineScope()
     // 0.2.61：Liquid Glass 全面开铺——搜索顶栏变玻璃胶囊，结果行变玻璃行。
     val liquidGlass by settings.liquidGlassEnabled.collectAsState()
     val powerSaver by settings.powerSaver.collectAsState()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val text = rememberAppText(settings)
     val searchHazeState = remember { HazeState() }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<ChatMessage>?>(null) }
     var searching by remember { mutableStateOf(false) }
+    // 0.2.75：媒体类型筛选——0 全部、1 图片、2 视频、3 文件。
+    var mediaFilter by remember { mutableStateOf(0) }
 
-    LaunchedEffect(query) {
-        if (query.isBlank()) {
+    LaunchedEffect(query, mediaFilter, senderId) {
+        val sender = senderId
+        // 没传人、又没关键字时不查；传了人时关键字可空（查此人全部消息）。
+        if (sender == null && query.isBlank()) {
             results = null
             searching = false
             return@LaunchedEffect
         }
         searching = true
         kotlinx.coroutines.delay(400L)
-        results = repository.searchChatMessages(chatId, query)
+        val filter = when (mediaFilter) {
+            1 -> TdApi.SearchMessagesFilterPhoto()
+            2 -> TdApi.SearchMessagesFilterVideo()
+            3 -> TdApi.SearchMessagesFilterDocument()
+            else -> TdApi.SearchMessagesFilterEmpty()
+        }
+        results = if (sender != null) {
+            repository.searchChatMessagesBySender(chatId, sender, query, filter)
+        } else {
+            repository.searchChatMessages(chatId, query)
+        }
         searching = false
     }
 
@@ -7265,9 +7416,50 @@ private fun ChatSearchScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            // 0.2.75：只看某人发言——标题行 + 媒体类型 chips（全部/图片/视频/文件）。
+            if (senderId != null) {
+                Text(
+                    text = "${text.senderMessagesTitle}：${senderName ?: ""}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val chipLabels = listOf(
+                        text.senderFilterAll,
+                        text.senderFilterPhoto,
+                        text.senderFilterVideo,
+                        text.senderFilterFile,
+                    )
+                    chipLabels.forEachIndexed { idx, label ->
+                        val selected = mediaFilter == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                )
+                                .clickable { mediaFilter = idx }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
             val list = results
             when {
-                query.isBlank() -> {
+                senderId == null && query.isBlank() -> {
                     Text(
                         text = "输入关键字搜索本聊天的消息。",
                         style = MaterialTheme.typography.bodyMedium,
@@ -7285,7 +7477,8 @@ private fun ChatSearchScreen(
                 }
                 list == null || list.isEmpty() -> {
                     Text(
-                        text = "没有找到相关消息。",
+                        // 0.2.75：按人筛选时没结果，说明此人没发过这类消息。
+                        text = if (senderId != null) text.senderMessagesEmpty else "没有找到相关消息。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -7320,7 +7513,17 @@ private fun ChatSearchScreen(
                                     maxLines = 1,
                                 )
                                 Text(
-                                    text = message.text,
+                                    // 0.2.75：媒体消息没文字时显示类型（按人筛选看媒体时
+                                    // 否则整行是空的）；语音/视频/文件同理。
+                                    text = message.text.ifBlank {
+                                        when {
+                                            message.photoFileId != 0L -> "[图片]"
+                                            message.videoFileId != 0L -> "[视频]"
+                                            message.documentFileId != 0L -> "[文件]"
+                                            message.voiceFileId != 0L -> "[语音]"
+                                            else -> "[消息]"
+                                        }
+                                    },
                                     style = ChatBodyStyle,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 2,
@@ -7355,12 +7558,19 @@ private fun ChannelInfoScreen(
     onToggleMute: () -> Unit,
     onOpenSearch: () -> Unit,
     onBack: () -> Unit,
+    // 0.2.75：只看某人发言——成员行点进来的人（userId + 名字），由 ChatScreen
+    // 接去按人筛选的搜索页；频道不传（订阅者不发言）。
+    onViewMemberMessages: ((Long, String) -> Unit)? = null,
 ) {
     var description by remember { mutableStateOf<String?>(null) }
     // 0.2.52：邀请链接（群主/管理员才有，普通成员返回 null、不显示这一行）。
     var inviteLink by remember { mutableStateOf<String?>(null) }
     // 0.2.54：订阅者列表页开关（本页内叠加，返回回到频道信息页）。
     var showSubscribers by remember { mutableStateOf(false) }
+    // 0.2.75：一键删自己消息——确认弹窗态 + 正在删。
+    var showDeleteOwnConfirm by remember { mutableStateOf(false) }
+    var deletingOwn by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     // 0.2.61：Liquid Glass 全面开铺——顶栏变玻璃胶囊，三行变玻璃行。
@@ -7368,6 +7578,7 @@ private fun ChannelInfoScreen(
     val powerSaver by settings.powerSaver.collectAsState()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val channelHazeState = remember { HazeState() }
+    val text = rememberAppText(settings)
     LaunchedEffect(item.id) {
         description = repository.loadChatDescription(item.id)
         inviteLink = repository.loadInviteLink(item.id)
@@ -7379,6 +7590,7 @@ private fun ChannelInfoScreen(
             repository = repository,
             settings = settings,
             onBack = { showSubscribers = false },
+            onViewMemberMessages = onViewMemberMessages,
         )
         return
     }
@@ -7560,8 +7772,65 @@ private fun ChannelInfoScreen(
                         )
                     }
                 }
+                // 0.2.75：一键删掉自己在这个群的消息（仅群组；频道里发帖走消息长按删）。
+                // 删前二次确认，只删自己的消息（DeleteChatMessagesBySender，
+                // senderId = MessageSenderUser(自己)）。
+                if (!isChannel) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .liquidGlassRow(isDark, liquidGlass)
+                            .clickable { showDeleteOwnConfirm = true }
+                            .padding(
+                                horizontal = if (liquidGlass) 12.dp else 0.dp,
+                                vertical = 8.dp,
+                            ),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = text.deleteOwnMessages,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
         }
+    }
+    // 0.2.75：一键删自己消息的二次确认（删完 Toast 报结果，不自动退页）。
+    if (showDeleteOwnConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!deletingOwn) showDeleteOwnConfirm = false },
+            title = { Text(text.deleteOwnMessages) },
+            text = { Text(text.deleteOwnMessagesConfirm) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteOwnConfirm = false
+                        if (deletingOwn) return@TextButton
+                        deletingOwn = true
+                        scope.launch {
+                            val ok = repository.deleteOwnMessagesInChat(item.id)
+                            deletingOwn = false
+                            Toast.makeText(
+                                context,
+                                if (ok) text.deleteOwnMessagesDone else text.deleteOwnMessagesFailed,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                    enabled = !deletingOwn,
+                ) { Text(text.delete, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteOwnConfirm = false }) { Text(text.cancel) }
+            },
+        )
     }
 }
 
@@ -7578,6 +7847,8 @@ private fun SubscribersScreen(
     repository: ChatRepository,
     settings: SettingsStore,
     onBack: () -> Unit,
+    // 0.2.75：只看某人发言——点成员行进按人筛选的搜索页；频道不传。
+    onViewMemberMessages: ((Long, String) -> Unit)? = null,
 ) {
     val isChannel = item.type == ChatType.Channel
     val text = rememberAppText(settings)
@@ -7814,8 +8085,17 @@ private fun SubscribersScreen(
                                 // 0.2.74：群管理入口——有管理权的号长按成员行弹管理菜单；
                                 // 创建者、自己、频道机器人（userId=0 的 MessageSenderChat
                                 // 行）不进菜单；没权限的号长按没反应。
+                                // 0.2.75：只看某人发言——点成员行看他在这个群发过的消息
+                                //（仅群组；频道里订阅者不发言，userId=0 的行也不进）。
                                 .combinedClickable(
-                                    onClick = {},
+                                    onClick = {
+                                        if (!isChannel && member.userId != 0L) {
+                                            onViewMemberMessages?.invoke(
+                                                member.userId,
+                                                member.displayName.ifEmpty { "未知用户" },
+                                            )
+                                        }
+                                    },
                                     onLongClick = {
                                         if (canManage && member.userId != 0L &&
                                             member.userId != myUserId &&

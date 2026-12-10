@@ -1154,11 +1154,11 @@ class ChatRepository(
      * 发文字消息。replyToMessageId 非 0 时作为对那条消息的回复发
      * （0.2.7 讨论串用；SendMessage.replyTo = InputMessageReplyToMessage）。
      */
-    fun sendText(chatId: Long, text: String, replyToMessageId: Long = 0L) {
+    fun sendText(chatId: Long, text: String, replyToMessageId: Long = 0L, silent: Boolean = false) {
         val body = text.trim()
         if (body.isEmpty()) return
         scope.launch {
-            val sent = sendTextAwait(chatId, body, replyToMessageId)
+            val sent = sendTextAwait(chatId, body, replyToMessageId, silent = silent)
             if (sent != null) {
                 // 自己的消息随后也会经 UpdateNewMessage / UpdateMessageSendSucceeded 到达；
                 // 这里先行补位，发送后列表不留白。失败时不走这里，
@@ -1180,6 +1180,8 @@ class ChatRepository(
         replyToMessageId: Long = 0L,
         // 0.2.70：定时发送——sendDate>0（Unix 秒）时带 schedulingState。
         sendDate: Int = 0,
+        // 0.2.75：静默发送——对方收到消息但不响铃。
+        silent: Boolean = false,
     ): TdApi.Message? {
         val body = text.trim()
         if (body.isEmpty()) return null
@@ -1200,9 +1202,13 @@ class ChatRepository(
             // 0.2.70：定时发送——javap 核过 1.8.71：
             // MessageSendOptions.schedulingState /
             // MessageSchedulingStateSendAtDate(sendDate, repeatPeriod)。
-            if (sendDate > 0) {
+            // 0.2.75：静默发送——MessageSendOptions.disableNotification（javap 核过）。
+            if (sendDate > 0 || silent) {
                 options = TdApi.MessageSendOptions().apply {
-                    schedulingState = TdApi.MessageSchedulingStateSendAtDate(sendDate, 0)
+                    if (sendDate > 0) {
+                        schedulingState = TdApi.MessageSchedulingStateSendAtDate(sendDate, 0)
+                    }
+                    disableNotification = silent
                 }
             }
             inputMessageContent = content
@@ -2754,6 +2760,8 @@ class ChatRepository(
             is TdApi.UpdateMessageSendFailed -> onSendFailed(update)
             is TdApi.UpdateFile -> {
                 val file = update.file
+                // 0.2.75：下载管理——进度与完成都推给跟踪器（只含注册过的下载）。
+                DownloadTracker.onFileUpdate(client.accountId, file)
                 val local = file.local
                 if (local?.isDownloadingCompleted == true && !local.path.isNullOrEmpty()) {
                     completedFilePaths[file.id] = local.path
@@ -3517,6 +3525,57 @@ class ChatRepository(
         return found.messages?.map { toChatMessage(it) }?.sortedBy { it.id } ?: emptyList()
     }
 
+    /**
+     * 0.2.75：只看某人发言——SearchChatMessages 按发送人过滤（javap 核过 1.8.71：
+     * senderId: MessageSender；query 为空 + senderId 是官方“看某人消息”的组合，
+     * TDLib 文档原话是 query/senderId/filter 的组合按官方实现需要支持）。
+     * filter 选媒体类型（全部/图片/视频/文件），前 50 条，按时间升序回。
+     */
+    suspend fun searchChatMessagesBySender(
+        chatId: Long,
+        senderUserId: Long,
+        query: String = "",
+        filter: TdApi.SearchMessagesFilter = TdApi.SearchMessagesFilterEmpty(),
+    ): List<ChatMessage> {
+        val result = sendAwait(
+            TdApi.SearchChatMessages().apply {
+                this.chatId = chatId
+                topicId = null
+                this.query = query.trim()
+                senderId = TdApi.MessageSenderUser(senderUserId)
+                fromMessageId = 0
+                offset = 0
+                limit = 50
+                this.filter = filter
+            },
+        )
+        val found = result as? TdApi.FoundChatMessages ?: return emptyList()
+        return found.messages?.map { toChatMessage(it) }?.sortedBy { it.id } ?: emptyList()
+    }
+
+    /**
+     * 0.2.75：一键删掉自己在这个群的消息——DeleteChatMessagesBySender（javap 核过
+     * 1.8.71：DeleteChatMessagesFromUser 不存在，正确函数是 BySender(chatId, senderId)）。
+     * 只删自己的（senderId = 自己）；超大群组可用，普通群组服务端可能拒绝，失败返回 false。
+     */
+    suspend fun deleteOwnMessagesInChat(chatId: Long): Boolean {
+        val me = myId()
+        if (me == 0L) return false
+        val result = sendAwait(
+            TdApi.DeleteChatMessagesBySender().apply {
+                this.chatId = chatId
+                senderId = TdApi.MessageSenderUser(me)
+            },
+        )
+        if (result is TdApi.Error) {
+            CrashLogger.log(
+                "DeleteOwnMessages failed chat=$chatId code=${result.code} msg=${result.message}",
+            )
+            return false
+        }
+        return result is TdApi.Ok
+    }
+
     /** 频道/群组简介（0.2.7）：超大群组/频道走 GetSupergroupFullInfo，普通群组走 GetBasicGroupFullInfo。 */
     suspend fun loadChatDescription(chatId: Long): String {
         val targetChatId = chatId
@@ -3796,6 +3855,48 @@ class ChatRepository(
 
     /** fileId -> 本地文件的公开入口（头像大图、动态封面、贴纸等用）。 */
     suspend fun downloadFile(fileId: Int): File? = downloadFileById(fileId)
+
+    /**
+     * 0.2.75：下载管理——注册并下载（文档消息点按下载走这里，进度进跟踪器）。
+     * 30 秒超时/失败时记 Failed，下载页里可重试。
+     */
+    suspend fun downloadFileTracked(fileId: Int, fileName: String, totalBytes: Long): File? {
+        DownloadTracker.register(client.accountId, fileId, fileName, totalBytes)
+        val file = downloadFileById(fileId)
+        if (file == null) DownloadTracker.markFailed(client.accountId, fileId)
+        return file
+    }
+
+    /**
+     * 0.2.75：暂停下载——CancelDownloadFile（onlyIfPending=false，连进行中的也停；
+     * javap 核过 1.8.71）。TDLib 保留已下载的部分，继续时从断点续下。
+     */
+    fun cancelDownload(fileId: Int) {
+        client.send(
+            TdApi.CancelDownloadFile().apply {
+                this.fileId = fileId
+                onlyIfPending = false
+            },
+        ) { }
+        DownloadTracker.markPaused(client.accountId, fileId)
+    }
+
+    /**
+     * 0.2.75：继续下载——再发一次 DownloadFile（不等待），TDLib 从已下载部分续下；
+     * 完成经 UpdateFile 推回跟踪器。
+     */
+    fun resumeDownload(fileId: Int) {
+        DownloadTracker.markDownloading(client.accountId, fileId)
+        client.send(
+            TdApi.DownloadFile().apply {
+                this.fileId = fileId
+                priority = 1
+                offset = 0
+                limit = 0
+                synchronous = false
+            },
+        ) { }
+    }
 
     /** 自己 userId（GetMe）。 */
     private suspend fun myUserId(): Long {
