@@ -19,6 +19,7 @@ import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -365,6 +366,57 @@ fun ChatScreen(
     // 0.2.8：长按消息菜单的状态（回复/复制/转发/删除/编辑/置顶）。
     var replyingTo by remember { mutableStateOf<ChatMessage?>(null) }
     var longPressMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    // 0.2.76：合并发送——长按菜单进选择模式，点消息加入/取消，底部栏合并一次发出。
+    // 非空即在选择模式；换对话时清掉，别把上一个对话的选中带过来。
+    var combineSelected by remember(chatId) { mutableStateOf<Set<Long>>(emptySet()) }
+    // 可合并的文字：纯文字消息的正文，或图片/文件消息的配文（无配文时 text
+    // 是空串）；其余类型返回 null。音频/视频消息等在 toChatMessage 里
+    // text 是 "[音频]" 这类占位，以 "[" 开头的一律不算正文。
+    fun mergeableText(message: ChatMessage): String? {
+        if (message.photoFileId != 0 || message.documentFileId != 0) {
+            return message.text.takeIf { it.isNotBlank() }
+        }
+        if (message.videoFileId != 0 || message.voiceDurationSec > 0 ||
+            message.animationFileId != 0 || message.stickerFileId != 0 ||
+            message.poll != null || message.location != null || message.contact != null
+        ) {
+            return null
+        }
+        return message.text.takeIf { it.isNotBlank() && !it.startsWith("[") }
+    }
+    fun toggleCombine(message: ChatMessage) {
+        if (mergeableText(message) == null) {
+            Toast.makeText(context, text.combineOnlyText, Toast.LENGTH_SHORT).show()
+            return
+        }
+        combineSelected = if (message.id in combineSelected) {
+            combineSelected - message.id
+        } else {
+            combineSelected + message.id
+        }
+    }
+    fun sendCombined() {
+        val picked = combineSelected.mapNotNull { id ->
+            messages.firstOrNull { it.id == id }?.let { msg ->
+                mergeableText(msg)?.let { msg to it }
+            }
+        }.sortedWith(compareBy({ it.first.time }, { it.first.id }))
+        if (picked.size < 2) return
+        val merged = picked.joinToString("\n\n") { it.second }
+        scope.launch {
+            val sent = repository.sendTextAwait(chatId, merged)
+            if (sent != null) {
+                combineSelected = emptySet()
+            } else {
+                Toast.makeText(context, text.sendFailed, Toast.LENGTH_SHORT).show()
+                CrashLogger.log("CombineSend failed chat=$chatId count=${picked.size}")
+            }
+        }
+    }
+    // 0.2.76：选择模式下系统返回键先退模式，不直接退对话（官方同款）。
+    BackHandler(enabled = combineSelected.isNotEmpty()) {
+        combineSelected = emptySet()
+    }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var forwardMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var deleteMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
@@ -1708,7 +1760,31 @@ fun ChatScreen(
             }
         },
         bottomBar = {
-            if (joinState == ChatRepository.JoinState.JOINABLE ||
+            // 0.2.76：合并发送选择模式——底部栏变“已选 N 条 + 取消 + 合并发送”，
+            // 顶掉加入栏/静音行/输入框；退出模式后恢复原样。
+            if (combineSelected.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { combineSelected = emptySet() }) {
+                        Text(text.cancel)
+                    }
+                    Text(
+                        text = text.combineSelected.format(combineSelected.size),
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.Center,
+                        style = ChatBodyStyle,
+                    )
+                    Button(
+                        onClick = { sendCombined() },
+                        enabled = combineSelected.size >= 2,
+                    ) {
+                        Text(text.combineSend)
+                    }
+                }
+            } else if (joinState == ChatRepository.JoinState.JOINABLE ||
                 joinState == ChatRepository.JoinState.REQUEST_NEEDED ||
                 joinState == ChatRepository.JoinState.REQUEST_SENT
             ) {
@@ -2493,7 +2569,9 @@ fun ChatScreen(
                                         bubbleOpacity = bubbleOpacity,
                                         pureBlack = pureBlack,
                                         messageFontSize = messageFontSize,
-                                        onLongPressMessage = { longPressMessage = it },
+                                        onLongPressMessage = {
+                                            if (combineSelected.isNotEmpty()) toggleCombine(it) else longPressMessage = it
+                                        },
                                     )
                                 }
                                 if (isGroup) {
@@ -2566,11 +2644,31 @@ fun ChatScreen(
                         exit = ExitTransition.None,
                     ) {
                         // 0.2.8：长按消息出操作菜单（回复/复制/转发/删除/编辑/置顶）。
+                        // 0.2.76：合并发送选择模式——点按/长按切换选中（选中行淡蓝底），
+                        // 长按不再出菜单；退出模式后恢复原样。
+                        val isCombineSelected = message.id in combineSelected
                         Column(
                             modifier = Modifier.fillMaxWidth()
+                                .background(
+                                    if (isCombineSelected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
                                 .combinedClickable(
-                                    onClick = {},
-                                    onLongClick = { longPressMessage = message },
+                                    onClick = {
+                                        if (combineSelected.isNotEmpty()) {
+                                            toggleCombine(message)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (combineSelected.isNotEmpty()) {
+                                            toggleCombine(message)
+                                        } else {
+                                            longPressMessage = message
+                                        }
+                                    },
                                 ),
                         ) {
                         if (showDate) {
@@ -2625,7 +2723,9 @@ fun ChatScreen(
                                             voiceSpeed = voicePlayer.speed,
                                             onVoiceSpeedCycle = { voicePlayer.cycleSpeed() },
                                             // 0.2.48：单张图的长按回调（图上点按吃手势，不传就没菜单）。
-                                            onLongPressMessage = { longPressMessage = it },
+                                            onLongPressMessage = {
+                                            if (combineSelected.isNotEmpty()) toggleCombine(it) else longPressMessage = it
+                                        },
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -2674,7 +2774,9 @@ fun ChatScreen(
                                             voiceSpeed = voicePlayer.speed,
                                             onVoiceSpeedCycle = { voicePlayer.cycleSpeed() },
                                             // 0.2.48：单张图的长按回调（图上点按吃手势，不传就没菜单）。
-                                            onLongPressMessage = { longPressMessage = it },
+                                            onLongPressMessage = {
+                                            if (combineSelected.isNotEmpty()) toggleCombine(it) else longPressMessage = it
+                                        },
                                         )
                                     }
                                 }
@@ -2720,7 +2822,9 @@ fun ChatScreen(
                                 voiceSpeed = voicePlayer.speed,
                                 onVoiceSpeedCycle = { voicePlayer.cycleSpeed() },
                                 // 0.2.48：单张图的长按回调（图上点按吃手势，不传就没菜单）。
-                                onLongPressMessage = { longPressMessage = it },
+                                onLongPressMessage = {
+                                            if (combineSelected.isNotEmpty()) toggleCombine(it) else longPressMessage = it
+                                        },
                             )
                         }
                         } // Column（0.2.8 长按包装）
@@ -2904,6 +3008,14 @@ fun ChatScreen(
             },
             onForward = {
                 forwardMessage = pressed
+                longPressMessage = null
+            },
+            onCombine = {
+                if (mergeableText(pressed) == null) {
+                    Toast.makeText(context, text.combineOnlyText, Toast.LENGTH_SHORT).show()
+                } else {
+                    combineSelected = setOf(pressed.id)
+                }
                 longPressMessage = null
             },
             onDelete = {
@@ -3626,6 +3738,8 @@ private fun MessageLongPressMenu(
     onReply: () -> Unit,
     onEdit: () -> Unit,
     onForward: () -> Unit,
+    // 0.2.76：合并发送——进选择模式。
+    onCombine: () -> Unit,
     onDelete: () -> Unit,
     onTogglePin: () -> Unit,
     onAiDraft: () -> Unit,
@@ -3674,6 +3788,8 @@ private fun MessageLongPressMenu(
                     )
                 }
                 ChatMenuRow(label = "转发", onClick = onForward)
+                // 0.2.76：合并发送——进选择模式（非文字消息点按会 Toast，不进模式）。
+                ChatMenuRow(label = text.combineSend, onClick = onCombine)
                 // 0.2.40：AI 写回复（文本消息）/ 转文字（语音消息）。
                 if (message.text.isNotBlank()) {
                     ChatMenuRow(label = "AI 写回复", onClick = onAiDraft)

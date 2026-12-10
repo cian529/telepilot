@@ -162,6 +162,10 @@ class AppText {
     var renameChatTitle: String = ""
     var renameChatHint: String = ""
     var renameDone: String = ""
+    // 0.2.76：多条消息合并一次发出。
+    var combineSend: String = ""
+    var combineSelected: String = ""
+    var combineOnlyText: String = ""
     var fileNoSelection: String = ""
     var fileDownloadFailed: String = ""
     var fileDownloaded: String = ""
@@ -434,6 +438,10 @@ private val ZH = AppText().apply {
     renameChatTitle = "重命名对话"
     renameChatHint = "输入新名字，留空恢复原名"
     renameDone = "已重命名"
+    // 0.2.76
+    combineSend = "合并发送"
+    combineSelected = "已选 %d 条"
+    combineOnlyText = "只能合并文字消息"
     fileNoSelection = "没有选择文件"
     fileDownloadFailed = "下载失败"
     fileDownloaded = "已下载到本地"
@@ -703,6 +711,10 @@ private val EN = AppText().apply {
     renameChatTitle = "Rename chat"
     renameChatHint = "Enter a new name, leave empty to restore"
     renameDone = "Renamed"
+    // 0.2.76
+    combineSend = "Combine & send"
+    combineSelected = "%d selected"
+    combineOnlyText = "Only text messages can be combined"
     fileNoSelection = "No file selected"
     fileDownloadFailed = "Download failed"
     fileDownloaded = "Downloaded"
