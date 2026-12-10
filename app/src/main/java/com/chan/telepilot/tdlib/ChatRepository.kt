@@ -2028,6 +2028,8 @@ class ChatRepository(
         val text = when (content) {
             is TdApi.MessageText -> content.text?.text ?: ""
             is TdApi.MessagePhoto -> content.caption?.text ?: ""
+            // 0.2.73：文件消息的说明文字也进 text（气泡里文件行下方显示），没说明就是空串。
+            is TdApi.MessageDocument -> content.caption?.text ?: ""
             else -> contentPreview(content)
         }
         when (val sender = msg.senderId) {
@@ -2047,6 +2049,9 @@ class ChatRepository(
         val video = (content as? TdApi.MessageVideo)?.video
         val animation = (content as? TdApi.MessageAnimation)?.animation
         val sticker = (content as? TdApi.MessageSticker)?.sticker
+        // 0.2.73：文件消息（MessageDocument）的文件字段；javap 核过 1.8.71：
+        // Document.fileName/mimeType/document(File)，File.id/size。
+        val document = (content as? TdApi.MessageDocument)?.document
         // 0.2.44：动态表情（MessageAnimatedEmoji）的贴纸也走贴纸字段（通常是 .tgs，
         // 也有 .webm 的），否则气泡里只剩占位文案“[动态表情]”。
         val animatedEmojiSticker =
@@ -2091,6 +2096,11 @@ class ChatRepository(
                 animatedEmojiSticker?.format is TdApi.StickerFormatWebm,
             stickerThumbFileId = sticker?.thumbnail?.file?.id
                 ?: animatedEmojiSticker?.thumbnail?.file?.id ?: 0,
+            // 0.2.73：文件消息字段。
+            documentFileId = document?.document?.id ?: 0,
+            documentFileName = document?.fileName ?: "",
+            documentFileSize = document?.document?.size ?: 0,
+            documentMimeType = document?.mimeType ?: "",
             inlineKeyboard = toInlineKeyboard(msg.replyMarkup),
         )
     }

@@ -258,6 +258,31 @@ class MediaRepository(
     }
 
     /**
+     * 通用文件发送（0.2.73）：任意文件按文档发，保留原文件名与扩展名，说明可空。
+     * 与 sendPhotoOriginal 同一路（InputMessageDocument + InputFileLocal），
+     * 只是前缀改 "doc"；发送失败时删掉刚拷过去的临时文件。
+     */
+    suspend fun sendDocument(chatId: Long, uri: Uri, caption: String, context: Context): Boolean {
+        val dest = copyUriToFilePreservingName(uri, context, "doc") ?: return false
+        val inputFile = TdApi.InputFileLocal()
+        inputFile.path = dest.absolutePath
+        val captionText = TdApi.FormattedText()
+        captionText.text = caption
+        captionText.entities = arrayOf<TdApi.TextEntity>()
+        val content = TdApi.InputMessageDocument().apply {
+            document = TdApi.InputDocument().apply {
+                document = inputFile
+                thumbnail = null
+                disableContentTypeDetection = false
+            }
+            this.caption = captionText
+        }
+        val ok = sendContentAwait(chatId, content)
+        if (!ok) dest.delete()
+        return ok
+    }
+
+    /**
      * 选图 Uri → 拷到应用 files 目录（文件名：前缀 + 时间戳 + .jpg），
      * 拷失败返回 null（调用方删已拷的、按失败处理）。
      */

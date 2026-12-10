@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -75,7 +76,9 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mood
@@ -494,6 +497,22 @@ fun ChatScreen(
         } else {
             photosToSend = uris
             photoCaption = ""
+        }
+    }
+
+    // 0.2.73：发送文件——系统文件选择器（任意类型单文件），选完出文件发送框
+    // （文件名 + 大小 + 说明），点发送按文档发。
+    var fileToSend by remember { mutableStateOf<Uri?>(null) }
+    var fileCaption by remember { mutableStateOf("") }
+    var sendingFile by remember { mutableStateOf(false) }
+    // 0.2.73：附件菜单（图片 / 文件）——点附件按钮弹出，不再直进相册。
+    var showAttachMenu by remember { mutableStateOf(false) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) {
+            Toast.makeText(context, text.fileNoSelection, Toast.LENGTH_SHORT).show()
+        } else {
+            fileToSend = uri
+            fileCaption = ""
         }
     }
 
@@ -1937,7 +1956,7 @@ fun ChatScreen(
                     // 还是原来的 IconButton，位置与功能不变。
                     if (liquidGlass) {
                         GlassCircleButton(
-                            onClick = { photoPicker.launch("image/*") },
+                            onClick = { showAttachMenu = true },
                             isDark = isDark,
                             enabled = true,
                         ) {
@@ -1950,7 +1969,7 @@ fun ChatScreen(
                         }
                     } else {
                         IconButton(
-                            onClick = { photoPicker.launch("image/*") },
+                            onClick = { showAttachMenu = true },
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
@@ -1960,6 +1979,32 @@ fun ChatScreen(
                                 modifier = Modifier.size(24.dp),
                             )
                         }
+                    }
+                    // 0.2.73：附件菜单（图片 / 文件）——照 ⋮ 菜单的 DropdownMenu 做法。
+                    DropdownMenu(
+                        expanded = showAttachMenu,
+                        onDismissRequest = { showAttachMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(text.attachPhoto) },
+                            onClick = {
+                                showAttachMenu = false
+                                photoPicker.launch("image/*")
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Image, contentDescription = null)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(text.attachFile) },
+                            onClick = {
+                                showAttachMenu = false
+                                filePicker.launch(arrayOf("*/*"))
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.AttachFile, contentDescription = null)
+                            },
+                        )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     // 0.2.4：有文字时实心强调蓝圆 + 白纸飞机；没文字时蓝色圆形语音按钮（官方样式）。
@@ -2955,6 +3000,35 @@ fun ChatScreen(
             onEditUri = openPhotoEditor,
             liquidGlass = liquidGlass,
             isDark = isDark,
+            text = text,
+        )
+    }
+
+    // 0.2.73：发送文件框——文件名 + 大小 + 说明，点发送按文档发（说明可空）。
+    val pendingFile = fileToSend
+    if (pendingFile != null) {
+        FileSendDialog(
+            uri = pendingFile,
+            caption = fileCaption,
+            onCaptionChange = { fileCaption = it },
+            sending = sendingFile,
+            onSend = {
+                sendingFile = true
+                scope.launch {
+                    val ok = mediaRepository.sendDocument(chatId, pendingFile, fileCaption.trim(), context)
+                    sendingFile = false
+                    if (ok) {
+                        fileToSend = null
+                        fileCaption = ""
+                    } else {
+                        Toast.makeText(context, text.sendFailed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = {
+                fileToSend = null
+                fileCaption = ""
+            },
             text = text,
         )
     }
@@ -4026,6 +4100,21 @@ private fun MessageBubble(
                             isRead = isRead,
                             color = bubbleSecondary,
                         )
+                    } else if (message.documentFileId != 0) {
+                        // 0.2.73：文件消息——文件名 + 大小 + 点按下载/打开；说明文字
+                        // 在文件行下方（MediaCaption，走 text 里的 caption）。
+                        DocumentMessageContent(
+                            message = message,
+                            repository = repository,
+                            text = text,
+                        )
+                        MediaCaption(message = message, own = own, isDark = isDark, bodyStyle = bodyStyle)
+                        BubbleTimestampRow(
+                            message = message,
+                            own = own,
+                            isRead = isRead,
+                            color = bubbleSecondary,
+                        )
                     } else {
                         // 0.2.3：时间戳 inline——跟在正文最后一行末尾，不单独占一行。
                         // 内容右侧预留时间戳宽度，时间戳行贴在 Box 右下角。
@@ -4602,6 +4691,86 @@ private fun PhotoCaptionDialog(
 
 
 /**
+ * 发送文件框（0.2.73）：文件名 + 大小 + 说明输入框 + 发送按钮；
+ * 说明可空，点发送按文档发。文件名/大小从 Uri 的 OpenableColumns 查。
+ */
+@Composable
+private fun FileSendDialog(
+    uri: Uri,
+    caption: String,
+    onCaptionChange: (String) -> Unit,
+    sending: Boolean,
+    onSend: () -> Unit,
+    onDismiss: () -> Unit,
+    text: AppText,
+) {
+    val context = LocalContext.current
+    var fileName by remember(uri) { mutableStateOf("") }
+    var fileSize by remember(uri) { mutableStateOf(0L) }
+    LaunchedEffect(uri) {
+        val info = withContext(Dispatchers.IO) { queryFileInfo(context, uri) }
+        fileName = info.first
+        fileSize = info.second
+    }
+    AlertDialog(
+        onDismissRequest = { if (!sending) onDismiss() },
+        title = {
+            Text(
+                text = fileName.ifEmpty { text.attachFile },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = formatFileSize(fileSize),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = caption,
+                    onValueChange = onCaptionChange,
+                    placeholder = { Text(text.addCaption) },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4,
+                    enabled = !sending,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onSend, enabled = !sending) {
+                Text(if (sending) text.sending else text.send)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (!sending) onDismiss() }, enabled = !sending) {
+                Text(text.cancel)
+            }
+        },
+    )
+}
+
+/** Uri →（显示名，大小字节）：查 OpenableColumns，查不到给空名/0（0.2.73）。 */
+private fun queryFileInfo(context: android.content.Context, uri: Uri): Pair<String, Long> {
+    var name = ""
+    var size = 0L
+    try {
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (cursor.moveToFirst()) {
+                if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: ""
+                if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+            }
+        }
+    } catch (_: Exception) {
+    }
+    return name to size
+}
+
+/**
  * 定时发送对话框（0.2.70）：长按发送键打开。两步：先选日期（DatePickerDialog），
  * 再选时间（TimePicker）；确认时把本地时间转成 Unix 秒回给调用方。
  * 过去的时间不让确认（服务端会拒，提前 Toast）。
@@ -4980,6 +5149,88 @@ private fun VideoLikeMessageContent(
             },
         )
     }
+}
+
+/**
+ * 文件消息（0.2.73）：文件名 + 大小一行，点按下载（DownloadFile）后用系统
+ * 应用打开（openMediaFile，照视频消息的打开方式）；下完再点直接打开。
+ * 下载中显示进度条，失败 Toast。
+ */
+@Composable
+private fun DocumentMessageContent(
+    message: ChatMessage,
+    repository: ChatRepository?,
+    text: AppText,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var downloading by remember { mutableStateOf(false) }
+    var downloadedFile by remember { mutableStateOf<File?>(null) }
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .clickable {
+                if (repository == null || downloading) return@clickable
+                val done = downloadedFile
+                if (done != null) {
+                    if (!openMediaFile(context, done, message.documentMimeType)) {
+                        Toast.makeText(context, text.fileOpenFailed, Toast.LENGTH_SHORT).show()
+                    }
+                    return@clickable
+                }
+                downloading = true
+                scope.launch {
+                    val file = withContext(Dispatchers.IO) {
+                        repository.downloadFile(message.documentFileId)
+                    }
+                    downloading = false
+                    if (file == null) {
+                        Toast.makeText(context, text.fileDownloadFailed, Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    downloadedFile = file
+                    Toast.makeText(context, text.fileDownloaded, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Default.InsertDriveFile,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(36.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = message.documentFileName.ifEmpty { text.attachFile },
+                style = ChatBodyStyle,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = formatFileSize(message.documentFileSize),
+                style = ChatTimeStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (downloading) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+/** 文件大小格式化（0.2.73）：B / KB / MB / GB，一位小数。 */
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return "%.1f KB".format(kb)
+    val mb = kb / 1024.0
+    if (mb < 1024) return "%.1f MB".format(mb)
+    return "%.1f GB".format(mb / 1024.0)
 }
 
 /**

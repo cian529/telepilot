@@ -159,6 +159,12 @@ data class ChatMessage(
     /** 0.2.46：相册分组 id（msg.mediaAlbumId，javap 核对过 1.8.71 有这个字段）：
      * 同一相册的几条消息共享一个非 0 值；0 表示不在相册里。显示端按它分组拼宫格。 */
     val mediaAlbumId: Long = 0,
+    /** 0.2.73：文件消息（MessageDocument）：文件 id / 文件名 / 大小字节 / MIME，
+     * 0 表示不是文件消息；气泡里按文件行渲染，点按下载后用系统应用打开。 */
+    val documentFileId: Int = 0,
+    val documentFileName: String = "",
+    val documentFileSize: Long = 0,
+    val documentMimeType: String = "",
 )
 
 /** 内联键盘上的一个按钮（0.2.33/0.2.34）：kind 为 "url"、"login_url" 或 "callback"。 */
