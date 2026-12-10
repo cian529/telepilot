@@ -195,7 +195,7 @@ class MediaRepository(
         }
         val safeExt = (mimeExt ?: "jpg").replace(Regex("[^A-Za-z0-9]"), "").ifEmpty { "jpg" }
         val base = displayName?.substringBeforeLast('.')
-            ?.replace(Regex("[^A-Za-z0-9_\-\u4e00-\u9fa5]"), "_")
+            ?.replace(Regex("""[^A-Za-z0-9_\-\u4e00-\u9fa5]"""), "_")
             ?.takeIf { it.isNotEmpty() } ?: prefix
         val dest = File(
             context.filesDir,
