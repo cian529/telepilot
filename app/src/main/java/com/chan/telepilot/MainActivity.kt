@@ -84,6 +84,8 @@ import com.chan.telepilot.ui.ContactsScreen
 import com.chan.telepilot.ui.DirectShareHelper
 import com.chan.telepilot.ui.LocaleHelper
 import com.chan.telepilot.ui.LoginCodeScreen
+import com.chan.telepilot.ui.LoginEmailCodeScreen
+import com.chan.telepilot.ui.LoginEmailScreen
 import com.chan.telepilot.ui.LoginPasswordScreen
 import com.chan.telepilot.ui.LoginPhoneScreen
 import com.chan.telepilot.ui.NotificationHelper
@@ -133,6 +135,9 @@ sealed class Screen {
     object LoginPhone : Screen()
     object LoginCode : Screen()
     object LoginPassword : Screen()
+    // 0.2.72：邮箱登录验证（服务器要求验证登录邮箱时才出现）。
+    object LoginEmail : Screen()
+    object LoginEmailCode : Screen()
     object ChatList : Screen()
     data class Chat(
         val chatId: Long,
@@ -762,6 +767,11 @@ private fun MainContent(app: TelePilotApp) {
                 showLoginAccounts = false
             }
             is AuthState.WaitPhoneNumber -> loginOverride = null
+            // 0.2.72：进等邮箱态 / 等邮箱验证码态时也清掉返回覆盖（派生屏
+            // 就是邮箱屏；否则从邮箱验证码屏按返回到邮箱屏后，邮箱验证一通过、
+            // 状态变等手机号验证码，覆盖还指着邮箱屏就错屏了）。
+            is AuthState.WaitEmailAddress,
+            is AuthState.WaitEmailCode -> loginOverride = null
             else -> {}
         }
     }
@@ -786,6 +796,17 @@ private fun MainContent(app: TelePilotApp) {
         enabled = backStack.isEmpty() && loginOverride == null && authState is AuthState.WaitPassword,
     ) {
         loginOverride = Screen.LoginCode
+    }
+    // 0.2.72：邮箱验证码屏返回 → 邮箱地址屏；邮箱地址屏返回 → 手机号屏。
+    BackHandler(
+        enabled = backStack.isEmpty() && loginOverride == null && authState is AuthState.WaitEmailCode,
+    ) {
+        loginOverride = Screen.LoginEmail
+    }
+    BackHandler(
+        enabled = backStack.isEmpty() && loginOverride == null && authState is AuthState.WaitEmailAddress,
+    ) {
+        loginOverride = Screen.LoginPhone
     }
     // 0.2.18：手机号屏的系统返回——有已登录账号可回时，回旧账号并删掉
     // 这个没登上的空账号（escapeFromLogin）；没有可回的账号（首登）
@@ -850,6 +871,10 @@ private fun MainContent(app: TelePilotApp) {
             val loginScreen = loginOverride ?: when (authState) {
                 is AuthState.WaitCode -> Screen.LoginCode
                 is AuthState.WaitPassword -> Screen.LoginPassword
+                // 0.2.72：服务器要求验证登录邮箱时进邮箱屏（输完手机号后
+                // 由服务器决定，不是手机号屏的平行入口）。
+                is AuthState.WaitEmailAddress -> Screen.LoginEmail
+                is AuthState.WaitEmailCode -> Screen.LoginEmailCode
                 else -> Screen.LoginPhone
             }
             ScreenTarget(
@@ -857,6 +882,8 @@ private fun MainContent(app: TelePilotApp) {
                 loginKind = when (loginScreen) {
                     is Screen.LoginPhone -> "phone"
                     is Screen.LoginCode -> "code"
+                    is Screen.LoginEmail -> "email"
+                    is Screen.LoginEmailCode -> "emailCode"
                     else -> "password"
                 },
             )
@@ -1067,6 +1094,20 @@ private fun MainContent(app: TelePilotApp) {
                     client = client,
                     settings = settings,
                     onBack = { loginOverride = Screen.LoginCode },
+                )
+                // 0.2.72：邮箱登录验证两屏。邮箱地址屏返回回手机号屏
+                // （重发手机号后服务器会再次要求验证邮箱）；邮箱验证码屏
+                // 返回回邮箱地址屏（可改邮箱重发）。
+                "email" -> LoginEmailScreen(
+                    client = client,
+                    settings = settings,
+                    onEmailSent = { loginOverride = null },
+                    onBack = { loginOverride = Screen.LoginPhone },
+                )
+                "emailCode" -> LoginEmailCodeScreen(
+                    client = client,
+                    settings = settings,
+                    onBack = { loginOverride = Screen.LoginEmail },
                 )
                 else -> LoginPhoneScreen(
                     client = client,

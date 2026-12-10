@@ -261,6 +261,15 @@ fun LoginPhoneScreen(
             Text(if (sending) "发送中…" else "发送验证码")
         }
         ErrorText(errorText)
+        Spacer(modifier = Modifier.height(8.dp))
+        // 0.2.72：邮箱登录不是手机号之外的平行入口——TDLib 只有在服务器
+        // 要求验证登录邮箱时才进等邮箱态（输完手机号后由服务器决定），
+        // 所以这里只留一句说明，不做点不动的假入口。
+        Text(
+            text = "已设置登录邮箱的账号，发送验证码后可能需要先验证邮箱",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 
     if (showCountryPicker) {
@@ -476,6 +485,172 @@ fun LoginCodeScreen(
         Spacer(modifier = Modifier.height(8.dp))
         TextButton(onClick = onBack) {
             Text("返回改手机号")
+        }
+    }
+}
+
+/** 邮箱地址屏（0.2.72）：服务器要求验证登录邮箱时才出现——输完手机号后
+ * 由服务器决定进这个态，客户端不能主动从手机号屏跳过来。
+ * 发完调 onEmailSent（清掉返回覆盖），验证码发到该邮箱后进邮箱验证码屏。
+ * onBack：回手机号屏（这时 authState 仍是等邮箱态，返回只是改主意；
+ * 想继续登录时在手机号屏重发验证码，服务器会再次要求验证邮箱）。 */
+@Composable
+fun LoginEmailScreen(
+    client: TdLibClient,
+    onEmailSent: () -> Unit,
+    onBack: () -> Unit,
+    // 0.2.61：玻璃开关由调用方（MainActivity）把 SettingsStore 传下来；没传时全关。
+    settings: SettingsStore? = null,
+) {
+    val glass = rememberLoginGlassState(settings)
+    var email by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val authState by client.authState.collectAsState()
+    val errorText = (authState as? AuthState.Error)?.message ?: localError
+
+    LaunchedEffect(authState) {
+        when (authState) {
+            is AuthState.WaitEmailCode,
+            is AuthState.WaitCode,
+            is AuthState.WaitPassword,
+            is AuthState.Ready,
+            is AuthState.Error -> sending = false
+            else -> {}
+        }
+    }
+
+    LoginScaffold(
+        title = "验证登录邮箱",
+        subtitle = "该账号设置了登录邮箱，请输入邮箱地址，Telegram 会把验证码发到这个邮箱",
+        glass = glass,
+    ) {
+        LoginGlassField(glass = glass) {
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("邮箱地址") },
+                placeholder = { Text("name@example.com") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                colors = loginFieldColors(glass.liquidGlass),
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Button(
+            onClick = {
+                val addr = email.trim()
+                val at = addr.indexOf('@')
+                if (at <= 0 || addr.indexOf('.', at) <= at + 1 || addr.endsWith(".")) {
+                    localError = "请输入正确的邮箱地址"
+                    return@Button
+                }
+                localError = null
+                sending = true
+                client.sendEmailAddress(addr)
+                onEmailSent()
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !sending,
+        ) {
+            if (sending) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+            }
+            Text(if (sending) "发送中…" else "发送验证码")
+        }
+        ErrorText(errorText)
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(onClick = onBack) {
+            Text("返回改手机号")
+        }
+    }
+}
+
+/** 邮箱验证码屏（0.2.72）：验证码发到登录邮箱后出现。邮箱验证码不一定
+ * 全是数字（可能含字母），所以不限制只能输数字，只按服务端给的长度截断；
+ * 长度未知时默认 6。验证通过后继续走手机号验证码 / 两步验证 / 直接登录。 */
+@Composable
+fun LoginEmailCodeScreen(
+    client: TdLibClient,
+    onBack: () -> Unit,
+    // 0.2.61：玻璃开关由调用方（MainActivity）把 SettingsStore 传下来；没传时全关。
+    settings: SettingsStore? = null,
+) {
+    val glass = rememberLoginGlassState(settings)
+    var code by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val authState by client.authState.collectAsState()
+    val errorText = (authState as? AuthState.Error)?.message ?: localError
+    val waitEmailCode = authState as? AuthState.WaitEmailCode
+    // 输错重发后 authState 会短暂变 Error，长度与脱敏邮箱靠客户端自己留住
+    // （TdLibClientImpl 的 lastWaitEmailCode）；这里读不到时回落默认 6 位。
+    val codeLength = waitEmailCode?.codeLength?.takeIf { it > 0 } ?: 6
+    val emailPattern = waitEmailCode?.emailPattern ?: ""
+
+    LaunchedEffect(authState) {
+        when (authState) {
+            is AuthState.WaitCode,
+            is AuthState.WaitPassword,
+            is AuthState.Ready,
+            is AuthState.Error -> sending = false
+            else -> {}
+        }
+    }
+
+    LoginScaffold(
+        title = "输入邮箱验证码",
+        subtitle = if (emailPattern.isNotBlank()) {
+            "验证码已发送到 $emailPattern"
+        } else {
+            "验证码已发送到你的登录邮箱"
+        },
+        glass = glass,
+    ) {
+        LoginGlassField(glass = glass) {
+            OutlinedTextField(
+                value = code,
+                onValueChange = { if (it.length <= codeLength) code = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("邮箱验证码") },
+                placeholder = { Text("123456") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                colors = loginFieldColors(glass.liquidGlass),
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Button(
+            onClick = {
+                if (code.length < 4) {
+                    localError = "请输入邮箱验证码"
+                    return@Button
+                }
+                localError = null
+                sending = true
+                client.sendEmailCode(code)
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !sending && code.length >= 4,
+        ) {
+            if (sending) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+            }
+            Text(if (sending) "验证中…" else "验证")
+        }
+        ErrorText(errorText)
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(onClick = onBack) {
+            Text("返回改邮箱")
         }
     }
 }

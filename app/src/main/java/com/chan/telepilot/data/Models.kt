@@ -21,6 +21,12 @@ sealed class AuthState {
     object WaitCode : AuthState()
     object WaitPassword : AuthState()
     object WaitRegistration : AuthState()
+    // 0.2.72：邮箱登录验证——服务器要求先验证登录邮箱时 TDLib 进这两个状态
+    // （输手机号后由服务器决定，不是客户端能主动选的入口；之前当错误处理，
+    // 导致设了登录邮箱的号在 CianGram 里登不上去）。
+    // WaitEmailCode 带脱敏邮箱（如 c***@gmail.com）与验证码长度。
+    object WaitEmailAddress : AuthState()
+    data class WaitEmailCode(val emailPattern: String, val codeLength: Int) : AuthState()
     object Ready : AuthState()
     object LoggingOut : AuthState()
     object Closed : AuthState()

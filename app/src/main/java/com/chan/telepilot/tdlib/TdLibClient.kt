@@ -28,6 +28,10 @@ interface TdLibClient {
     fun sendPhoneNumber(phone: String)
     fun sendCode(code: String)
     fun sendPassword(password: String)
+    // 0.2.72：邮箱登录验证——只在 AuthState.WaitEmailAddress /
+    // WaitEmailCode 时调（服务器要求验证登录邮箱时才进这两个状态）。
+    fun sendEmailAddress(email: String)
+    fun sendEmailCode(code: String)
     fun logout()
     fun close()
 

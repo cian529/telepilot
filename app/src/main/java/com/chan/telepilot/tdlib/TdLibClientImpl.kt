@@ -46,6 +46,12 @@ class TdLibClientImpl(
     @Volatile
     private var started = false
 
+    // 0.2.72：最近一次的等邮箱验证码态（带脱敏邮箱与验证码长度）。验证码输错
+    // 后 authState 会变成 Error，重试前要靠它把 WaitEmailCode 的数据找回来，
+    // 不能复位成空值（Error 里不带这些数据）。
+    @Volatile
+    private var lastWaitEmailCode: AuthState.WaitEmailCode? = null
+
     override fun start() {
         if (started) return
         started = true
@@ -83,10 +89,24 @@ class TdLibClientImpl(
                 // 本客户端不提供扫码/其他设备确认入口，出现即当错误处理。
                 _authState.value = AuthState.Error("请在另一台设备上确认登录，或返回重输手机号")
             }
-            is TdApi.AuthorizationStateWaitEmailAddress,
-            is TdApi.AuthorizationStateWaitEmailCode,
+            // 0.2.72：邮箱登录验证——服务器要求先验证登录邮箱时进这两个状态
+            // （输手机号后由服务器决定；之前当错误处理，设了登录邮箱的号登不上去）。
+            // AppleId / GoogleId 变体不做，只走邮箱验证码。
+            is TdApi.AuthorizationStateWaitEmailAddress -> {
+                _authState.value = AuthState.WaitEmailAddress
+            }
+            is TdApi.AuthorizationStateWaitEmailCode -> {
+                // codeInfo 字段名经 javap 核对（emailAddressPattern / length）。
+                val info = state.codeInfo
+                val waitEmailCode = AuthState.WaitEmailCode(
+                    emailPattern = info?.emailAddressPattern ?: "",
+                    codeLength = info?.length ?: 0,
+                )
+                lastWaitEmailCode = waitEmailCode
+                _authState.value = waitEmailCode
+            }
             is TdApi.AuthorizationStateWaitPremiumPurchase -> {
-                // 邮箱登录 / Premium 购买流程不在 v1 登录入口里，出现即当错误处理。
+                // Premium 购买流程不在 v1 登录入口里，出现即当错误处理。
                 _authState.value = AuthState.Error("当前登录方式不受支持，请返回重输手机号")
             }
             is TdApi.AuthorizationStateReady -> {
@@ -183,6 +203,51 @@ class TdLibClientImpl(
         client?.send(request) { result ->
             if (result is TdApi.Error) {
                 _authState.value = AuthState.Error(result.message)
+            }
+        }
+    }
+
+    override fun sendEmailAddress(email: String) {
+        // 0.2.72：只在 WaitEmailAddress 时调。SetAuthenticationEmailAddress
+        // 的 emailAddress 字段经 javap 核对（1.8.71）。
+        // 服务端报错里带 email 字样时，基本是该账号没设登录邮箱或邮箱对不上，
+        // 直接给明确提示，别只扔服务端原文。
+        if (_authState.value is AuthState.Error) {
+            _authState.value = AuthState.WaitEmailAddress
+        }
+        val request = TdApi.SetAuthenticationEmailAddress()
+        request.emailAddress = email
+        client?.send(request) { result ->
+            if (result is TdApi.Error) {
+                val msg = result.message ?: ""
+                _authState.value = AuthState.Error(
+                    if (msg.contains("mail", ignoreCase = true)) {
+                        "该账号未设置登录邮箱，请用手机号登录"
+                    } else {
+                        msg.ifBlank { "发送验证码失败，请重试" }
+                    },
+                )
+            }
+        }
+    }
+
+    override fun sendEmailCode(code: String) {
+        // 0.2.72：只在 WaitEmailCode 时调。CheckAuthenticationEmailCode 的
+        // code 是 EmailAddressAuthentication，验证码变体是
+        // EmailAddressAuthenticationCode（code 字段），均经 javap 核对。
+        // 出错后重试要回到等邮箱验证码态，且留住脱敏邮箱与验证码长度
+        // （WaitEmailCode 带数据，不能像 WaitCode 那样复位成空对象；
+        // Error 里不带这些数据，靠 lastWaitEmailCode 找回来）。
+        if (_authState.value is AuthState.Error) {
+            _authState.value = lastWaitEmailCode ?: AuthState.WaitEmailCode("", 0)
+        }
+        val request = TdApi.CheckAuthenticationEmailCode()
+        request.code = TdApi.EmailAddressAuthenticationCode(code)
+        client?.send(request) { result ->
+            if (result is TdApi.Error) {
+                _authState.value = AuthState.Error(
+                    (result.message ?: "").ifBlank { "验证码不正确，请重试" },
+                )
             }
         }
     }
