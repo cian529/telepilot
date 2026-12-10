@@ -2761,7 +2761,13 @@ class ChatRepository(
             is TdApi.UpdateFile -> {
                 val file = update.file
                 // 0.2.75：下载管理——进度与完成都推给跟踪器（只含注册过的下载）。
-                DownloadTracker.onFileUpdate(client.accountId, file)
+                // 0.2.75.1：包 try/catch——它在 TDLib 更新热路径上，启动同步
+                // 文件时就会跑，绝不能抛。
+                try {
+                    DownloadTracker.onFileUpdate(client.accountId, file)
+                } catch (e: Exception) {
+                    CrashLogger.log("DownloadTracker.onFileUpdate 失败：${e.message}")
+                }
                 val local = file.local
                 if (local?.isDownloadingCompleted == true && !local.path.isNullOrEmpty()) {
                     completedFilePaths[file.id] = local.path

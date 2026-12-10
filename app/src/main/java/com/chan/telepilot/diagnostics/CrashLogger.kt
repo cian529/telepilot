@@ -31,6 +31,10 @@ import java.util.Locale
 * 的记录），文件没有/读不到时退回内存环形缓冲。
 * - latestCrash() / clearAll() / diagnosticsShareText()：
 * 供设置页“诊断日志”行展示、复制、分享、清除。
+* - 0.2.75.1：闪退日志再写一份副本到外部 files/crash-logs/（文件管理
+* 可见：Android/data/com.chan.telepilot.debug/files/crash-logs/），
+* App 点图标就闪、打不开设置页时也能拿到堆栈；install() 时把内部已有的
+* 闪退文件也同步一份过去。
 */
 object CrashLogger {
 private const val TAG = "CrashLogger"
@@ -76,6 +80,12 @@ kotlin.system.exitProcess(10)
 }
 }
 Log.d(TAG, "installed")
+// 0.2.75.1：把之前闪退留下的内部日志同步一份到外部目录，万一这次又闪、
+// App 打不开，用户也能从文件管理里拿到。
+try {
+syncExistingCrashesToExternal(context.applicationContext)
+} catch (_: Exception) {
+}
 }
 
 private fun writeCrashFile(thread: Thread, throwable: Throwable) {
@@ -101,6 +111,48 @@ append(sw.toString())
 }
 file.writeText(text)
 Log.d(TAG, "crash written: ${file.name}")
+// 0.2.75.1：再写一份副本到外部目录（文件管理可见），best-effort。
+copyCrashToExternal(ctx, file.name, text)
+}
+
+/** 0.2.75.1：外部闪退日志目录（文件管理可见，无需额外权限）。 */
+private fun externalCrashDir(ctx: Context): File? {
+try {
+val ext = ctx.getExternalFilesDir(null) ?: return null
+return File(ext, "crash-logs").apply { mkdirs() }
+} catch (_: Exception) {
+return null
+}
+}
+
+/** 0.2.75.1：把一份闪退日志写到外部目录，best-effort，失败不抛。 */
+private fun copyCrashToExternal(ctx: Context, fileName: String, text: String) {
+try {
+val dir = externalCrashDir(ctx) ?: return
+dir.listFiles()
+?.filter { it.name.startsWith("crash-")}
+?.sortedByDescending { it.name}
+?.drop(MAX_CRASH_FILES - 1)
+?.forEach { it.delete()}
+File(dir, fileName).writeText(text)
+} catch (_: Exception) {
+// 外部写盘失败不影响原流程。
+}
+}
+
+/** 0.2.75.1：把内部已有的闪退文件同步一份到外部目录。 */
+private fun syncExistingCrashesToExternal(ctx: Context) {
+try {
+val dir = File(ctx.filesDir, "crash-logs")
+val files = dir.listFiles()?.filter { it.name.startsWith("crash-")} ?: return
+for (f in files) {
+try {
+copyCrashToExternal(ctx, f.name, f.readText())
+} catch (_: Exception) {
+}
+}
+} catch (_: Exception) {
+}
 }
 
 /** 记一行诊断（内存环形缓冲 + diagnostics.txt 文件，同步写盘）。 */

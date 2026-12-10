@@ -693,8 +693,13 @@ class SettingsStore(context: Context) {
     val keywordFilterWords: StateFlow<List<String>> = _keywordFilterWords.asStateFlow()
 
     private fun loadKeywordFilterWords(): List<String> =
-        (prefs.getString("keyword_filter_words", "") ?: "")
-            .split("\n").map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(50)
+        // 0.2.75.1：读数包 try/catch——SettingsStore 构造在启动路径上，读不到回默认。
+        try {
+            (prefs.getString("keyword_filter_words", "") ?: "")
+                .split("\n").map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(50)
+        } catch (_: Exception) {
+            emptyList()
+        }
 
     fun addKeywordFilterWord(word: String) {
         val clean = word.trim()
@@ -721,7 +726,12 @@ class SettingsStore(context: Context) {
     val chatAliases: StateFlow<Map<String, String>> = _chatAliases.asStateFlow()
 
     private fun loadChatAliases(): Map<String, String> {
-        val raw = prefs.getString("chat_aliases", "") ?: ""
+        // 0.2.75.1：读数包 try/catch——SettingsStore 构造在启动路径上，读不到回默认。
+        val raw = try {
+            prefs.getString("chat_aliases", "") ?: ""
+        } catch (_: Exception) {
+            return emptyMap()
+        }
         if (raw.isBlank()) return emptyMap()
         return try {
             val json = JSONObject(raw)

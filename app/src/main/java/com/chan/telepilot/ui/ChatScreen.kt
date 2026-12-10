@@ -4215,6 +4215,22 @@ private fun MessageBubble(
     val keywordFilterEnabled by settings.keywordFilterEnabled.collectAsState()
     val keywordFilterWords by settings.keywordFilterWords.collectAsState()
     var filteredExpanded by remember(message.id) { mutableStateOf(false) }
+    // 0.2.75.1：下面这几个 hook 必须放在关键词过滤判断之前——early return
+    // 会跳过它们，折叠/展开时同一个气泡的 hook 顺序会变，违反 Compose 规则。
+    // 0.2.29：可调字号——正文样式与引用/预览样式按 messageFontSize 现算，
+    // 只影响本气泡内的正文类文字（发送者名、时间戳、翻译按钮不动）。
+    val bodyStyle = remember(messageFontSize) { chatBodyStyle(messageFontSize) }
+    val quotePreviewStyle = remember(messageFontSize) { chatQuotePreviewStyle(messageFontSize) }
+    // 0.2.3：翻译状态只创建一次，气泡内译文与气泡外小按钮共用同一份态。
+    // 图片消息不走翻译（说明文字不翻译），也不跑自动翻译。
+    val translationState = rememberTranslationState(
+        message = message,
+        settings = settings,
+        translator = translator,
+        enableAutoTranslate = message.photoFileId == 0,
+    )
+    val translateEnabled by settings.translateEnabled.collectAsState()
+    val targetLang by settings.translateTargetLang.collectAsState()
     if (keywordFilterEnabled && !filteredExpanded &&
         keywordFilterWords.any { w -> w.isNotBlank() && message.text.contains(w, ignoreCase = true) }
     ) {
@@ -4257,20 +4273,6 @@ private fun MessageBubble(
     } else {
         if (isDark) BubbleColors.OtherDarkTime else BubbleColors.OtherLightTime
     }
-    // 0.2.29：可调字号——正文样式与引用/预览样式按 messageFontSize 现算，
-    // 只影响本气泡内的正文类文字（发送者名、时间戳、翻译按钮不动）。
-    val bodyStyle = remember(messageFontSize) { chatBodyStyle(messageFontSize) }
-    val quotePreviewStyle = remember(messageFontSize) { chatQuotePreviewStyle(messageFontSize) }
-    // 0.2.3：翻译状态只创建一次，气泡内译文与气泡外小按钮共用同一份态。
-    // 图片消息不走翻译（说明文字不翻译），也不跑自动翻译。
-    val translationState = rememberTranslationState(
-        message = message,
-        settings = settings,
-        translator = translator,
-        enableAutoTranslate = message.photoFileId == 0,
-    )
-    val translateEnabled by settings.translateEnabled.collectAsState()
-    val targetLang by settings.translateTargetLang.collectAsState()
     val showTranslateButton = message.photoFileId == 0 &&
         translationState.canTranslate(translateEnabled)
 
