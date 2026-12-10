@@ -44,819 +44,819 @@ object LocaleHelper {
 }
 
 /** 界面主要文案的中/英对照（消息内容是用户原文，不在这里翻）。 */
-data class AppText(
-    val settings: String,
-    val chats: String,
-    val contacts: String,
-    val profile: String,
-    val searchChats: String,
-    val noChats: String,
-    val noMatchingChats: String,
-    val newMessage: String,
-    val all: String,
+class AppText {
+    var settings: String = ""
+    var chats: String = ""
+    var contacts: String = ""
+    var profile: String = ""
+    var searchChats: String = ""
+    var noChats: String = ""
+    var noMatchingChats: String = ""
+    var newMessage: String = ""
+    var all: String = ""
     // 0.2.67：统一收件箱开关文案（主页聊天列表顶部）。
-    val allAccounts: String,
+    var allAccounts: String = ""
     // 0.2.68：一键已读按钮文案（统一收件箱行）。
-    val markAllRead: String,
+    var markAllRead: String = ""
     // 0.2.69：同群换号发言（输入框旁的账号切换）。
-    val sendAsTitle: String,
-    val sendAsCurrent: String,
-    val sendAsNotMember: String,
-    val sendAsCannotPost: String,
-    val sendAsNotReady: String,
+    var sendAsTitle: String = ""
+    var sendAsCurrent: String = ""
+    var sendAsNotMember: String = ""
+    var sendAsCannotPost: String = ""
+    var sendAsNotReady: String = ""
     // 0.2.70：定时发送、原图发送、倍速播放、已定时消息。
-    val scheduleTitle: String,
-    val scheduleDate: String,
-    val scheduleTime: String,
-    val scheduleNext: String,
-    val scheduleSend: String,
-    val scheduledDone: String,
-    val scheduledPast: String,
-    val scheduledList: String,
-    val scheduledEmpty: String,
-    val scheduledCancel: String,
-    val originalPhoto: String,
-    val originalPhotoHint: String,
-    val videoOpenExternal: String,
-    val groups: String,
-    val bots: String,
-    val channels: String,
-    val strangers: String,
-    val yesterday: String,
-    val sendMessageHint: String,
-    val send: String,
-    val addCaption: String,
-    val sending: String,
-    val emoji: String,
-    val attach: String,
+    var scheduleTitle: String = ""
+    var scheduleDate: String = ""
+    var scheduleTime: String = ""
+    var scheduleNext: String = ""
+    var scheduleSend: String = ""
+    var scheduledDone: String = ""
+    var scheduledPast: String = ""
+    var scheduledList: String = ""
+    var scheduledEmpty: String = ""
+    var scheduledCancel: String = ""
+    var originalPhoto: String = ""
+    var originalPhotoHint: String = ""
+    var videoOpenExternal: String = ""
+    var groups: String = ""
+    var bots: String = ""
+    var channels: String = ""
+    var strangers: String = ""
+    var yesterday: String = ""
+    var sendMessageHint: String = ""
+    var send: String = ""
+    var addCaption: String = ""
+    var sending: String = ""
+    var emoji: String = ""
+    var attach: String = ""
     // 0.2.73：附件菜单（图片 / 文件）+ 文件消息（下载失败/已下载/打不开）。
-    val attachPhoto: String,
-    val attachFile: String,
+    var attachPhoto: String = ""
+    var attachFile: String = ""
     // 0.2.74：附件菜单（位置 / 联系人 / 投票）+ 投票 / 位置 / 联系人气泡 + 群管理 + 只看未读。
-    val attachLocation: String,
-    val attachContact: String,
-    val attachPoll: String,
-    val pollQuestionHint: String,
-    val pollOptionHint: String,
-    val pollAddOption: String,
-    val pollAnonymous: String,
-    val pollMultiple: String,
-    val pollCreate: String,
-    val pollNeedQuestion: String,
-    val pollNeedOptions: String,
-    val pollVote: String,
-    val pollClosed: String,
-    val pollQuiz: String,
-    val pollVotes: String,
-    val pollSendFailed: String,
-    val locationSending: String,
-    val locationFailed: String,
-    val locationSent: String,
-    val locationSendFailed: String,
-    val locationOpenMap: String,
-    val locationNoMapApp: String,
-    val contactNoSelection: String,
-    val contactNoPhone: String,
-    val contactSendFailed: String,
-    val manageKick: String,
-    val manageMute: String,
-    val manageUnmute: String,
-    val manageKickConfirm: String,
-    val manageMuteConfirm: String,
-    val manageUnmuteConfirm: String,
-    val manageDone: String,
-    val manageFailed: String,
-    val unreadOnly: String,
+    var attachLocation: String = ""
+    var attachContact: String = ""
+    var attachPoll: String = ""
+    var pollQuestionHint: String = ""
+    var pollOptionHint: String = ""
+    var pollAddOption: String = ""
+    var pollAnonymous: String = ""
+    var pollMultiple: String = ""
+    var pollCreate: String = ""
+    var pollNeedQuestion: String = ""
+    var pollNeedOptions: String = ""
+    var pollVote: String = ""
+    var pollClosed: String = ""
+    var pollQuiz: String = ""
+    var pollVotes: String = ""
+    var pollSendFailed: String = ""
+    var locationSending: String = ""
+    var locationFailed: String = ""
+    var locationSent: String = ""
+    var locationSendFailed: String = ""
+    var locationOpenMap: String = ""
+    var locationNoMapApp: String = ""
+    var contactNoSelection: String = ""
+    var contactNoPhone: String = ""
+    var contactSendFailed: String = ""
+    var manageKick: String = ""
+    var manageMute: String = ""
+    var manageUnmute: String = ""
+    var manageKickConfirm: String = ""
+    var manageMuteConfirm: String = ""
+    var manageUnmuteConfirm: String = ""
+    var manageDone: String = ""
+    var manageFailed: String = ""
+    var unreadOnly: String = ""
     // 0.2.75：只看某人发言 / 下载管理 / 静默发送 / 删自己群消息 / 关键词过滤 / 本地别名。
-    val senderMessagesTitle: String,
-    val senderMessagesEmpty: String,
-    val senderFilterAll: String,
-    val senderFilterPhoto: String,
-    val senderFilterVideo: String,
-    val senderFilterFile: String,
-    val downloadsTitle: String,
-    val downloadsSubtitle: String,
-    val downloadsEmpty: String,
-    val downloadsPause: String,
-    val downloadsResume: String,
-    val downloadsCancel: String,
-    val downloadsOpen: String,
-    val downloadsCompleted: String,
-    val downloadsDownloading: String,
-    val downloadsPaused: String,
-    val downloadsFailed: String,
-    val silentSend: String,
-    val silentSendHint: String,
-    val silentSent: String,
-    val deleteOwnMessages: String,
-    val deleteOwnMessagesConfirm: String,
-    val deleteOwnMessagesDone: String,
-    val deleteOwnMessagesFailed: String,
-    val keywordFilterTitle: String,
-    val keywordFilterSubtitle: String,
-    val keywordFilterHint: String,
-    val keywordFilterAdd: String,
-    val keywordFilterEmpty: String,
-    val keywordFilterCollapsed: String,
-    val renameChat: String,
-    val renameChatTitle: String,
-    val renameChatHint: String,
-    val renameDone: String,
-    val fileNoSelection: String,
-    val fileDownloadFailed: String,
-    val fileDownloaded: String,
-    val fileOpenFailed: String,
-    val voice: String,
-    val pinnedMessage: String,
-    val sendFailed: String,
+    var senderMessagesTitle: String = ""
+    var senderMessagesEmpty: String = ""
+    var senderFilterAll: String = ""
+    var senderFilterPhoto: String = ""
+    var senderFilterVideo: String = ""
+    var senderFilterFile: String = ""
+    var downloadsTitle: String = ""
+    var downloadsSubtitle: String = ""
+    var downloadsEmpty: String = ""
+    var downloadsPause: String = ""
+    var downloadsResume: String = ""
+    var downloadsCancel: String = ""
+    var downloadsOpen: String = ""
+    var downloadsCompleted: String = ""
+    var downloadsDownloading: String = ""
+    var downloadsPaused: String = ""
+    var downloadsFailed: String = ""
+    var silentSend: String = ""
+    var silentSendHint: String = ""
+    var silentSent: String = ""
+    var deleteOwnMessages: String = ""
+    var deleteOwnMessagesConfirm: String = ""
+    var deleteOwnMessagesDone: String = ""
+    var deleteOwnMessagesFailed: String = ""
+    var keywordFilterTitle: String = ""
+    var keywordFilterSubtitle: String = ""
+    var keywordFilterHint: String = ""
+    var keywordFilterAdd: String = ""
+    var keywordFilterEmpty: String = ""
+    var keywordFilterCollapsed: String = ""
+    var renameChat: String = ""
+    var renameChatTitle: String = ""
+    var renameChatHint: String = ""
+    var renameDone: String = ""
+    var fileNoSelection: String = ""
+    var fileDownloadFailed: String = ""
+    var fileDownloaded: String = ""
+    var fileOpenFailed: String = ""
+    var voice: String = ""
+    var pinnedMessage: String = ""
+    var sendFailed: String = ""
     // 0.2.48：发图前编辑（马赛克/涂色/粗细/撤销）+ 相册删除（删整个相册）。
-    val editPhoto: String,
-    val mosaicBrush: String,
-    val paintBrush: String,
-    val brushBlack: String,
-    val brushWhite: String,
-    val brushSize: String,
-    val undoStroke: String,
-    val deleteAlbum: String,
-    val deleteAlbumTitle: String,
-    val editLoadFailed: String,
-    val account: String,
-    val accountSubtitle: String,
-    val chatSettings: String,
-    val chatSettingsSubtitle: String,
-    val privacy: String,
-    val privacySubtitle: String,
-    val notifications: String,
-    val notificationsSubtitle: String,
-    val storage: String,
-    val storageSubtitle: String,
-    val folders: String,
-    val foldersSubtitle: String,
-    val devices: String,
-    val devicesSubtitle: String,
-    val powerSaver: String,
-    val powerSaverSubtitle: String,
-    val language: String,
-    val languageSubtitle: String,
-    val about: String,
-    val aboutSubtitle: String,
-    val cancel: String,
-    val save: String,
-    val delete: String,
-    val back: String,
+    var editPhoto: String = ""
+    var mosaicBrush: String = ""
+    var paintBrush: String = ""
+    var brushBlack: String = ""
+    var brushWhite: String = ""
+    var brushSize: String = ""
+    var undoStroke: String = ""
+    var deleteAlbum: String = ""
+    var deleteAlbumTitle: String = ""
+    var editLoadFailed: String = ""
+    var account: String = ""
+    var accountSubtitle: String = ""
+    var chatSettings: String = ""
+    var chatSettingsSubtitle: String = ""
+    var privacy: String = ""
+    var privacySubtitle: String = ""
+    var notifications: String = ""
+    var notificationsSubtitle: String = ""
+    var storage: String = ""
+    var storageSubtitle: String = ""
+    var folders: String = ""
+    var foldersSubtitle: String = ""
+    var devices: String = ""
+    var devicesSubtitle: String = ""
+    var powerSaver: String = ""
+    var powerSaverSubtitle: String = ""
+    var language: String = ""
+    var languageSubtitle: String = ""
+    var about: String = ""
+    var aboutSubtitle: String = ""
+    var cancel: String = ""
+    var save: String = ""
+    var delete: String = ""
+    var back: String = ""
     // 0.2.11：主页右上角 ⋮ 菜单（日间模式/联系人/通话/新建群组/我的收藏/切换账号）+ 新建群组。
-    val dayMode: String,
-    val nightMode: String,
-    val calls: String,
-    val newGroup: String,
-    val savedMessages: String,
-    val switchAccount: String,
-    val comingSoon: String,
-    val groupNameHint: String,
-    val selectMembers: String,
-    val noMembersSelected: String,
-    val groupNameEmpty: String,
-    val groupCreated: String,
-    val groupCreateFailed: String,
-    val openSavedFailed: String,
-    val addAccount: String,
+    var dayMode: String = ""
+    var nightMode: String = ""
+    var calls: String = ""
+    var newGroup: String = ""
+    var savedMessages: String = ""
+    var switchAccount: String = ""
+    var comingSoon: String = ""
+    var groupNameHint: String = ""
+    var selectMembers: String = ""
+    var noMembersSelected: String = ""
+    var groupNameEmpty: String = ""
+    var groupCreated: String = ""
+    var groupCreateFailed: String = ""
+    var openSavedFailed: String = ""
+    var addAccount: String = ""
     // 0.2.39：新建频道 + 新联系人。
-    val newChannel: String,
-    val channelNameHint: String,
-    val channelDescriptionHint: String,
-    val channelNameEmpty: String,
-    val channelCreated: String,
-    val channelCreateFailed: String,
-    val newContact: String,
-    val contactNameHint: String,
-    val contactPhoneHint: String,
-    val contactNameEmpty: String,
-    val contactPhoneEmpty: String,
-    val contactPhoneInvalid: String,
-    val contactAdded: String,
-    val contactAddFailed: String,
+    var newChannel: String = ""
+    var channelNameHint: String = ""
+    var channelDescriptionHint: String = ""
+    var channelNameEmpty: String = ""
+    var channelCreated: String = ""
+    var channelCreateFailed: String = ""
+    var newContact: String = ""
+    var contactNameHint: String = ""
+    var contactPhoneHint: String = ""
+    var contactNameEmpty: String = ""
+    var contactPhoneEmpty: String = ""
+    var contactPhoneInvalid: String = ""
+    var contactAdded: String = ""
+    var contactAddFailed: String = ""
     // 0.2.40：AI 四项（AI 助手 / 写回复 / 聊天总结 / 语音转文字）。
-    val aiAssistant: String,
-    val aiAssistantSubtitle: String,
-    val aiProvider: String,
-    val aiGetKey: String,
-    val aiGoSettings: String,
-    val aiNoKeyHint: String,
-    val aiKeySaved: String,
-    val aiKeyNotSet: String,
-    val aiGeminiTrainingNote: String,
-    val aiInputHint: String,
-    val aiThinking: String,
-    val aiClearHistory: String,
-    val aiClearConfirm: String,
-    val aiDraftReply: String,
-    val aiChooseTone: String,
-    val aiToneNeutral: String,
-    val aiToneFriendly: String,
-    val aiToneFormal: String,
-    val aiSummarize: String,
-    val aiSummaryTitle: String,
-    val aiTooFewMessages: String,
-    val aiSummarizing: String,
-    val aiTranscribe: String,
-    val aiTranscribing: String,
-    val aiTranscribeNeedGroq: String,
-    val aiTranscribeFailed: String,
-    val aiErrNoNetwork: String,
-    val aiErrTimeout: String,
-    val aiErrInvalidKey: String,
-    val aiErrRateLimited: String,
-    val aiErrHttp: String,
-    val aiErrParse: String,
-    val aiErrNetwork: String,
-    val aiCopied: String,
-    val aiAskPrefix: String,
+    var aiAssistant: String = ""
+    var aiAssistantSubtitle: String = ""
+    var aiProvider: String = ""
+    var aiGetKey: String = ""
+    var aiGoSettings: String = ""
+    var aiNoKeyHint: String = ""
+    var aiKeySaved: String = ""
+    var aiKeyNotSet: String = ""
+    var aiGeminiTrainingNote: String = ""
+    var aiInputHint: String = ""
+    var aiThinking: String = ""
+    var aiClearHistory: String = ""
+    var aiClearConfirm: String = ""
+    var aiDraftReply: String = ""
+    var aiChooseTone: String = ""
+    var aiToneNeutral: String = ""
+    var aiToneFriendly: String = ""
+    var aiToneFormal: String = ""
+    var aiSummarize: String = ""
+    var aiSummaryTitle: String = ""
+    var aiTooFewMessages: String = ""
+    var aiSummarizing: String = ""
+    var aiTranscribe: String = ""
+    var aiTranscribing: String = ""
+    var aiTranscribeNeedGroq: String = ""
+    var aiTranscribeFailed: String = ""
+    var aiErrNoNetwork: String = ""
+    var aiErrTimeout: String = ""
+    var aiErrInvalidKey: String = ""
+    var aiErrRateLimited: String = ""
+    var aiErrHttp: String = ""
+    var aiErrParse: String = ""
+    var aiErrNetwork: String = ""
+    var aiCopied: String = ""
+    var aiAskPrefix: String = ""
     // 0.2.41：发送语音（按住录音 + 播放）+ 多图相册发送。
-    val voiceRecordHint: String,
-    val voiceRecordCancel: String,
-    val voiceTooShort: String,
-    val voiceNeedPermission: String,
-    val voicePermissionOk: String,
-    val voiceRecordFailed: String,
-    val voiceSendFailed: String,
-    val voicePlayFailed: String,
-    val photoNoSelection: String,
-    val photoPickFailed: String,
+    var voiceRecordHint: String = ""
+    var voiceRecordCancel: String = ""
+    var voiceTooShort: String = ""
+    var voiceNeedPermission: String = ""
+    var voicePermissionOk: String = ""
+    var voiceRecordFailed: String = ""
+    var voiceSendFailed: String = ""
+    var voicePlayFailed: String = ""
+    var photoNoSelection: String = ""
+    var photoPickFailed: String = ""
     // 0.2.41：加群（直接加入 / 申请加入 / 守卫机器人验证）。
-    val joinGroup: String,
-    val joinChannel: String,
-    val requestJoinGroup: String,
-    val requestJoinChannel: String,
-    val joinRequested: String,
-    val joinRequestSent: String,
-    val joinDeclined: String,
-    val joinSuccess: String,
-    val joining: String,
-    val guardBotTitle: String,
-    val guardBotOpenFailed: String,
-    val guardBotApproved: String,
-    val guardBotDeclined: String,
-    val guardBotQueued: String,
-    val loadingHistory: String,
+    var joinGroup: String = ""
+    var joinChannel: String = ""
+    var requestJoinGroup: String = ""
+    var requestJoinChannel: String = ""
+    var joinRequested: String = ""
+    var joinRequestSent: String = ""
+    var joinDeclined: String = ""
+    var joinSuccess: String = ""
+    var joining: String = ""
+    var guardBotTitle: String = ""
+    var guardBotOpenFailed: String = ""
+    var guardBotApproved: String = ""
+    var guardBotDeclined: String = ""
+    var guardBotQueued: String = ""
+    var loadingHistory: String = ""
     // 0.2.42：退群/退订频道。
-    val leaveGroup: String,
-    val leaveChannel: String,
-    val leaveGroupTitle: String,
-    val leaveChannelTitle: String,
-    val leaveGroupBody: String,
-    val leaveChannelBody: String,
-    val leaveConfirm: String,
-    val leaveSuccess: String,
+    var leaveGroup: String = ""
+    var leaveChannel: String = ""
+    var leaveGroupTitle: String = ""
+    var leaveChannelTitle: String = ""
+    var leaveGroupBody: String = ""
+    var leaveChannelBody: String = ""
+    var leaveConfirm: String = ""
+    var leaveSuccess: String = ""
     // 0.2.42：申请页验证横条（守卫机器人私聊验证码）。
-    val guardBotWaiting: String,
-    val guardBotArrived: String,
-    val guardBotExpiry: String,
-    val guardBotGoVerify: String,
-    val guardBotRefresh: String,
+    var guardBotWaiting: String = ""
+    var guardBotArrived: String = ""
+    var guardBotExpiry: String = ""
+    var guardBotGoVerify: String = ""
+    var guardBotRefresh: String = ""
     // 0.2.42：“验证没来”也是正常状态——等待态给下一步。
-    val guardBotNoVerifyHint: String,
+    var guardBotNoVerifyHint: String = ""
     // 0.2.42：对方已删号的对话标题（照官方“已删除账号”）。
-    val deletedAccount: String,
-    val guardBotReapply: String,
-)
+    var deletedAccount: String = ""
+    var guardBotReapply: String = ""
+}
 
-private val ZH = AppText(
-    settings = "设置",
-    chats = "聊天",
-    contacts = "联系人",
-    profile = "个人资料",
-    searchChats = "搜索聊天或问 AI",
-    noChats = "暂无对话",
-    noMatchingChats = "没有匹配的对话",
-    newMessage = "新建消息",
-    all = "所有",
-    allAccounts = "全部账号",
-    markAllRead = "一键已读",
-    sendAsTitle = "发消息账号",
-    sendAsCurrent = "当前",
-    sendAsNotMember = "该账号不在这个群里",
-    sendAsCannotPost = "该账号无法在这个频道发消息",
-    sendAsNotReady = "该账号还没就绪，稍后再试",
-    scheduleTitle = "定时发送",
-    scheduleDate = "日期",
-    scheduleTime = "时间",
-    scheduleNext = "下一步",
-    scheduleSend = "定时发送",
-    scheduledDone = "已定时发送",
-    scheduledPast = "请选择未来的时间",
-    scheduledList = "已定时消息",
-    scheduledEmpty = "没有已定时消息",
-    scheduledCancel = "取消定时",
-    originalPhoto = "原图",
-    originalPhotoHint = "不压缩，按文件发送",
-    videoOpenExternal = "用其他应用打开",
-    groups = "群组",
-    bots = "机器人",
-    channels = "频道",
-    strangers = "陌生人",
-    yesterday = "昨天",
-    sendMessageHint = "发消息…",
-    send = "发送",
-    addCaption = "添加说明…",
-    sending = "发送中…",
-    emoji = "表情",
-    attach = "附件",
+private val ZH = AppText().apply {
+    settings = "设置"
+    chats = "聊天"
+    contacts = "联系人"
+    profile = "个人资料"
+    searchChats = "搜索聊天或问 AI"
+    noChats = "暂无对话"
+    noMatchingChats = "没有匹配的对话"
+    newMessage = "新建消息"
+    all = "所有"
+    allAccounts = "全部账号"
+    markAllRead = "一键已读"
+    sendAsTitle = "发消息账号"
+    sendAsCurrent = "当前"
+    sendAsNotMember = "该账号不在这个群里"
+    sendAsCannotPost = "该账号无法在这个频道发消息"
+    sendAsNotReady = "该账号还没就绪，稍后再试"
+    scheduleTitle = "定时发送"
+    scheduleDate = "日期"
+    scheduleTime = "时间"
+    scheduleNext = "下一步"
+    scheduleSend = "定时发送"
+    scheduledDone = "已定时发送"
+    scheduledPast = "请选择未来的时间"
+    scheduledList = "已定时消息"
+    scheduledEmpty = "没有已定时消息"
+    scheduledCancel = "取消定时"
+    originalPhoto = "原图"
+    originalPhotoHint = "不压缩，按文件发送"
+    videoOpenExternal = "用其他应用打开"
+    groups = "群组"
+    bots = "机器人"
+    channels = "频道"
+    strangers = "陌生人"
+    yesterday = "昨天"
+    sendMessageHint = "发消息…"
+    send = "发送"
+    addCaption = "添加说明…"
+    sending = "发送中…"
+    emoji = "表情"
+    attach = "附件"
     // 0.2.73
-    attachPhoto = "图片",
-    attachFile = "文件",
+    attachPhoto = "图片"
+    attachFile = "文件"
     // 0.2.74
-    attachLocation = "位置",
-    attachContact = "联系人",
-    attachPoll = "投票",
-    pollQuestionHint = "投票问题…",
-    pollOptionHint = "选项 %d",
-    pollAddOption = "添加选项",
-    pollAnonymous = "匿名投票",
-    pollMultiple = "允许多选",
-    pollCreate = "发起投票",
-    pollNeedQuestion = "请填写投票问题",
-    pollNeedOptions = "至少需要两个选项",
-    pollVote = "投票",
-    pollClosed = "已结束",
-    pollQuiz = "测验",
-    pollVotes = "%d 票",
-    pollSendFailed = "投票发送失败",
-    locationSending = "正在定位…",
-    locationFailed = "定位失败，请检查定位权限与 GPS",
-    locationSent = "位置已发送",
-    locationSendFailed = "位置发送失败",
-    locationOpenMap = "在地图中打开",
-    locationNoMapApp = "没有能打开地图的应用",
-    contactNoSelection = "没有选择联系人",
-    contactNoPhone = "该联系人没有电话号码",
-    contactSendFailed = "联系人发送失败",
-    manageKick = "踢出群组",
-    manageMute = "禁言",
-    manageUnmute = "解除禁言",
-    manageKickConfirm = "确定把 %1\$s 踢出群组吗？对方可通过邀请链接重新加入。",
-    manageMuteConfirm = "确定禁言 %1\$s 吗？禁言后对方不能在群里发消息。",
-    manageUnmuteConfirm = "确定解除 %1\$s 的禁言吗？",
-    manageDone = "已处理",
-    manageFailed = "操作失败",
-    unreadOnly = "只看未读",
+    attachLocation = "位置"
+    attachContact = "联系人"
+    attachPoll = "投票"
+    pollQuestionHint = "投票问题…"
+    pollOptionHint = "选项 %d"
+    pollAddOption = "添加选项"
+    pollAnonymous = "匿名投票"
+    pollMultiple = "允许多选"
+    pollCreate = "发起投票"
+    pollNeedQuestion = "请填写投票问题"
+    pollNeedOptions = "至少需要两个选项"
+    pollVote = "投票"
+    pollClosed = "已结束"
+    pollQuiz = "测验"
+    pollVotes = "%d 票"
+    pollSendFailed = "投票发送失败"
+    locationSending = "正在定位…"
+    locationFailed = "定位失败，请检查定位权限与 GPS"
+    locationSent = "位置已发送"
+    locationSendFailed = "位置发送失败"
+    locationOpenMap = "在地图中打开"
+    locationNoMapApp = "没有能打开地图的应用"
+    contactNoSelection = "没有选择联系人"
+    contactNoPhone = "该联系人没有电话号码"
+    contactSendFailed = "联系人发送失败"
+    manageKick = "踢出群组"
+    manageMute = "禁言"
+    manageUnmute = "解除禁言"
+    manageKickConfirm = "确定把 %1\$s 踢出群组吗？对方可通过邀请链接重新加入。"
+    manageMuteConfirm = "确定禁言 %1\$s 吗？禁言后对方不能在群里发消息。"
+    manageUnmuteConfirm = "确定解除 %1\$s 的禁言吗？"
+    manageDone = "已处理"
+    manageFailed = "操作失败"
+    unreadOnly = "只看未读"
     // 0.2.75
-    senderMessagesTitle = "只看此人发言",
-    senderMessagesEmpty = "此人还没有发过消息。",
-    senderFilterAll = "全部",
-    senderFilterPhoto = "图片",
-    senderFilterVideo = "视频",
-    senderFilterFile = "文件",
-    downloadsTitle = "下载管理",
-    downloadsSubtitle = "正在下载与已下载的文件",
-    downloadsEmpty = "没有下载任务",
-    downloadsPause = "暂停",
-    downloadsResume = "继续",
-    downloadsCancel = "取消",
-    downloadsOpen = "打开",
-    downloadsCompleted = "已完成",
-    downloadsDownloading = "下载中",
-    downloadsPaused = "已暂停",
-    downloadsFailed = "下载失败",
-    silentSend = "静默发送",
-    silentSendHint = "对方收到消息但不响铃",
-    silentSent = "已静默发送",
-    deleteOwnMessages = "删除我在这个群的消息",
-    deleteOwnMessagesConfirm = "确定删除你在这个群组里发过的所有消息吗？此操作无法撤销。",
-    deleteOwnMessagesDone = "已删除",
-    deleteOwnMessagesFailed = "删除失败",
-    keywordFilterTitle = "关键词过滤",
-    keywordFilterSubtitle = "含指定词的消息自动折叠",
-    keywordFilterHint = "输入关键词添加；含该词的消息会被折叠，点击可展开",
-    keywordFilterAdd = "添加",
-    keywordFilterEmpty = "还没有关键词",
-    keywordFilterCollapsed = "此消息含过滤词，点击展开",
-    renameChat = "重命名（仅自己可见）",
-    renameChatTitle = "重命名对话",
-    renameChatHint = "输入新名字，留空恢复原名",
-    renameDone = "已重命名",
-    fileNoSelection = "没有选择文件",
-    fileDownloadFailed = "下载失败",
-    fileDownloaded = "已下载到本地",
-    fileOpenFailed = "没有能打开这个文件的应用",
-    voice = "语音",
-    pinnedMessage = "置顶消息",
-    sendFailed = "发送失败",
+    senderMessagesTitle = "只看此人发言"
+    senderMessagesEmpty = "此人还没有发过消息。"
+    senderFilterAll = "全部"
+    senderFilterPhoto = "图片"
+    senderFilterVideo = "视频"
+    senderFilterFile = "文件"
+    downloadsTitle = "下载管理"
+    downloadsSubtitle = "正在下载与已下载的文件"
+    downloadsEmpty = "没有下载任务"
+    downloadsPause = "暂停"
+    downloadsResume = "继续"
+    downloadsCancel = "取消"
+    downloadsOpen = "打开"
+    downloadsCompleted = "已完成"
+    downloadsDownloading = "下载中"
+    downloadsPaused = "已暂停"
+    downloadsFailed = "下载失败"
+    silentSend = "静默发送"
+    silentSendHint = "对方收到消息但不响铃"
+    silentSent = "已静默发送"
+    deleteOwnMessages = "删除我在这个群的消息"
+    deleteOwnMessagesConfirm = "确定删除你在这个群组里发过的所有消息吗？此操作无法撤销。"
+    deleteOwnMessagesDone = "已删除"
+    deleteOwnMessagesFailed = "删除失败"
+    keywordFilterTitle = "关键词过滤"
+    keywordFilterSubtitle = "含指定词的消息自动折叠"
+    keywordFilterHint = "输入关键词添加；含该词的消息会被折叠，点击可展开"
+    keywordFilterAdd = "添加"
+    keywordFilterEmpty = "还没有关键词"
+    keywordFilterCollapsed = "此消息含过滤词，点击展开"
+    renameChat = "重命名（仅自己可见）"
+    renameChatTitle = "重命名对话"
+    renameChatHint = "输入新名字，留空恢复原名"
+    renameDone = "已重命名"
+    fileNoSelection = "没有选择文件"
+    fileDownloadFailed = "下载失败"
+    fileDownloaded = "已下载到本地"
+    fileOpenFailed = "没有能打开这个文件的应用"
+    voice = "语音"
+    pinnedMessage = "置顶消息"
+    sendFailed = "发送失败"
     // 0.2.48
-    editPhoto = "编辑图片",
-    mosaicBrush = "马赛克",
-    paintBrush = "涂色",
-    brushBlack = "黑色",
-    brushWhite = "白色",
-    brushSize = "粗细",
-    undoStroke = "撤销",
-    deleteAlbum = "删除整个相册",
-    deleteAlbumTitle = "删除整个相册（%d 张）？",
-    editLoadFailed = "图片加载失败",
-    account = "账号",
-    accountSubtitle = "电话、用户名与简介",
-    chatSettings = "聊天设置",
-    chatSettingsSubtitle = "壁纸、夜间模式与动画效果",
-    privacy = "隐私与安全",
-    privacySubtitle = "最后上线时间、登录设备、通行密钥",
-    notifications = "通知",
-    notificationsSubtitle = "消息、群组与频道提醒",
-    storage = "数据与存储",
-    storageSubtitle = "用量、缓存与自动下载",
-    folders = "聊天文件夹",
-    foldersSubtitle = "整理你的聊天列表",
-    devices = "设备",
-    devicesSubtitle = "当前登录的设备",
-    powerSaver = "省电",
-    powerSaverSubtitle = "降低耗电与后台活动",
-    language = "语言",
-    languageSubtitle = "中文 / English",
-    about = "关于",
-    aboutSubtitle = "版本与开源信息",
-    cancel = "取消",
-    save = "保存",
-    delete = "删除",
-    back = "返回",
-    dayMode = "日间模式",
-    nightMode = "夜间模式",
-    calls = "通话",
-    newGroup = "新建群组",
-    savedMessages = "我的收藏",
-    switchAccount = "切换账号",
-    comingSoon = "即将推出",
-    groupNameHint = "群组名称",
-    selectMembers = "选择成员",
-    noMembersSelected = "请至少选择一位成员",
-    groupNameEmpty = "请填写群组名称",
-    groupCreated = "群组已创建",
-    groupCreateFailed = "创建群组失败",
-    openSavedFailed = "打开我的收藏失败",
-    addAccount = "添加账号",
-    newChannel = "新建频道",
-    channelNameHint = "频道名称",
-    channelDescriptionHint = "频道简介（可选）",
-    channelNameEmpty = "请填写频道名称",
-    channelCreated = "频道已创建",
-    channelCreateFailed = "创建频道失败",
-    newContact = "新联系人",
-    contactNameHint = "姓名",
-    contactPhoneHint = "手机号码",
-    contactNameEmpty = "请填写姓名",
-    contactPhoneEmpty = "请填写手机号码",
-    contactPhoneInvalid = "手机号码格式不对",
-    contactAdded = "联系人已添加",
-    contactAddFailed = "添加联系人失败",
-    aiAssistant = "AI 助手",
-    aiAssistantSubtitle = "问问题、解释、写东西",
-    aiProvider = "供应商",
-    aiGetKey = "去获取 Key",
-    aiGoSettings = "去设置里填 Key",
-    aiNoKeyHint = "先在设置 → AI 助手里填 Key 才能用",
-    aiKeySaved = "已设置",
-    aiKeyNotSet = "未设置",
-    aiGeminiTrainingNote = "免费档数据可能被 Google 用于训练",
-    aiInputHint = "问 AI 助手…",
-    aiThinking = "思考中…",
-    aiClearHistory = "清空记录",
-    aiClearConfirm = "清空和 AI 助手的全部对话记录？",
-    aiDraftReply = "AI 写回复",
-    aiChooseTone = "选个语气",
-    aiToneNeutral = "中性",
-    aiToneFriendly = "友好",
-    aiToneFormal = "正式",
-    aiSummarize = "总结聊天",
-    aiSummaryTitle = "聊天总结",
-    aiTooFewMessages = "消息太少不用总结",
-    aiSummarizing = "总结中…",
-    aiTranscribe = "转文字",
-    aiTranscribing = "转文字中…",
-    aiTranscribeNeedGroq = "语音转文字要用 Groq Key，去设置里填",
-    aiTranscribeFailed = "转文字失败",
-    aiErrNoNetwork = "没网，检查一下网络或代理",
-    aiErrTimeout = "请求超时，再试一次",
-    aiErrInvalidKey = "Key 不对，去设置里检查一下",
-    aiErrRateLimited = "免费额度用完了，稍后再试",
-    aiErrHttp = "服务器返回错误",
-    aiErrParse = "返回解析失败",
-    aiErrNetwork = "网络出错，再试一次",
-    aiCopied = "已复制",
-    aiAskPrefix = "问 AI：",
+    editPhoto = "编辑图片"
+    mosaicBrush = "马赛克"
+    paintBrush = "涂色"
+    brushBlack = "黑色"
+    brushWhite = "白色"
+    brushSize = "粗细"
+    undoStroke = "撤销"
+    deleteAlbum = "删除整个相册"
+    deleteAlbumTitle = "删除整个相册（%d 张）？"
+    editLoadFailed = "图片加载失败"
+    account = "账号"
+    accountSubtitle = "电话、用户名与简介"
+    chatSettings = "聊天设置"
+    chatSettingsSubtitle = "壁纸、夜间模式与动画效果"
+    privacy = "隐私与安全"
+    privacySubtitle = "最后上线时间、登录设备、通行密钥"
+    notifications = "通知"
+    notificationsSubtitle = "消息、群组与频道提醒"
+    storage = "数据与存储"
+    storageSubtitle = "用量、缓存与自动下载"
+    folders = "聊天文件夹"
+    foldersSubtitle = "整理你的聊天列表"
+    devices = "设备"
+    devicesSubtitle = "当前登录的设备"
+    powerSaver = "省电"
+    powerSaverSubtitle = "降低耗电与后台活动"
+    language = "语言"
+    languageSubtitle = "中文 / English"
+    about = "关于"
+    aboutSubtitle = "版本与开源信息"
+    cancel = "取消"
+    save = "保存"
+    delete = "删除"
+    back = "返回"
+    dayMode = "日间模式"
+    nightMode = "夜间模式"
+    calls = "通话"
+    newGroup = "新建群组"
+    savedMessages = "我的收藏"
+    switchAccount = "切换账号"
+    comingSoon = "即将推出"
+    groupNameHint = "群组名称"
+    selectMembers = "选择成员"
+    noMembersSelected = "请至少选择一位成员"
+    groupNameEmpty = "请填写群组名称"
+    groupCreated = "群组已创建"
+    groupCreateFailed = "创建群组失败"
+    openSavedFailed = "打开我的收藏失败"
+    addAccount = "添加账号"
+    newChannel = "新建频道"
+    channelNameHint = "频道名称"
+    channelDescriptionHint = "频道简介（可选）"
+    channelNameEmpty = "请填写频道名称"
+    channelCreated = "频道已创建"
+    channelCreateFailed = "创建频道失败"
+    newContact = "新联系人"
+    contactNameHint = "姓名"
+    contactPhoneHint = "手机号码"
+    contactNameEmpty = "请填写姓名"
+    contactPhoneEmpty = "请填写手机号码"
+    contactPhoneInvalid = "手机号码格式不对"
+    contactAdded = "联系人已添加"
+    contactAddFailed = "添加联系人失败"
+    aiAssistant = "AI 助手"
+    aiAssistantSubtitle = "问问题、解释、写东西"
+    aiProvider = "供应商"
+    aiGetKey = "去获取 Key"
+    aiGoSettings = "去设置里填 Key"
+    aiNoKeyHint = "先在设置 → AI 助手里填 Key 才能用"
+    aiKeySaved = "已设置"
+    aiKeyNotSet = "未设置"
+    aiGeminiTrainingNote = "免费档数据可能被 Google 用于训练"
+    aiInputHint = "问 AI 助手…"
+    aiThinking = "思考中…"
+    aiClearHistory = "清空记录"
+    aiClearConfirm = "清空和 AI 助手的全部对话记录？"
+    aiDraftReply = "AI 写回复"
+    aiChooseTone = "选个语气"
+    aiToneNeutral = "中性"
+    aiToneFriendly = "友好"
+    aiToneFormal = "正式"
+    aiSummarize = "总结聊天"
+    aiSummaryTitle = "聊天总结"
+    aiTooFewMessages = "消息太少不用总结"
+    aiSummarizing = "总结中…"
+    aiTranscribe = "转文字"
+    aiTranscribing = "转文字中…"
+    aiTranscribeNeedGroq = "语音转文字要用 Groq Key，去设置里填"
+    aiTranscribeFailed = "转文字失败"
+    aiErrNoNetwork = "没网，检查一下网络或代理"
+    aiErrTimeout = "请求超时，再试一次"
+    aiErrInvalidKey = "Key 不对，去设置里检查一下"
+    aiErrRateLimited = "免费额度用完了，稍后再试"
+    aiErrHttp = "服务器返回错误"
+    aiErrParse = "返回解析失败"
+    aiErrNetwork = "网络出错，再试一次"
+    aiCopied = "已复制"
+    aiAskPrefix = "问 AI："
     // 0.2.41：发送语音（按住录音 + 播放）+ 多图相册发送。
-    voiceRecordHint = "松开发送，上滑取消",
-    voiceRecordCancel = "松开取消",
-    voiceTooShort = "录音太短",
-    voiceNeedPermission = "录音需要麦克风权限",
-    voicePermissionOk = "已获得录音权限，请再按住麦克风录音",
-    voiceRecordFailed = "录音失败",
-    voiceSendFailed = "语音发送失败",
-    voicePlayFailed = "语音播放失败",
-    photoNoSelection = "没有选择图片",
-    photoPickFailed = "选图失败",
+    voiceRecordHint = "松开发送，上滑取消"
+    voiceRecordCancel = "松开取消"
+    voiceTooShort = "录音太短"
+    voiceNeedPermission = "录音需要麦克风权限"
+    voicePermissionOk = "已获得录音权限，请再按住麦克风录音"
+    voiceRecordFailed = "录音失败"
+    voiceSendFailed = "语音发送失败"
+    voicePlayFailed = "语音播放失败"
+    photoNoSelection = "没有选择图片"
+    photoPickFailed = "选图失败"
     // 0.2.41：加群（直接加入 / 申请加入 / 守卫机器人验证）。
-    joinGroup = "加入群组",
-    joinChannel = "加入频道",
-    requestJoinGroup = "申请加入群组",
-    requestJoinChannel = "申请加入频道",
-    joinRequested = "已申请加入，等待管理员通过",
-    joinRequestSent = "申请已发送，等待管理员通过",
-    joinDeclined = "加入申请被拒绝",
-    joinSuccess = "已加入",
-    joining = "加入中…",
-    guardBotTitle = "验证",
-    guardBotOpenFailed = "打不开验证页，请稍后再试",
-    guardBotApproved = "验证通过，已加入",
-    guardBotDeclined = "验证未通过",
-    guardBotQueued = "验证已提交，等待管理员审核",
-    loadingHistory = "加载中…",
+    joinGroup = "加入群组"
+    joinChannel = "加入频道"
+    requestJoinGroup = "申请加入群组"
+    requestJoinChannel = "申请加入频道"
+    joinRequested = "已申请加入，等待管理员通过"
+    joinRequestSent = "申请已发送，等待管理员通过"
+    joinDeclined = "加入申请被拒绝"
+    joinSuccess = "已加入"
+    joining = "加入中…"
+    guardBotTitle = "验证"
+    guardBotOpenFailed = "打不开验证页，请稍后再试"
+    guardBotApproved = "验证通过，已加入"
+    guardBotDeclined = "验证未通过"
+    guardBotQueued = "验证已提交，等待管理员审核"
+    loadingHistory = "加载中…"
     // 0.2.42：退群/退订频道。
-    leaveGroup = "退出群组",
-    leaveChannel = "退出频道",
-    leaveGroupTitle = "退出群组？",
-    leaveChannelTitle = "退出频道？",
-    leaveGroupBody = "退出后将不再收到该群组的消息。",
-    leaveChannelBody = "退出后将不再收到该频道的消息。",
-    leaveConfirm = "退出",
-    leaveSuccess = "已退出",
+    leaveGroup = "退出群组"
+    leaveChannel = "退出频道"
+    leaveGroupTitle = "退出群组？"
+    leaveChannelTitle = "退出频道？"
+    leaveGroupBody = "退出后将不再收到该群组的消息。"
+    leaveChannelBody = "退出后将不再收到该频道的消息。"
+    leaveConfirm = "退出"
+    leaveSuccess = "已退出"
     // 0.2.42：申请页验证横条（守卫机器人私聊验证码）。
-    guardBotWaiting = "已申请加入，等待守卫机器人发送验证…",
-    guardBotArrived = "验证已发送到机器人私聊，点击前往验证",
-    guardBotExpiry = "验证码约 120 秒后过期，过期后 120 秒内不能重新申请",
-    guardBotGoVerify = "前往验证",
-    guardBotRefresh = "刷新",
+    guardBotWaiting = "已申请加入，等待守卫机器人发送验证…"
+    guardBotArrived = "验证已发送到机器人私聊，点击前往验证"
+    guardBotExpiry = "验证码约 120 秒后过期，过期后 120 秒内不能重新申请"
+    guardBotGoVerify = "前往验证"
+    guardBotRefresh = "刷新"
     // 0.2.42：“验证没来”也是正常状态——等待态给下一步。
-    guardBotNoVerifyHint = "验证会发到守卫机器人私聊；若一直没有，可能是直接等待管理员审批",
+    guardBotNoVerifyHint = "验证会发到守卫机器人私聊；若一直没有，可能是直接等待管理员审批"
     // 0.2.42：对方已删号的对话标题（照官方“已删除账号”）。
-    deletedAccount = "已删除账号",
-    guardBotReapply = "重新申请",
-)
+    deletedAccount = "已删除账号"
+    guardBotReapply = "重新申请"
+}
 
-private val EN = AppText(
-    settings = "Settings",
-    chats = "Chats",
-    contacts = "Contacts",
-    profile = "Profile",
-    searchChats = "Search chats or ask AI",
-    noChats = "No chats yet",
-    noMatchingChats = "No matching chats",
-    newMessage = "New message",
-    all = "All",
-    allAccounts = "All accounts",
-    markAllRead = "Mark all read",
-    sendAsTitle = "Send as",
-    sendAsCurrent = "Current",
-    sendAsNotMember = "This account is not a member of this chat",
-    sendAsCannotPost = "This account can't post to this channel",
-    sendAsNotReady = "This account isn't ready yet, try again shortly",
-    scheduleTitle = "Schedule message",
-    scheduleDate = "Date",
-    scheduleTime = "Time",
-    scheduleNext = "Next",
-    scheduleSend = "Schedule",
-    scheduledDone = "Message scheduled",
-    scheduledPast = "Pick a future time",
-    scheduledList = "Scheduled messages",
-    scheduledEmpty = "No scheduled messages",
-    scheduledCancel = "Cancel",
-    originalPhoto = "Original",
-    originalPhotoHint = "Send uncompressed as a file",
-    videoOpenExternal = "Open in another app",
-    groups = "Groups",
-    bots = "Bots",
-    channels = "Channels",
-    strangers = "Strangers",
-    yesterday = "Yesterday",
-    sendMessageHint = "Message…",
-    send = "Send",
-    addCaption = "Add a caption…",
-    sending = "Sending…",
-    emoji = "Emoji",
-    attach = "Attach",
+private val EN = AppText().apply {
+    settings = "Settings"
+    chats = "Chats"
+    contacts = "Contacts"
+    profile = "Profile"
+    searchChats = "Search chats or ask AI"
+    noChats = "No chats yet"
+    noMatchingChats = "No matching chats"
+    newMessage = "New message"
+    all = "All"
+    allAccounts = "All accounts"
+    markAllRead = "Mark all read"
+    sendAsTitle = "Send as"
+    sendAsCurrent = "Current"
+    sendAsNotMember = "This account is not a member of this chat"
+    sendAsCannotPost = "This account can't post to this channel"
+    sendAsNotReady = "This account isn't ready yet, try again shortly"
+    scheduleTitle = "Schedule message"
+    scheduleDate = "Date"
+    scheduleTime = "Time"
+    scheduleNext = "Next"
+    scheduleSend = "Schedule"
+    scheduledDone = "Message scheduled"
+    scheduledPast = "Pick a future time"
+    scheduledList = "Scheduled messages"
+    scheduledEmpty = "No scheduled messages"
+    scheduledCancel = "Cancel"
+    originalPhoto = "Original"
+    originalPhotoHint = "Send uncompressed as a file"
+    videoOpenExternal = "Open in another app"
+    groups = "Groups"
+    bots = "Bots"
+    channels = "Channels"
+    strangers = "Strangers"
+    yesterday = "Yesterday"
+    sendMessageHint = "Message…"
+    send = "Send"
+    addCaption = "Add a caption…"
+    sending = "Sending…"
+    emoji = "Emoji"
+    attach = "Attach"
     // 0.2.73
-    attachPhoto = "Photo",
-    attachFile = "File",
+    attachPhoto = "Photo"
+    attachFile = "File"
     // 0.2.74
-    attachLocation = "Location",
-    attachContact = "Contact",
-    attachPoll = "Poll",
-    pollQuestionHint = "Poll question…",
-    pollOptionHint = "Option %d",
-    pollAddOption = "Add option",
-    pollAnonymous = "Anonymous voting",
-    pollMultiple = "Allow multiple answers",
-    pollCreate = "Create poll",
-    pollNeedQuestion = "Enter a poll question",
-    pollNeedOptions = "At least two options are needed",
-    pollVote = "Vote",
-    pollClosed = "Closed",
-    pollQuiz = "Quiz",
-    pollVotes = "%d votes",
-    pollSendFailed = "Failed to send poll",
-    locationSending = "Locating…",
-    locationFailed = "Couldn't get your location; check permission and GPS",
-    locationSent = "Location sent",
-    locationSendFailed = "Failed to send location",
-    locationOpenMap = "Open in Maps",
-    locationNoMapApp = "No map app available",
-    contactNoSelection = "No contact selected",
-    contactNoPhone = "This contact has no phone number",
-    contactSendFailed = "Failed to send contact",
-    manageKick = "Remove from group",
-    manageMute = "Mute",
-    manageUnmute = "Unmute",
-    manageKickConfirm = "Remove %1\$s from the group? They can rejoin via an invite link.",
-    manageMuteConfirm = "Mute %1\$s? They won't be able to send messages in the group.",
-    manageUnmuteConfirm = "Unmute %1\$s?",
-    manageDone = "Done",
-    manageFailed = "Action failed",
-    unreadOnly = "Unread only",
+    attachLocation = "Location"
+    attachContact = "Contact"
+    attachPoll = "Poll"
+    pollQuestionHint = "Poll question…"
+    pollOptionHint = "Option %d"
+    pollAddOption = "Add option"
+    pollAnonymous = "Anonymous voting"
+    pollMultiple = "Allow multiple answers"
+    pollCreate = "Create poll"
+    pollNeedQuestion = "Enter a poll question"
+    pollNeedOptions = "At least two options are needed"
+    pollVote = "Vote"
+    pollClosed = "Closed"
+    pollQuiz = "Quiz"
+    pollVotes = "%d votes"
+    pollSendFailed = "Failed to send poll"
+    locationSending = "Locating…"
+    locationFailed = "Couldn't get your location; check permission and GPS"
+    locationSent = "Location sent"
+    locationSendFailed = "Failed to send location"
+    locationOpenMap = "Open in Maps"
+    locationNoMapApp = "No map app available"
+    contactNoSelection = "No contact selected"
+    contactNoPhone = "This contact has no phone number"
+    contactSendFailed = "Failed to send contact"
+    manageKick = "Remove from group"
+    manageMute = "Mute"
+    manageUnmute = "Unmute"
+    manageKickConfirm = "Remove %1\$s from the group? They can rejoin via an invite link."
+    manageMuteConfirm = "Mute %1\$s? They won't be able to send messages in the group."
+    manageUnmuteConfirm = "Unmute %1\$s?"
+    manageDone = "Done"
+    manageFailed = "Action failed"
+    unreadOnly = "Unread only"
     // 0.2.75
-    senderMessagesTitle = "Messages from this member",
-    senderMessagesEmpty = "This member hasn't sent any messages yet.",
-    senderFilterAll = "All",
-    senderFilterPhoto = "Photos",
-    senderFilterVideo = "Videos",
-    senderFilterFile = "Files",
-    downloadsTitle = "Downloads",
-    downloadsSubtitle = "Active and finished downloads",
-    downloadsEmpty = "No downloads",
-    downloadsPause = "Pause",
-    downloadsResume = "Resume",
-    downloadsCancel = "Cancel",
-    downloadsOpen = "Open",
-    downloadsCompleted = "Completed",
-    downloadsDownloading = "Downloading",
-    downloadsPaused = "Paused",
-    downloadsFailed = "Download failed",
-    silentSend = "Send silently",
-    silentSendHint = "Delivered without a sound",
-    silentSent = "Sent silently",
-    deleteOwnMessages = "Delete all my messages here",
-    deleteOwnMessagesConfirm = "Delete all messages you sent in this group? This can't be undone.",
-    deleteOwnMessagesDone = "Deleted",
-    deleteOwnMessagesFailed = "Delete failed",
-    keywordFilterTitle = "Keyword filter",
-    keywordFilterSubtitle = "Messages with these words are folded",
-    keywordFilterHint = "Add a keyword; messages containing it will be folded, tap to expand",
-    keywordFilterAdd = "Add",
-    keywordFilterEmpty = "No keywords yet",
-    keywordFilterCollapsed = "Filtered message, tap to expand",
-    renameChat = "Rename (only you see it)",
-    renameChatTitle = "Rename chat",
-    renameChatHint = "Enter a new name, leave empty to restore",
-    renameDone = "Renamed",
-    fileNoSelection = "No file selected",
-    fileDownloadFailed = "Download failed",
-    fileDownloaded = "Downloaded",
-    fileOpenFailed = "No app can open this file",
-    voice = "Voice",
-    pinnedMessage = "Pinned message",
-    sendFailed = "Failed to send",
+    senderMessagesTitle = "Messages from this member"
+    senderMessagesEmpty = "This member hasn't sent any messages yet."
+    senderFilterAll = "All"
+    senderFilterPhoto = "Photos"
+    senderFilterVideo = "Videos"
+    senderFilterFile = "Files"
+    downloadsTitle = "Downloads"
+    downloadsSubtitle = "Active and finished downloads"
+    downloadsEmpty = "No downloads"
+    downloadsPause = "Pause"
+    downloadsResume = "Resume"
+    downloadsCancel = "Cancel"
+    downloadsOpen = "Open"
+    downloadsCompleted = "Completed"
+    downloadsDownloading = "Downloading"
+    downloadsPaused = "Paused"
+    downloadsFailed = "Download failed"
+    silentSend = "Send silently"
+    silentSendHint = "Delivered without a sound"
+    silentSent = "Sent silently"
+    deleteOwnMessages = "Delete all my messages here"
+    deleteOwnMessagesConfirm = "Delete all messages you sent in this group? This can't be undone."
+    deleteOwnMessagesDone = "Deleted"
+    deleteOwnMessagesFailed = "Delete failed"
+    keywordFilterTitle = "Keyword filter"
+    keywordFilterSubtitle = "Messages with these words are folded"
+    keywordFilterHint = "Add a keyword; messages containing it will be folded, tap to expand"
+    keywordFilterAdd = "Add"
+    keywordFilterEmpty = "No keywords yet"
+    keywordFilterCollapsed = "Filtered message, tap to expand"
+    renameChat = "Rename (only you see it)"
+    renameChatTitle = "Rename chat"
+    renameChatHint = "Enter a new name, leave empty to restore"
+    renameDone = "Renamed"
+    fileNoSelection = "No file selected"
+    fileDownloadFailed = "Download failed"
+    fileDownloaded = "Downloaded"
+    fileOpenFailed = "No app can open this file"
+    voice = "Voice"
+    pinnedMessage = "Pinned message"
+    sendFailed = "Failed to send"
     // 0.2.48
-    editPhoto = "Edit photo",
-    mosaicBrush = "Mosaic",
-    paintBrush = "Paint",
-    brushBlack = "Black",
-    brushWhite = "White",
-    brushSize = "Brush size",
-    undoStroke = "Undo",
-    deleteAlbum = "Delete entire album",
-    deleteAlbumTitle = "Delete entire album (%d photos)?",
-    editLoadFailed = "Failed to load image",
-    account = "Account",
-    accountSubtitle = "Phone, username and bio",
-    chatSettings = "Chat Settings",
-    chatSettingsSubtitle = "Wallpaper, night mode and animations",
-    privacy = "Privacy and Security",
-    privacySubtitle = "Last seen, devices, passkeys",
-    notifications = "Notifications",
-    notificationsSubtitle = "Message, group and channel alerts",
-    storage = "Data and Storage",
-    storageSubtitle = "Usage, cache and auto-download",
-    folders = "Chat Folders",
-    foldersSubtitle = "Organize your chat list",
-    devices = "Devices",
-    devicesSubtitle = "Devices signed in now",
-    powerSaver = "Power Saving",
-    powerSaverSubtitle = "Reduce battery and background activity",
-    language = "Language",
-    languageSubtitle = "中文 / English",
-    about = "About",
-    aboutSubtitle = "Version and open source info",
-    cancel = "Cancel",
-    save = "Save",
-    delete = "Delete",
-    back = "Back",
-    dayMode = "Day mode",
-    nightMode = "Night mode",
-    calls = "Calls",
-    newGroup = "New Group",
-    savedMessages = "Saved Messages",
-    switchAccount = "Switch Account",
-    comingSoon = "Coming soon",
-    groupNameHint = "Group name",
-    selectMembers = "Choose members",
-    noMembersSelected = "Choose at least one member",
-    groupNameEmpty = "Enter a group name",
-    groupCreated = "Group created",
-    groupCreateFailed = "Failed to create group",
-    openSavedFailed = "Couldn't open Saved Messages",
-    addAccount = "Add account",
-    newChannel = "New Channel",
-    channelNameHint = "Channel name",
-    channelDescriptionHint = "Channel description (optional)",
-    channelNameEmpty = "Enter a channel name",
-    channelCreated = "Channel created",
-    channelCreateFailed = "Failed to create channel",
-    newContact = "New Contact",
-    contactNameHint = "Name",
-    contactPhoneHint = "Phone number",
-    contactNameEmpty = "Enter a name",
-    contactPhoneEmpty = "Enter a phone number",
-    contactPhoneInvalid = "Invalid phone number",
-    contactAdded = "Contact added",
-    contactAddFailed = "Failed to add contact",
-    aiAssistant = "AI Assistant",
-    aiAssistantSubtitle = "Ask, explain and write",
-    aiProvider = "Provider",
-    aiGetKey = "Get an API key",
-    aiGoSettings = "Add a key in Settings",
-    aiNoKeyHint = "Add an API key in Settings → AI Assistant first",
-    aiKeySaved = "Set",
-    aiKeyNotSet = "Not set",
-    aiGeminiTrainingNote = "Free-tier data may be used by Google for training",
-    aiInputHint = "Ask the AI assistant…",
-    aiThinking = "Thinking…",
-    aiClearHistory = "Clear history",
-    aiClearConfirm = "Clear all chat history with the AI assistant?",
-    aiDraftReply = "AI Draft Reply",
-    aiChooseTone = "Choose a tone",
-    aiToneNeutral = "Neutral",
-    aiToneFriendly = "Friendly",
-    aiToneFormal = "Formal",
-    aiSummarize = "Summarize Chat",
-    aiSummaryTitle = "Chat Summary",
-    aiTooFewMessages = "Not enough messages to summarize",
-    aiSummarizing = "Summarizing…",
-    aiTranscribe = "Transcribe",
-    aiTranscribing = "Transcribing…",
-    aiTranscribeNeedGroq = "Speech-to-text needs a Groq key — add it in Settings",
-    aiTranscribeFailed = "Transcription failed",
-    aiErrNoNetwork = "No network — check your connection or proxy",
-    aiErrTimeout = "Request timed out, try again",
-    aiErrInvalidKey = "Invalid API key — check it in Settings",
-    aiErrRateLimited = "Free quota used up, try again later",
-    aiErrHttp = "Server error",
-    aiErrParse = "Failed to parse the response",
-    aiErrNetwork = "Network error, try again",
-    aiCopied = "Copied",
-    aiAskPrefix = "Ask AI: ",
+    editPhoto = "Edit photo"
+    mosaicBrush = "Mosaic"
+    paintBrush = "Paint"
+    brushBlack = "Black"
+    brushWhite = "White"
+    brushSize = "Brush size"
+    undoStroke = "Undo"
+    deleteAlbum = "Delete entire album"
+    deleteAlbumTitle = "Delete entire album (%d photos)?"
+    editLoadFailed = "Failed to load image"
+    account = "Account"
+    accountSubtitle = "Phone, username and bio"
+    chatSettings = "Chat Settings"
+    chatSettingsSubtitle = "Wallpaper, night mode and animations"
+    privacy = "Privacy and Security"
+    privacySubtitle = "Last seen, devices, passkeys"
+    notifications = "Notifications"
+    notificationsSubtitle = "Message, group and channel alerts"
+    storage = "Data and Storage"
+    storageSubtitle = "Usage, cache and auto-download"
+    folders = "Chat Folders"
+    foldersSubtitle = "Organize your chat list"
+    devices = "Devices"
+    devicesSubtitle = "Devices signed in now"
+    powerSaver = "Power Saving"
+    powerSaverSubtitle = "Reduce battery and background activity"
+    language = "Language"
+    languageSubtitle = "中文 / English"
+    about = "About"
+    aboutSubtitle = "Version and open source info"
+    cancel = "Cancel"
+    save = "Save"
+    delete = "Delete"
+    back = "Back"
+    dayMode = "Day mode"
+    nightMode = "Night mode"
+    calls = "Calls"
+    newGroup = "New Group"
+    savedMessages = "Saved Messages"
+    switchAccount = "Switch Account"
+    comingSoon = "Coming soon"
+    groupNameHint = "Group name"
+    selectMembers = "Choose members"
+    noMembersSelected = "Choose at least one member"
+    groupNameEmpty = "Enter a group name"
+    groupCreated = "Group created"
+    groupCreateFailed = "Failed to create group"
+    openSavedFailed = "Couldn't open Saved Messages"
+    addAccount = "Add account"
+    newChannel = "New Channel"
+    channelNameHint = "Channel name"
+    channelDescriptionHint = "Channel description (optional)"
+    channelNameEmpty = "Enter a channel name"
+    channelCreated = "Channel created"
+    channelCreateFailed = "Failed to create channel"
+    newContact = "New Contact"
+    contactNameHint = "Name"
+    contactPhoneHint = "Phone number"
+    contactNameEmpty = "Enter a name"
+    contactPhoneEmpty = "Enter a phone number"
+    contactPhoneInvalid = "Invalid phone number"
+    contactAdded = "Contact added"
+    contactAddFailed = "Failed to add contact"
+    aiAssistant = "AI Assistant"
+    aiAssistantSubtitle = "Ask, explain and write"
+    aiProvider = "Provider"
+    aiGetKey = "Get an API key"
+    aiGoSettings = "Add a key in Settings"
+    aiNoKeyHint = "Add an API key in Settings → AI Assistant first"
+    aiKeySaved = "Set"
+    aiKeyNotSet = "Not set"
+    aiGeminiTrainingNote = "Free-tier data may be used by Google for training"
+    aiInputHint = "Ask the AI assistant…"
+    aiThinking = "Thinking…"
+    aiClearHistory = "Clear history"
+    aiClearConfirm = "Clear all chat history with the AI assistant?"
+    aiDraftReply = "AI Draft Reply"
+    aiChooseTone = "Choose a tone"
+    aiToneNeutral = "Neutral"
+    aiToneFriendly = "Friendly"
+    aiToneFormal = "Formal"
+    aiSummarize = "Summarize Chat"
+    aiSummaryTitle = "Chat Summary"
+    aiTooFewMessages = "Not enough messages to summarize"
+    aiSummarizing = "Summarizing…"
+    aiTranscribe = "Transcribe"
+    aiTranscribing = "Transcribing…"
+    aiTranscribeNeedGroq = "Speech-to-text needs a Groq key — add it in Settings"
+    aiTranscribeFailed = "Transcription failed"
+    aiErrNoNetwork = "No network — check your connection or proxy"
+    aiErrTimeout = "Request timed out, try again"
+    aiErrInvalidKey = "Invalid API key — check it in Settings"
+    aiErrRateLimited = "Free quota used up, try again later"
+    aiErrHttp = "Server error"
+    aiErrParse = "Failed to parse the response"
+    aiErrNetwork = "Network error, try again"
+    aiCopied = "Copied"
+    aiAskPrefix = "Ask AI: "
     // 0.2.41: send voice (press-and-hold record + playback) + multi-photo albums.
-    voiceRecordHint = "Release to send, slide up to cancel",
-    voiceRecordCancel = "Release to cancel",
-    voiceTooShort = "Recording too short",
-    voiceNeedPermission = "Microphone permission is required to record voice",
-    voicePermissionOk = "Microphone permission granted — press and hold the mic to record",
-    voiceRecordFailed = "Recording failed",
-    voiceSendFailed = "Failed to send the voice message",
-    voicePlayFailed = "Failed to play the voice message",
-    photoNoSelection = "No photos selected",
-    photoPickFailed = "Failed to pick photos",
+    voiceRecordHint = "Release to send, slide up to cancel"
+    voiceRecordCancel = "Release to cancel"
+    voiceTooShort = "Recording too short"
+    voiceNeedPermission = "Microphone permission is required to record voice"
+    voicePermissionOk = "Microphone permission granted — press and hold the mic to record"
+    voiceRecordFailed = "Recording failed"
+    voiceSendFailed = "Failed to send the voice message"
+    voicePlayFailed = "Failed to play the voice message"
+    photoNoSelection = "No photos selected"
+    photoPickFailed = "Failed to pick photos"
     // 0.2.41: join group/channel (direct join / request to join / guard-bot verification).
-    joinGroup = "Join group",
-    joinChannel = "Join channel",
-    requestJoinGroup = "Request to join group",
-    requestJoinChannel = "Request to join channel",
-    joinRequested = "Join requested, waiting for admin approval",
-    joinRequestSent = "Request sent, waiting for admin approval",
-    joinDeclined = "Join request declined",
-    joinSuccess = "Joined",
-    joining = "Joining…",
-    guardBotTitle = "Verification",
-    guardBotOpenFailed = "Couldn't open the verification page, try again later",
-    guardBotApproved = "Verified, joined",
-    guardBotDeclined = "Verification failed",
-    guardBotQueued = "Verification submitted, waiting for review",
-    loadingHistory = "Loading…",
+    joinGroup = "Join group"
+    joinChannel = "Join channel"
+    requestJoinGroup = "Request to join group"
+    requestJoinChannel = "Request to join channel"
+    joinRequested = "Join requested, waiting for admin approval"
+    joinRequestSent = "Request sent, waiting for admin approval"
+    joinDeclined = "Join request declined"
+    joinSuccess = "Joined"
+    joining = "Joining…"
+    guardBotTitle = "Verification"
+    guardBotOpenFailed = "Couldn't open the verification page, try again later"
+    guardBotApproved = "Verified, joined"
+    guardBotDeclined = "Verification failed"
+    guardBotQueued = "Verification submitted, waiting for review"
+    loadingHistory = "Loading…"
     // 0.2.42: leave group / leave channel.
-    leaveGroup = "Leave group",
-    leaveChannel = "Leave channel",
-    leaveGroupTitle = "Leave this group?",
-    leaveChannelTitle = "Leave this channel?",
-    leaveGroupBody = "You will stop receiving messages from this group.",
-    leaveChannelBody = "You will stop receiving messages from this channel.",
-    leaveConfirm = "Leave",
-    leaveSuccess = "Left",
+    leaveGroup = "Leave group"
+    leaveChannel = "Leave channel"
+    leaveGroupTitle = "Leave this group?"
+    leaveChannelTitle = "Leave this channel?"
+    leaveGroupBody = "You will stop receiving messages from this group."
+    leaveChannelBody = "You will stop receiving messages from this channel."
+    leaveConfirm = "Leave"
+    leaveSuccess = "Left"
     // 0.2.42: verification banner on the join-request page (guard-bot DM captcha).
-    guardBotWaiting = "Request sent, waiting for the guard bot to send verification…",
-    guardBotArrived = "Verification sent to the guard bot, tap to verify",
-    guardBotExpiry = "The code expires in about 120 seconds; after expiry you can't re-apply for 120 seconds",
-    guardBotGoVerify = "Go verify",
-    guardBotRefresh = "Refresh",
+    guardBotWaiting = "Request sent, waiting for the guard bot to send verification…"
+    guardBotArrived = "Verification sent to the guard bot, tap to verify"
+    guardBotExpiry = "The code expires in about 120 seconds; after expiry you can't re-apply for 120 seconds"
+    guardBotGoVerify = "Go verify"
+    guardBotRefresh = "Refresh"
     // 0.2.42: "no verification arrived" is a normal state — waiting state offers a next step.
-    guardBotNoVerifyHint = "Verification arrives in the guard bot's DM; if nothing comes, your request may be waiting for admin approval directly",
+    guardBotNoVerifyHint = "Verification arrives in the guard bot's DM; if nothing comes, your request may be waiting for admin approval directly"
     // 0.2.42: title for chats whose peer deleted their account (official wording).
-    deletedAccount = "Deleted Account",
-    guardBotReapply = "Re-apply",
-)
+    deletedAccount = "Deleted Account"
+    guardBotReapply = "Re-apply"
+}
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */
 @Composable
