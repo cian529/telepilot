@@ -1,10 +1,11 @@
 package com.chan.telepilot.ai
 
 import android.content.Context
+import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.ChatRepository
-import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.tdlib.TdLibManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,14 +22,16 @@ import kotlinx.coroutines.withContext
  * 智能体会话状态持有者（0.2.77，照 TerShell 0.14.5 的 AgentSession 口径）：
  * AgentScreen 只订阅 [state] 做展示，所有循环逻辑在 AgentRunner 里。
  *
- * - start(goal)：建 ChatRepository + AgentRunner，跑一轮；跑完关仓库。
+ * - start(goal)：给每个账号建 ChatRepository + AgentRunner，跑一轮；
+ *   跑完关全部仓库。0.2.78 起跨全部账号（照统一收件箱口径复用
+ *   TdLibManager 里已有的 Client，绝不新建 TDLib 实例）。
  * - 写操作直接执行、不弹批准卡（0.2.77.2 用户明确要求去掉批准门）。
  * - cancel()：Runner 置位 + 取消协程，两条路都以 Stopped 收尾。
  * - close()：界面销毁时调，停掉进行中的轮次、关仓库。
  */
 class AgentSession(
     context: Context,
-    private val client: TdLibClient,
+    private val manager: TdLibManager,
     private val settings: SettingsStore,
 ) {
     enum class RunStatus { Idle, Running, Done, Failed, Stopped }
@@ -63,7 +66,7 @@ class AgentSession(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var runJob: Job? = null
     private var runner: AgentRunner? = null
-    private var repository: ChatRepository? = null
+    private var repositories: List<ChatRepository> = emptyList()
 
     fun start(goal: String) {
         val trimmed = goal.trim()
@@ -72,12 +75,32 @@ class AgentSession(
             return
         }
         _state.value = UiState(status = RunStatus.Running)
-        val repo = ChatRepository(client)
-        repository = repo
+        // 0.2.78 多账号：每号一个仓库（当前号排第一，其余按账号列表顺序）；
+        // 没启动的号先 startAccountClient（幂等、常驻，与统一收件箱同口径），
+        // 就绪与否工具执行时再判，未就绪的号跳过并注明，不卡整个工具。
+        // 从没登上过的空账号（手机号为空且未就绪）不参与、也不启动它的 Client。
+        val activeId = manager.activeAccountId.value
+        val ordered = manager.accounts.value.sortedByDescending { it.id == activeId }
+        val agentAccounts = ordered.mapNotNull { account ->
+            val existing = manager.clientFor(account.id)
+            if (account.phone.isBlank() && existing?.authState?.value !is AuthState.Ready) {
+                return@mapNotNull null
+            }
+            manager.startAccountClient(account.id)
+            val client = manager.clientFor(account.id) ?: return@mapNotNull null
+            AgentAccount(
+                accountId = account.id,
+                displayName = account.displayName.ifBlank { "未命名账号" },
+                repository = ChatRepository(client),
+                isReady = { client.authState.value is AuthState.Ready },
+            )
+        }
+        repositories = agentAccounts.map { it.repository }
         val agentRunner = AgentRunner(
-            executor = AgentToolExecutor(repo),
+            executor = AgentToolExecutor(agentAccounts),
             keyStore = keyStore,
             cloudflareAccountId = settings.cloudflareAccountId.value,
+            accountNames = agentAccounts.map { it.displayName },
             onEvent = { event -> handleEvent(event) },
         )
         runner = agentRunner
@@ -103,8 +126,8 @@ class AgentSession(
                     )
                 }
             } finally {
-                repo.close()
-                repository = null
+                agentAccounts.forEach { it.repository.close() }
+                repositories = emptyList()
                 runner = null
             }
         }
@@ -117,8 +140,8 @@ class AgentSession(
 
     fun close() {
         cancel()
-        repository?.close()
-        repository = null
+        repositories.forEach { it.close() }
+        repositories = emptyList()
         scope.cancel()
     }
 

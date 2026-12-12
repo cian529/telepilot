@@ -52,7 +52,7 @@ import com.chan.telepilot.ai.AgentSession
 import com.chan.telepilot.ai.AiError
 import com.chan.telepilot.ai.AiProvider
 import com.chan.telepilot.data.SettingsStore
-import com.chan.telepilot.tdlib.TdLibClient
+import com.chan.telepilot.tdlib.TdLibManager
 
 /**
  * AI 智能体页（0.2.77，照 TerShell 0.14.5 智能体模式，操作对象换成 Telegram 聊天）。
@@ -68,14 +68,14 @@ import com.chan.telepilot.tdlib.TdLibClient
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentScreen(
-    client: TdLibClient,
+    manager: TdLibManager,
     settings: SettingsStore,
     onBack: () -> Unit,
     onOpenAiSettings: () -> Unit = {},
 ) {
     val text = rememberAppText(settings)
     val context = LocalContext.current
-    val session = remember(client) { AgentSession(context, client, settings) }
+    val session = remember(manager) { AgentSession(context, manager, settings) }
     DisposableEffect(session) { onDispose { session.close() } }
     val state by session.state.collectAsState()
     var input by remember { mutableStateOf("") }

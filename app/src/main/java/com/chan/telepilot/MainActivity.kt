@@ -1054,7 +1054,7 @@ private fun MainContent(app: TelePilotApp) {
                         // 同一位置、同一排版，图标换星光、文字改“智能体”；
                         // 联系人入口不要了，ContactsScreen 文件留着备用）。
                         MainTab.Agent -> AgentScreen(
-                            client = client,
+                            manager = manager,
                             settings = settings,
                             onBack = { selectedTab = MainTab.Chats },
                             onOpenAiSettings = {

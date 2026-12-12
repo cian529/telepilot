@@ -83,6 +83,8 @@ class AgentRunner(
     private val executor: AgentToolExecutor,
     private val keyStore: AiKeyStore,
     private val cloudflareAccountId: String,
+    /** 全部账号显示名（0.2.78 多账号），注入系统提示词。 */
+    private val accountNames: List<String>,
     private val onEvent: (AgentEvent) -> Unit,
 ) {
     private val cancelled = AtomicBoolean(false)
@@ -96,7 +98,7 @@ class AgentRunner(
         var stepsDone = 0
         try {
             val messages = mutableListOf(
-                AiChatMessage("system", AgentProtocol.agentSystemPrompt(), 0L),
+                AiChatMessage("system", AgentProtocol.agentSystemPrompt(accountNames), 0L),
                 AiChatMessage("user", goal.trim(), System.currentTimeMillis()),
             )
             val failures = mutableMapOf<String, Int>()
@@ -246,7 +248,7 @@ class AgentRunner(
         var lastProviderId: String? = null
         var triedAny = false
         val systemPrompt = messages.firstOrNull { it.role == "system" }?.content
-            ?: AgentProtocol.agentSystemPrompt()
+            ?: AgentProtocol.agentSystemPrompt(accountNames)
         val turns = messages.filter { it.role != "system" }
         val userText = turns.lastOrNull()?.content.orEmpty()
         val history = if (turns.size > 1) turns.dropLast(1) else emptyList()
@@ -336,14 +338,16 @@ class AgentRunner(
         }
     }
 
-    /** 一步工具调用给用户看的中文描述（步骤列表用）。 */
+    /** 一步工具调用给用户看的中文描述（步骤列表用；带 account 参数时标明账号）。 */
     private fun toolDesc(name: String, args: JSONObject): String {
         val chat = args.optString("chat").takeIf { it.isNotBlank() }
-        val chatSuffix = if (chat != null) "「$chat」" else ""
+        val account = args.optString("account").takeIf { it.isNotBlank() }
+        val accountPrefix = if (account != null) "【$account】" else ""
+        val chatSuffix = if (chat != null) "$accountPrefix「$chat」" else ""
         return when (name) {
-            "search_chats" -> "搜索对话「${args.optString("query")}」"
+            "search_chats" -> "在全部账号搜对话「${args.optString("query")}」"
             "search_messages" -> "在${chatSuffix}搜「${args.optString("query")}」"
-            "unread_summary" -> "汇总未读"
+            "unread_summary" -> "汇总全部账号未读"
             "recent_messages" -> "读${chatSuffix}最近消息"
             "sender_messages" -> "找${chatSuffix}里「${args.optString("user")}」的发言"
             "send_message" -> "发消息到$chatSuffix：${args.optString("text").take(60)}"
@@ -361,7 +365,7 @@ class AgentRunner(
         if (messages.size > 1 + max) {
             val keep = messages.takeLast(max)
             messages.clear()
-            messages += AiChatMessage("system", AgentProtocol.agentSystemPrompt(), 0L)
+            messages += AiChatMessage("system", AgentProtocol.agentSystemPrompt(accountNames), 0L)
             messages += keep
         }
     }
