@@ -86,7 +86,7 @@ object AgentProtocol {
     /**
      * 智能体系统提示词（0.2.77）：只允许用下面白名单工具，禁止删消息/退群/
      * 踢人/改群设置/读发验证码——执行器也会硬编码白名单校验（见 AgentSafety），
-     * 提示词与执行器两道关，命中禁令直接整轮停掉、不问批准。
+     * 提示词与执行器两道关，命中禁令直接整轮停掉。
      * 只走当前账号，不跨号操作。
      */
     fun agentSystemPrompt(): String =
@@ -102,13 +102,13 @@ object AgentProtocol {
             "- unread_summary {}：汇总哪些对话有未读、各多少条\n" +
             "- recent_messages {\"chat\": \"对话标题或 id\", \"limit\": 30}：读某对话最近的消息（再用 DONE 总结出来）\n" +
             "- sender_messages {\"chat\": \"对话标题或 id\", \"user\": \"人名或 @用户名\"}：找某人在某群里的发言\n" +
-            "- send_message {\"chat\": \"对话标题或 id\", \"text\": \"要发的内容\"}：发文字消息（需用户批准）\n" +
-            "- mute_chat {\"chat\": \"对话标题或 id\", \"mute\": true}：静音，mute=false 取消静音（需用户批准）\n" +
-            "- pin_chat {\"chat\": \"对话标题或 id\", \"pin\": true}：置顶，pin=false 取消置顶（需用户批准）\n" +
-            "- mark_read {\"chat\": \"对话标题或 id\"}：标已读（需用户批准）\n" +
-            "- archive_chat {\"chat\": \"对话标题或 id\", \"archive\": true}：归档，archive=false 取消归档（需用户批准）\n" +
+            "- send_message {\"chat\": \"对话标题或 id\", \"text\": \"要发的内容\"}：发文字消息\n" +
+            "- mute_chat {\"chat\": \"对话标题或 id\", \"mute\": true}：静音，mute=false 取消静音\n" +
+            "- pin_chat {\"chat\": \"对话标题或 id\", \"pin\": true}：置顶，pin=false 取消置顶\n" +
+            "- mark_read {\"chat\": \"对话标题或 id\"}：标已读\n" +
+            "- archive_chat {\"chat\": \"对话标题或 id\", \"archive\": true}：归档，archive=false 取消归档\n" +
             "规则：\n" +
-            "- 只读工具自动执行；发消息/静音/置顶/标已读/归档执行前会先问用户批准，被拒绝就换个办法或用 DONE 汇报。\n" +
+            "- 所有工具都直接执行，不用等用户批准；计划里不要写“需用户批准”之类的话。\n" +
             "- 对话用标题或 id 指代；标题可能有重名，先搜到再确认，拿不准就问用户，不要猜。\n" +
             "- 绝对禁止：删消息、退群、踢人、改群设置、读验证码、发验证码、碰登录验证码对话。" +
             "如果目标要求这些，直接用 DONE 说明办不了，不要尝试别的工具绕过去。\n" +
@@ -122,15 +122,15 @@ object AgentProtocol {
  * 分类对象从 shell 命令换成工具调用）。
  *
  * - 白名单：只有 [READ_ONLY_TOOLS] 与 [WRITE_TOOLS] 里的工具能跑，
- *   别的工具名一律是禁令，命中即整轮停掉，连批准都不问。
- * - 写操作（发消息/静音/置顶/标已读/归档）执行前先停下来等用户点“批准”；
- *   只读工具自动跑。
+ *   别的工具名一律是禁令，命中即整轮停掉。
+ * - 写操作（发消息/静音/置顶/标已读/归档）与只读工具一样直接执行，
+ *   不弹批准卡（0.2.77.2 用户明确要求去掉批准门；硬禁令不放开）。
  * - 禁令词：参数里出现删消息/退群/踢人/验证码这类词也直接整轮停掉——
  *   模型不许用“发消息”之类的合法工具名包装被禁的操作（比如把验证码
  *   当消息内容发出去）。
  */
 object AgentSafety {
-    /** 只读工具：自动跑，不问批准。 */
+    /** 只读工具：直接跑。 */
     val READ_ONLY_TOOLS = setOf(
         "search_chats",
         "search_messages",
@@ -139,7 +139,7 @@ object AgentSafety {
         "sender_messages",
     )
 
-    /** 写操作工具：执行前必须弹批准卡，用户点了才跑。 */
+    /** 写操作工具：直接执行，不弹批准卡（0.2.77.2）。 */
     val WRITE_TOOLS = setOf(
         "send_message",
         "mute_chat",
@@ -150,7 +150,6 @@ object AgentSafety {
 
     val ALL_TOOLS = READ_ONLY_TOOLS + WRITE_TOOLS
 
-    fun isWriteTool(name: String): Boolean = name in WRITE_TOOLS
 
     /** 参数里的禁令词（命中即整轮停掉）：删消息/退群/踢人/验证码相关。 */
     private val FORBIDDEN_ARG_WORDS = listOf(

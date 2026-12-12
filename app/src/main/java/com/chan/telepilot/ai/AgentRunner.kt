@@ -22,14 +22,11 @@ sealed interface AgentEvent {
     /** 首轮计划（思考文本里的编号列表）。 */
     data class Plan(val steps: List<String>) : AgentEvent
 
-    /** 一步工具调用即将执行（写操作此时已拿到批准才发此事件）。 */
-    data class StepStart(val step: Int, val tool: String, val desc: String, val needsApproval: Boolean) : AgentEvent
+    /** 一步工具调用即将执行。 */
+    data class StepStart(val step: Int, val tool: String, val desc: String) : AgentEvent
 
     /** 一步工具调用的执行结果（output 已截断）。 */
     data class StepResult(val step: Int, val tool: String, val output: String, val success: Boolean) : AgentEvent
-
-    /** 用户拒绝了一个写操作：循环继续，模型换个办法。 */
-    data class ApprovalRejected(val step: Int, val tool: String) : AgentEvent
 
     /** 任务完成：中文总结。 */
     data class Done(val summary: String) : AgentEvent
@@ -75,8 +72,9 @@ enum class AgentFailureKind {
  *
  * - 供应商固定顺位 Groq → Gemini → Cloudflare（0.14.5 用户定的免费顺位；
  *   哪家没填 key 就跳过，首家失败自动换下一家；Cloudflare 还要填 Account ID）。
- * - 写操作执行前调 [requestApproval] 等用户点批准；只读工具自动跑；
- *   禁止调用（未知工具 / 参数带禁令词）直接停轮，不问批准。
+ * - 写操作（发消息/静音/置顶/标已读/归档）与只读工具一样直接执行，
+ *   不弹批准卡（0.2.77.2 用户明确要求去掉批准门）；
+ *   禁止调用（未知工具 / 参数带禁令词）仍直接停轮，这是硬禁令、不放开。
  * - 每步上限 [AgentProtocol.MAX_STEPS] 步；同一工具调用失败满 3 次
  *   （初次 + 2 次重试）就告诉模型别再重复。
  * - 停止：[cancel] 置位 + 调用方取消协程，两条路都以 Stopped 事件收尾。
@@ -86,7 +84,6 @@ class AgentRunner(
     private val keyStore: AiKeyStore,
     private val cloudflareAccountId: String,
     private val onEvent: (AgentEvent) -> Unit,
-    private val requestApproval: suspend (step: Int, desc: String) -> Boolean,
 ) {
     private val cancelled = AtomicBoolean(false)
     private var lastProviderUsed: String? = null
@@ -196,27 +193,8 @@ class AgentRunner(
                         // JSON 合法才算一次有效指令，清掉 Unclear 计数。
                         unclearStreak = 0
                         val desc = toolDesc(name, args)
-                        val needsApproval = AgentSafety.isWriteTool(name)
                         val step = stepsDone + 1
-                        onEvent(AgentEvent.StepStart(step, name, desc, needsApproval))
-                        if (needsApproval) {
-                            val approved = requestApproval(step, desc)
-                            if (cancelled.get()) {
-                                onEvent(AgentEvent.Stopped(stepsDone))
-                                return
-                            }
-                            if (!approved) {
-                                onEvent(AgentEvent.ApprovalRejected(step, name))
-                                messages += AiChatMessage("assistant", reply, System.currentTimeMillis())
-                                messages += AiChatMessage(
-                                    "user",
-                                    "用户拒绝了这步操作：$desc。请换个更安全的办法继续，或用 DONE 总结当前进展。",
-                                    System.currentTimeMillis(),
-                                )
-                                trimHistory(messages)
-                                continue
-                            }
-                        }
+                        onEvent(AgentEvent.StepStart(step, name, desc))
                         val result = executor.execute(name, args)
                         stepsDone++
                         onEvent(AgentEvent.StepResult(step, name, result.output, result.success))
@@ -358,7 +336,7 @@ class AgentRunner(
         }
     }
 
-    /** 一步工具调用给用户看的中文描述（批准卡与步骤列表用）。 */
+    /** 一步工具调用给用户看的中文描述（步骤列表用）。 */
     private fun toolDesc(name: String, args: JSONObject): String {
         val chat = args.optString("chat").takeIf { it.isNotBlank() }
         val chatSuffix = if (chat != null) "「$chat」" else ""

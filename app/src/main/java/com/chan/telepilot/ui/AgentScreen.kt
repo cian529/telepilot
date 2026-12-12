@@ -19,8 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,7 +58,7 @@ import com.chan.telepilot.tdlib.TdLibClient
  * AI 智能体页（0.2.77，照 TerShell 0.14.5 智能体模式，操作对象换成 Telegram 聊天）。
  *
  * - 输入框中文说目标 → 显示计划 → 步骤列表（每步状态：待执行/执行中/完成/
- *   失败/待批准/已拒绝）→ 写操作弹批准卡（批准/拒绝）→ 执行后中文汇报；
+ *   失败）→ 写操作直接执行、不弹批准卡（0.2.77.2）→ 执行后中文汇报；
  *   随时可点顶栏“停止”。
  * - 最多 20 步，同一操作失败最多重试 2 次（AgentRunner 里控制）。
  * - 本版不要玻璃效果：不用 Haze、不碰 hazeChild，标准 Material 3 界面。
@@ -82,8 +80,7 @@ fun AgentScreen(
     val state by session.state.collectAsState()
     var input by remember { mutableStateOf("") }
 
-    val running = state.status == AgentSession.RunStatus.Running ||
-        state.status == AgentSession.RunStatus.WaitingApproval
+    val running = state.status == AgentSession.RunStatus.Running
     val subtitle = state.providerUsed?.let { provider ->
         text.agentProviderUsed.format(provider)
     } ?: text.agentSubtitle
@@ -321,46 +318,22 @@ fun AgentScreen(
         }
     }
 
-    // 写操作批准卡：批准才执行，拒绝就让模型换办法；点外面/返回键不关，
-    // 必须明确点批准或拒绝（避免误触把写操作放过去）。
-    val approval = state.approval
-    if (approval != null) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(text.agentApprovalTitle) },
-            text = { Text(approval.desc) },
-            confirmButton = {
-                TextButton(onClick = { session.approve() }) {
-                    Text(text.agentApprove)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { session.reject() }) {
-                    Text(text.agentReject)
-                }
-            },
-        )
-    }
 }
 
-/** 步骤状态点的颜色（0.2.77）：待执行灰、执行中蓝、待批准黄、完成绿、失败红、已拒绝灰。 */
+/** 步骤状态点的颜色（0.2.77）：待执行灰、执行中蓝、完成绿、失败红。 */
 private fun stepStatusColor(status: AgentSession.StepStatus): Color = when (status) {
     AgentSession.StepStatus.Pending -> Color(0xFF8A8A8A)
     AgentSession.StepStatus.Running -> Color(0xFF5288C1)
-    AgentSession.StepStatus.WaitingApproval -> Color(0xFFFBBF24)
     AgentSession.StepStatus.Done -> Color(0xFF34C759)
     AgentSession.StepStatus.Failed -> Color(0xFFF87171)
-    AgentSession.StepStatus.Rejected -> Color(0xFF8A8A8A)
 }
 
 /** 步骤状态文字（AppText 对照表）。 */
 private fun stepStatusText(text: AppText, status: AgentSession.StepStatus): String = when (status) {
     AgentSession.StepStatus.Pending -> text.agentStepPending
     AgentSession.StepStatus.Running -> text.agentStepRunning
-    AgentSession.StepStatus.WaitingApproval -> text.agentStepWaitingApproval
     AgentSession.StepStatus.Done -> text.agentStepDone
     AgentSession.StepStatus.Failed -> text.agentStepFailed
-    AgentSession.StepStatus.Rejected -> text.agentStepRejected
 }
 
 /** 整轮失败的原因文案（按分类取 AppText；LLM 调用失败复用 0.2.40 的翻译）。

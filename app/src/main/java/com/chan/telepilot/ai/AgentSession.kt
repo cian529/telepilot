@@ -22,8 +22,7 @@ import kotlinx.coroutines.withContext
  * AgentScreen 只订阅 [state] 做展示，所有循环逻辑在 AgentRunner 里。
  *
  * - start(goal)：建 ChatRepository + AgentRunner，跑一轮；跑完关仓库。
- * - 批准：Runner 的 requestApproval 挂起等 [approve]/[reject]；
- *   批准卡由界面按 [UiState.approval] 弹出。
+ * - 写操作直接执行、不弹批准卡（0.2.77.2 用户明确要求去掉批准门）。
  * - cancel()：Runner 置位 + 取消协程，两条路都以 Stopped 收尾。
  * - close()：界面销毁时调，停掉进行中的轮次、关仓库。
  */
@@ -32,9 +31,9 @@ class AgentSession(
     private val client: TdLibClient,
     private val settings: SettingsStore,
 ) {
-    enum class RunStatus { Idle, Running, WaitingApproval, Done, Failed, Stopped }
+    enum class RunStatus { Idle, Running, Done, Failed, Stopped }
 
-    enum class StepStatus { Pending, Running, WaitingApproval, Done, Failed, Rejected }
+    enum class StepStatus { Pending, Running, Done, Failed }
 
     data class StepUi(
         val step: Int,
@@ -44,8 +43,6 @@ class AgentSession(
         val output: String = "",
     )
 
-    data class ApprovalRequest(val step: Int, val desc: String)
-
     data class UiState(
         val status: RunStatus = RunStatus.Idle,
         val plan: List<String> = emptyList(),
@@ -54,7 +51,6 @@ class AgentSession(
         val failure: AgentEvent.Failed? = null,
         val stoppedSteps: Int = 0,
         val providerUsed: String? = null,
-        val approval: ApprovalRequest? = null,
         /** 第三备用 Cloudflare 是否配好（Token + Account ID 齐全）；未配好时
          *  失败卡上给一句可见提示。默认 true：没跑过就不提示。 */
         val cloudflareConfigured: Boolean = true,
@@ -68,14 +64,11 @@ class AgentSession(
     private var runJob: Job? = null
     private var runner: AgentRunner? = null
     private var repository: ChatRepository? = null
-    private var approvalDeferred: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
 
     fun start(goal: String) {
         val trimmed = goal.trim()
         if (trimmed.isEmpty()) return
-        if (_state.value.status == RunStatus.Running ||
-            _state.value.status == RunStatus.WaitingApproval
-        ) {
+        if (_state.value.status == RunStatus.Running) {
             return
         }
         _state.value = UiState(status = RunStatus.Running)
@@ -86,7 +79,6 @@ class AgentSession(
             keyStore = keyStore,
             cloudflareAccountId = settings.cloudflareAccountId.value,
             onEvent = { event -> handleEvent(event) },
-            requestApproval = { step, desc -> waitApproval(step, desc) },
         )
         runner = agentRunner
         runJob = scope.launch {
@@ -118,18 +110,6 @@ class AgentSession(
         }
     }
 
-    fun approve() {
-        approvalDeferred?.complete(true)
-        approvalDeferred = null
-        _state.update { it.copy(status = RunStatus.Running, approval = null) }
-    }
-
-    fun reject() {
-        approvalDeferred?.complete(false)
-        approvalDeferred = null
-        _state.update { it.copy(status = RunStatus.Running, approval = null) }
-    }
-
     fun cancel() {
         runner?.cancel()
         runJob?.cancel()
@@ -140,22 +120,6 @@ class AgentSession(
         repository?.close()
         repository = null
         scope.cancel()
-    }
-
-    private suspend fun waitApproval(step: Int, desc: String): Boolean {
-        val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
-        approvalDeferred = deferred
-        _state.update {
-            it.copy(
-                status = RunStatus.WaitingApproval,
-                approval = ApprovalRequest(step, desc),
-            )
-        }
-        return try {
-            deferred.await()
-        } finally {
-            if (approvalDeferred == deferred) approvalDeferred = null
-        }
     }
 
     private fun handleEvent(event: AgentEvent) {
@@ -172,7 +136,7 @@ class AgentSession(
                     step = event.step,
                     tool = event.tool,
                     desc = event.desc,
-                    status = if (event.needsApproval) StepStatus.WaitingApproval else StepStatus.Running,
+                    status = StepStatus.Running,
                 )
                 state.copy(steps = state.steps + step)
             }
@@ -188,12 +152,6 @@ class AgentSession(
                     }
                 }
                 state.copy(steps = steps, status = RunStatus.Running)
-            }
-            is AgentEvent.ApprovalRejected -> _state.update { state ->
-                val steps = state.steps.map { s ->
-                    if (s.step == event.step) s.copy(status = StepStatus.Rejected) else s
-                }
-                state.copy(steps = steps, status = RunStatus.Running, approval = null)
             }
             is AgentEvent.Done -> _state.update {
                 it.copy(status = RunStatus.Done, report = event.summary)
