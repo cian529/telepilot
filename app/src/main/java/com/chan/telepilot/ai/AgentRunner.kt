@@ -2,6 +2,7 @@ package com.chan.telepilot.ai
 
 import com.chan.telepilot.diagnostics.CrashLogger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,11 +34,14 @@ sealed interface AgentEvent {
     /** 任务完成：中文总结。 */
     data class Done(val summary: String) : AgentEvent
 
-    /** 任务失败：原因分类 + 细节（界面按分类取 AppText 文案展示）。 */
+    /** 任务失败：原因分类 + 细节（界面按分类取 AppText 文案展示）。
+     *  providerId：最后一次报错的供应商 id（groq/gemini/cloudflare），
+     *  0.2.77.1 起界面用它显示“哪家报的错”，没记到就为空。 */
     data class Failed(
         val kind: AgentFailureKind,
         val error: AiOutcome.Err? = null,
         val detail: String = "",
+        val providerId: String? = null,
     ) : AgentEvent
 
     /** 用户点了停止：stepsDone 是已执行完的步数。 */
@@ -89,20 +93,23 @@ class AgentRunner(
             val failures = mutableMapOf<String, Int>()
             var planShown = false
             var unclearStreak = 0
+            var round = 0
             while (stepsDone < AgentProtocol.MAX_STEPS) {
                 if (cancelled.get()) {
                     onEvent(AgentEvent.Stopped(stepsDone))
                     return
                 }
                 coroutineContext.ensureActive()
-                val reply = when (val r = chatWithFallback(messages)) {
+                round++
+                val (outcome, lastProviderId) = chatWithFallback(messages, round)
+                val reply = when (val r = outcome) {
                     is AiOutcome.Ok -> r.text
                     is AiOutcome.Err -> {
                         if (r.detail == NO_PROVIDER_DETAIL) {
                             onEvent(AgentEvent.Failed(AgentFailureKind.NoProvider))
                         } else {
-                            CrashLogger.log("Agent run failed kind=LlmError err=${r.error} detail=${r.detail}")
-                            onEvent(AgentEvent.Failed(AgentFailureKind.LlmError, r))
+                            CrashLogger.log("Agent run failed kind=LlmError provider=$lastProviderId err=${r.error} detail=${r.detail}")
+                            onEvent(AgentEvent.Failed(AgentFailureKind.LlmError, r, providerId = lastProviderId))
                         }
                         return
                     }
@@ -236,44 +243,73 @@ class AgentRunner(
      * 供应商顺位（0.14.5 用户定）：Groq → Gemini → Cloudflare，固定顺序；
      * 没填 key 或（Cloudflare）没填 Account ID 的跳过；一家失败换下一家，
      * 全部失败返回最后一次错误，没一家可用返回 NoProvider。
+     *
+     * 0.2.77.1：每家失败先原地重试一次（间隔约 1 秒，重试成功当没失败过），
+     * 再换下一家；超时（Timeout）也是普通 Err，同样走重试 + 换下一家，
+     * 不绕过 fallback。返回最后一次错误的供应商 id（界面报错用）。
      */
-    private suspend fun chatWithFallback(messages: List<AiChatMessage>): AiOutcome {
+    private suspend fun chatWithFallback(messages: List<AiChatMessage>, round: Int): Pair<AiOutcome, String?> {
         var lastErr: AiOutcome.Err? = null
+        var lastProviderId: String? = null
         var triedAny = false
         val systemPrompt = messages.firstOrNull { it.role == "system" }?.content
             ?: AgentProtocol.agentSystemPrompt()
         val turns = messages.filter { it.role != "system" }
         val userText = turns.lastOrNull()?.content.orEmpty()
         val history = if (turns.size > 1) turns.dropLast(1) else emptyList()
+        val bodyBytes = approxBodyBytes(messages)
         // Groq / Gemini：共用 AiChatClient（OpenAI 兼容端点）。
         for (p in listOf(AiProvider.Groq, AiProvider.Gemini)) {
             val key = keyStore.get(p) ?: continue
             triedAny = true
-            val r = AiChatClient.chat(p, key, systemPrompt, history, userText)
+            val (r, retried) = callWithRetry { AiChatClient.chat(p, key, systemPrompt, history, userText) }
             if (r is AiOutcome.Ok) {
                 emitProviderUsed(p.displayName)
-                return r
+                return r to p.id
             }
             lastErr = r as AiOutcome.Err
-            CrashLogger.log("Agent provider ${p.id} failed err=${r.error}")
+            lastProviderId = p.id
+            CrashLogger.log("Agent provider ${p.id} failed round=$round msgs=${messages.size} bodyBytes~$bodyBytes err=${r.error} detail=${r.detail} attempts=${if (retried) 2 else 1}")
         }
         // Cloudflare Workers AI：原生 /ai/run/ 端点，整条消息列表直发。
         val cfToken = keyStore.getCloudflareToken()
         if (cfToken != null && cloudflareAccountId.isNotBlank()) {
             triedAny = true
-            val r = CloudflareClient.agentChat(cfToken, cloudflareAccountId, messages)
+            val (r, retried) = callWithRetry { CloudflareClient.agentChat(cfToken, cloudflareAccountId, messages) }
             if (r is AiOutcome.Ok) {
                 emitProviderUsed("Cloudflare")
-                return r
+                return r to "cloudflare"
             }
             lastErr = r as AiOutcome.Err
-            CrashLogger.log("Agent provider cloudflare failed err=${r.error}")
+            lastProviderId = "cloudflare"
+            CrashLogger.log("Agent provider cloudflare failed round=$round msgs=${messages.size} bodyBytes~$bodyBytes err=${r.error} detail=${r.detail} attempts=${if (retried) 2 else 1}")
         }
         if (!triedAny) {
             CrashLogger.log("Agent run failed kind=NoProvider")
-            return NoProviderOutcome
+            return NoProviderOutcome to null
         }
-        return lastErr ?: AiOutcome.Err(AiError.NetworkError)
+        return (lastErr ?: AiOutcome.Err(AiError.NetworkError)) to lastProviderId
+    }
+
+    /**
+     * 单家供应商调用：失败先原地重试一次（间隔约 1 秒），只重试一次；
+     * 返回结果 + 是否重试过。重试成功当没失败过（调用方不记失败日志）。
+     * 取消会从 delay 里抛 CancellationException，直接向上传，不当失败。
+     */
+    private suspend fun callWithRetry(call: suspend () -> AiOutcome): Pair<AiOutcome, Boolean> {
+        val first = call()
+        if (first is AiOutcome.Ok) return first to false
+        delay(RETRY_DELAY_MS)
+        return call() to true
+    }
+
+    /** 请求体大概字节数（诊断用：最后一轮历史最长时，确认是不是体量问题）。 */
+    private fun approxBodyBytes(messages: List<AiChatMessage>): Int {
+        var bytes = 64 // JSON 骨架 + 模型名等固定开销
+        for (m in messages) {
+            bytes += m.content.toByteArray(Charsets.UTF_8).size + 32 // role + 标点开销
+        }
+        return bytes
     }
 
     private fun emitProviderUsed(displayName: String) {
@@ -314,6 +350,9 @@ class AgentRunner(
     }
 
     companion object {
+        /** 单家供应商失败后原地重试一次的间隔（0.2.77.1）。 */
+        private const val RETRY_DELAY_MS = 1000L
+
         /** 没一家供应商可用时的标记（detail 带这个值，调用方按 NoProvider 处理）。 */
         const val NO_PROVIDER_DETAIL = "no_provider"
 
