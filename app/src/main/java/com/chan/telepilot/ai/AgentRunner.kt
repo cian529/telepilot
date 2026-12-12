@@ -354,6 +354,7 @@ class AgentRunner(
             "mute_chat" -> (if (args.optBoolean("mute", true)) "静音" else "取消静音") + chatSuffix
             "pin_chat" -> (if (args.optBoolean("pin", true)) "置顶" else "取消置顶") + chatSuffix
             "mark_read" -> "标已读$chatSuffix"
+            "mark_all_read" -> if (account != null) "把【$account】未读标已读" else "把全部账号未读标已读"
             "archive_chat" -> (if (args.optBoolean("archive", true)) "归档" else "取消归档") + chatSuffix
             else -> "$name ${args}"
         }

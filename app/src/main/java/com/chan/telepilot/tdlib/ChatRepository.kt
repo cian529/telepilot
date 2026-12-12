@@ -2226,6 +2226,20 @@ class ChatRepository(
         return marked to failed
     }
 
+    /**
+     * 清某对话的 @ 提醒计数（0.2.78.1 智能体批量标已读用，照
+     * [markAllChatsRead] 内部口径：@ 提醒是独立计数，ViewMessages
+     * 不一定清掉；失败只记日志，不算标读失败）。
+     */
+    suspend fun readAllChatMentions(chatId: Long) {
+        val result = sendAwait(
+            TdApi.ReadAllChatMentions().apply { this.chatId = chatId },
+        )
+        if (result !is TdApi.Ok) {
+            CrashLogger.log("ReadAllChatMentions chat=$chatId not Ok")
+        }
+    }
+
     /** 0.2.29：当前账号自己的头像小图文件（账号管理页用）。 */
     suspend fun ownAvatarFile(): File? {
         val result = sendAwait(TdApi.GetMe())
