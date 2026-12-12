@@ -20,9 +20,9 @@ import com.chan.telepilot.data.SettingsStore
  * / 开启；生效条件 = 开启，或（自动 且 当前电量 ≤ 阈值），
  * 电量用 BatteryManager 在启动/回到前台时评估（SettingsStore.refreshPowerSaverState）。
  * 生效时真实关掉的三件事（0.2.5 已有）：动画、媒体自动下载、自动翻译预取。
- * 省电选项：动态贴纸 / 动态表情符号 / 聊天中的特效 / 通话中的动画 /
- * 粒子特效——本 App 没有对应功能，诚实标“即将推出”，不做假开关；
- * 自动播放视频 / 自动播放 GIF 是真开关（接视频点按播放）；
+ * 省电选项全是真开关：动态贴纸 / 动态表情符号（0.2.79，.tgs 自 0.2.44 起
+ * Lottie 真渲染，关掉只显示静态缩略图；省电生效时也不播）；
+ * 自动播放视频 / 自动播放 GIF（接视频点按播放）；
  * 启用平滑过渡是真开关（接转场动画门控）。
  */
 @Composable
@@ -36,6 +36,8 @@ fun PowerSaverPage(
     val smoothTransitions by settings.smoothTransitions.collectAsState()
     val autoplayVideo by settings.autoplayVideo.collectAsState()
     val autoplayGif by settings.autoplayGif.collectAsState()
+    val animateStickers by settings.animateStickers.collectAsState()
+    val animateEmoji by settings.animateEmoji.collectAsState()
     val battery = settings.batteryLevel()
     // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
     val glass = rememberSettingsGlass(settings)
@@ -116,26 +118,24 @@ fun PowerSaverPage(
         SettingsGroup(title = "省电选项") {
             SettingsRow(
                 title = "动态贴纸",
-                subtitle = "即将推出（动态贴纸 .tgs 暂不支持渲染）",
-                trailing = { Switch(checked = false, enabled = false, onCheckedChange = {}) },
+                subtitle = "关掉后动态贴纸只显示静态图（省电生效时也不播）",
+                trailing = {
+                    Switch(
+                        checked = animateStickers,
+                        onCheckedChange = { settings.setAnimateStickers(it) },
+                    )
+                },
             )
             SettingsDivider()
             SettingsRow(
                 title = "动态表情符号",
-                subtitle = "即将推出",
-                trailing = { Switch(checked = false, enabled = false, onCheckedChange = {}) },
-            )
-            SettingsDivider()
-            SettingsRow(
-                title = "聊天中的特效",
-                subtitle = "即将推出",
-                trailing = { Switch(checked = false, enabled = false, onCheckedChange = {}) },
-            )
-            SettingsDivider()
-            SettingsRow(
-                title = "通话中的动画",
-                subtitle = "即将推出（通话功能尚未接入）",
-                trailing = { Switch(checked = false, enabled = false, onCheckedChange = {}) },
+                subtitle = "关掉后动态表情只显示静态图（省电生效时也不播）",
+                trailing = {
+                    Switch(
+                        checked = animateEmoji,
+                        onCheckedChange = { settings.setAnimateEmoji(it) },
+                    )
+                },
             )
             SettingsDivider()
             SettingsRow(
@@ -158,12 +158,6 @@ fun PowerSaverPage(
                         onCheckedChange = { settings.setAutoplayGif(it) },
                     )
                 },
-            )
-            SettingsDivider()
-            SettingsRow(
-                title = "粒子特效",
-                subtitle = "即将推出",
-                trailing = { Switch(checked = false, enabled = false, onCheckedChange = {}) },
             )
         }
         Spacer(modifier = Modifier.height(16.dp))

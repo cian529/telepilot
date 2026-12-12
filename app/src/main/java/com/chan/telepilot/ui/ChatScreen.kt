@@ -4528,8 +4528,10 @@ private fun MessageBubble(
                             color = bubbleSecondary,
                         )
                     } else if (message.stickerFileId != 0) {
-                        // 0.2.8：贴纸消息——静态 webp 下载后显示；.tgs 动态贴纸
-                        // 本版不渲染，诚实显示“动态贴纸即将推出”。
+                        // 0.2.8：贴纸消息——静态 webp 下载后显示。
+                        // 0.2.44：.tgs 动态贴纸/动态表情用 Lottie 循环播放
+                        // （0.2.79 起受省电页动态贴纸/动态表情开关与省电模式控制，
+                        // 关掉只显示静态缩略图）。
                         // 0.2.36：视频贴纸（.webm）显示缩略图/首帧，点按用系统播放器打开。
                         StickerMessageContent(
                             message = message,
@@ -6250,6 +6252,8 @@ private fun readPickedContact(context: Context, uri: Uri): PickedContact? {
  * 贴纸消息（0.2.8/0.2.36/0.2.44）：静态 webp 下载后按原比例显示（最宽 160dp）；
  * .tgs 动态贴纸 / 动态表情（MessageAnimatedEmoji）0.2.44 起用 Lottie 循环播放
  * （TGS 是 gzip 压过的 Lottie JSON，解压后播；加载中显示缩略图，都失败才显示占位文案）；
+ * 0.2.79：普通动态贴纸归省电页“动态贴纸”开关、动态表情归“动态表情符号”开关，
+ * 省电生效时两者都不播——关/省电时只显示静态缩略图，不下载 .tgs；
  * 0.2.36：视频贴纸（.webm）显示缩略图/首帧 + 播放角标，点按用系统播放器打开
  * （无 media3 依赖，不做内联播放；和视频消息同一套“在线播放”开关）。
  */
@@ -6259,10 +6263,17 @@ private fun StickerMessageContent(
     repository: ChatRepository?,
     settings: SettingsStore,
 ) {
+    val animateStickers by settings.animateStickers.collectAsState()
+    val animateEmoji by settings.animateEmoji.collectAsState()
+    val powerSaver by settings.powerSaver.collectAsState()
     if (message.isAnimatedSticker) {
+        // 动态表情与普通动态贴纸各归一个开关；省电生效时都不播。
+        val animate = (if (message.isAnimatedEmoji) animateEmoji else animateStickers) &&
+            !powerSaver
         TgsStickerContent(
             message = message,
             repository = repository,
+            animate = animate,
         )
         return
     }
@@ -6312,30 +6323,44 @@ private fun StickerMessageContent(
 /**
  * .tgs 动态贴纸 / 动态表情（0.2.44）：.tgs 是 gzip 压过的 Lottie JSON，下载后解压、
  * 用 lottie-compose 循环播放；加载中显示缩略图静态图，动画和缩略图都拿不到才显示占位文案。
+ * 0.2.79：animate=false（对应开关关或省电生效）时只下载并显示静态缩略图，
+ * 绝不下载 .tgs、不解压、不创建 Lottie 播放；无缩略图显示占位文案。
+ * 开关/省电状态进 remember 与 LaunchedEffect 的 key：关→开能开始下载播放，
+ * 开→关能停掉动画回到缩略图（旧 tgsJson 随 key 变化清掉，不会残留播放）。
  */
 @Composable
 private fun TgsStickerContent(
     message: ChatMessage,
     repository: ChatRepository?,
+    animate: Boolean,
 ) {
-    var tgsJson by remember(message.stickerFileId) { mutableStateOf<String?>(null) }
-    var loadFailed by remember(message.stickerFileId) { mutableStateOf(false) }
+    var tgsJson by remember(message.stickerFileId, animate) {
+        mutableStateOf<String?>(null)
+    }
+    var loadFailed by remember(message.stickerFileId, animate) { mutableStateOf(false) }
     var thumbBitmap by remember(message.stickerThumbFileId) {
         mutableStateOf<android.graphics.Bitmap?>(null)
     }
 
-    LaunchedEffect(message.stickerFileId) {
+    LaunchedEffect(message.stickerFileId, message.stickerThumbFileId, animate) {
         if (repository == null) {
             CrashLogger.log("Sticker msg=${message.id} format=tgs repo=null")
             loadFailed = true
             return@LaunchedEffect
         }
         // 缩略图先行（拿不到也不阻塞动画加载）。
+        var thumbBmp: android.graphics.Bitmap? = null
         if (message.stickerThumbFileId != 0) {
             val thumbFile = repository.downloadFile(message.stickerThumbFileId)
-            thumbBitmap = withContext(Dispatchers.IO) {
+            thumbBmp = withContext(Dispatchers.IO) {
                 thumbFile?.let { BitmapFactory.decodeFile(it.absolutePath) }
             }
+            thumbBitmap = thumbBmp
+        }
+        if (!animate) {
+            // 关/省电：只留静态缩略图，没有缩略图就显示占位文案；不碰 .tgs 文件。
+            if (thumbBmp == null) loadFailed = true
+            return@LaunchedEffect
         }
         val tgsFile = repository.downloadFile(message.stickerFileId)
         if (tgsFile == null) {
@@ -6361,20 +6386,20 @@ private fun TgsStickerContent(
     val json = tgsJson
     val thumb = thumbBitmap
     when {
-        json != null -> {
+        animate && json != null -> {
             TgsLottiePlayer(json = json)
         }
         thumb != null -> {
             Image(
                 bitmap = thumb.asImageBitmap(),
-                contentDescription = "动态贴纸",
+                contentDescription = if (message.isAnimatedEmoji) "动态表情" else "动态贴纸",
                 modifier = Modifier.size(160.dp),
                 contentScale = ContentScale.Fit,
             )
         }
         loadFailed -> {
             Text(
-                text = "[动态贴纸]",
+                text = if (message.isAnimatedEmoji) "[动态表情]" else "[动态贴纸]",
                 style = ChatBodyStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),

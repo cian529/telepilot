@@ -455,6 +455,22 @@ class SettingsStore(context: Context) {
     fun autoplayVideoEffective(): Boolean = _autoplayVideo.value && !_powerSaver.value
     fun autoplayGifEffective(): Boolean = _autoplayGif.value && !_powerSaver.value
 
+    /** 播放动态贴纸（0.2.79，省电页）：关了 .tgs 动态贴纸只显示静态缩略图；省电生效时视为关。 */
+    private val _animateStickers = booleanFlow("ps_animate_stickers", true)
+    val animateStickers: StateFlow<Boolean> = _animateStickers.asStateFlow()
+    fun setAnimateStickers(value: Boolean) =
+        putBoolean("ps_animate_stickers", value, _animateStickers)
+
+    /** 播放动态表情（0.2.79，省电页）：关了动态表情只显示静态缩略图；省电生效时视为关。 */
+    private val _animateEmoji = booleanFlow("ps_animate_emoji", true)
+    val animateEmoji: StateFlow<Boolean> = _animateEmoji.asStateFlow()
+    fun setAnimateEmoji(value: Boolean) =
+        putBoolean("ps_animate_emoji", value, _animateEmoji)
+
+    /** 动态贴纸/动态表情实际是否播放（快照版）：开关开且省电未生效才播。 */
+    fun animateStickersEffective(): Boolean = _animateStickers.value && !_powerSaver.value
+    fun animateEmojiEffective(): Boolean = _animateEmoji.value && !_powerSaver.value
+
     // ---- 0.2.8：通知与声音（官方页新增项） ----
 
     /** 显示通知：所有账号（0.2.8；当前只有登录中的账号会推送，其他账号即将支持）。 */

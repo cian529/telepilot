@@ -2401,6 +2401,8 @@ class ChatRepository(
                 animatedEmojiSticker?.format is TdApi.StickerFormatWebm,
             stickerThumbFileId = sticker?.thumbnail?.file?.id
                 ?: animatedEmojiSticker?.thumbnail?.file?.id ?: 0,
+            // 0.2.79：区分动态表情与普通动态贴纸，省电页两个开关分别管。
+            isAnimatedEmoji = content is TdApi.MessageAnimatedEmoji,
             // 0.2.73：文件消息字段。
             documentFileId = document?.document?.id ?: 0,
             documentFileName = document?.fileName ?: "",

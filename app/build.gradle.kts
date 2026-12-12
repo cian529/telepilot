@@ -12,8 +12,8 @@ android {
         applicationId = "com.chan.telepilot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 86
-        versionName = "0.2.78.1"
+        versionCode = 87
+        versionName = "0.2.79"
 
         vectorDrawables {
             useSupportLibrary = true

@@ -154,6 +154,9 @@ data class ChatMessage(
     val isVideoSticker: Boolean = false,
     /** 0.2.36：贴纸缩略图 file id（sticker.thumbnail.file.id），0 表示没有缩略图。 */
     val stickerThumbFileId: Int = 0,
+    /** 0.2.79：是不是动态表情（MessageAnimatedEmoji 映射进上面的贴纸字段）；
+     * true 时省电页的“动态表情符号”开关管它，false 的普通动态贴纸归“动态贴纸”开关。 */
+    val isAnimatedEmoji: Boolean = false,
     /** 内联键盘（msg.replyMarkup，0.2.33）：行列表，空表示没有键盘；只含 Url / LoginUrl 两种可点开的按钮，其他类型不映射。 */
     val inlineKeyboard: List<List<InlineKeyboardButtonData>> = emptyList(),
     /** 0.2.46：相册分组 id（msg.mediaAlbumId，javap 核对过 1.8.71 有这个字段）：
