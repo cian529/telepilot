@@ -45,6 +45,10 @@ sealed interface AgentEvent {
         val attempts: List<AgentAttempt> = emptyList(),
     ) : AgentEvent
 
+    /** 用户点了停止：stepsDone 是已执行完的步数。 */
+    data class Stopped(val stepsDone: Int) : AgentEvent
+}
+
 /** fallback 链里一家供应商的结果（0.2.77.1，报错显示完整链路用）：
  * 试过失败记 error + detail（如 404）；没试过记 skippedReason
  * （no_key / no_token / no_account_id）。 */
@@ -55,10 +59,6 @@ data class AgentAttempt(
     val detail: String = "",
     val skippedReason: String? = null,
 )
-
-    /** 用户点了停止：stepsDone 是已执行完的步数。 */
-    data class Stopped(val stepsDone: Int) : AgentEvent
-}
 
 /** 智能体整轮失败的原因分类（界面按这个取文案，见 AgentScreen）。 */
 enum class AgentFailureKind {
