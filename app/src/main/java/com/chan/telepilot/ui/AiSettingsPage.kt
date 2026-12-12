@@ -61,11 +61,24 @@ fun AiSettingsPage(
     var keyField by remember { mutableStateOf("") }
     var keyPresent by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
+    // 0.2.77：Cloudflare Workers AI（智能体第三备用）——Token 存 AiKeyStore，
+    // Account ID 存 SettingsStore（不是密钥），与 TerShell 里填的是同一套。
+    var cfTokenField by remember { mutableStateOf("") }
+    var cfTokenPresent by remember { mutableStateOf(false) }
+    var cfAccountIdField by remember { mutableStateOf("") }
+    var showCfToken by remember { mutableStateOf(false) }
 
     LaunchedEffect(provider) {
         val saved = withContext(Dispatchers.IO) { keyStore.get(provider) }
         keyField = saved.orEmpty()
         keyPresent = saved != null
+    }
+
+    LaunchedEffect(Unit) {
+        val savedCf = withContext(Dispatchers.IO) { keyStore.getCloudflareToken() }
+        cfTokenField = savedCf.orEmpty()
+        cfTokenPresent = savedCf != null
+        cfAccountIdField = settings.cloudflareAccountId.value
     }
 
     // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
@@ -147,6 +160,66 @@ fun AiSettingsPage(
                     TextButton(onClick = { openLink(context, provider.keyUrl, true) }) {
                         Text(text.aiGetKey)
                     }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        // 0.2.77：Cloudflare Workers AI——只给智能体当第三备用（Groq → Gemini →
+        // Cloudflare），不进上面 Groq / Gemini 的单选；不填时智能体只用前两家。
+        SettingsGroup(title = text.agentCfTitle) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+            ) {
+                OutlinedTextField(
+                    value = cfTokenField,
+                    onValueChange = { cfTokenField = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(text.agentCfToken) },
+                    singleLine = true,
+                    visualTransformation = if (showCfToken) VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showCfToken = !showCfToken }) {
+                            Icon(
+                                if (showCfToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showCfToken) "隐藏" else "显示",
+                            )
+                        }
+                    },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = cfAccountIdField,
+                    onValueChange = { cfAccountIdField = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(text.agentCfAccountId) },
+                    singleLine = true,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (cfTokenPresent) text.aiKeySaved else text.aiKeyNotSet,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text.agentCfHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        if (cfTokenField.isBlank()) keyStore.clearCloudflareToken()
+                        else keyStore.setCloudflareToken(cfTokenField)
+                        settings.setCloudflareAccountId(cfAccountIdField)
+                        cfTokenPresent = cfTokenField.isNotBlank()
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, text.aiKeySaved, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }) {
+                    Text(text.save)
                 }
             }
         }

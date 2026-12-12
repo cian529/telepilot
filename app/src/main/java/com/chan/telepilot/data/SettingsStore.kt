@@ -114,6 +114,12 @@ class SettingsStore(context: Context) {
     private val _aiProvider = stringFlow("ai_provider", "groq")
     val aiProvider: StateFlow<String> = _aiProvider.asStateFlow()
     fun setAiProvider(id: String) = putString("ai_provider", id, _aiProvider)
+    // 0.2.77：Cloudflare Workers AI 的 Account ID（智能体第三备用；
+    // 不是密钥，放普通偏好，与 TerShell 同口径；Token 另存 AiKeyStore）。
+    private val _cloudflareAccountId = stringFlow("cloudflare_account_id", "")
+    val cloudflareAccountId: StateFlow<String> = _cloudflareAccountId.asStateFlow()
+    fun setCloudflareAccountId(id: String) =
+        putString("cloudflare_account_id", id.trim(), _cloudflareAccountId)
 
     private val _adBlockEnabled = booleanFlow("ad_block_enabled", true)
     val adBlockEnabled: StateFlow<Boolean> = _adBlockEnabled.asStateFlow()

@@ -30,10 +30,23 @@ class AiKeyStore(context: Context) {
         prefs.edit().remove(keyName(provider)).apply()
     }
 
+    /** 0.2.77：Cloudflare Workers AI 的 API Token（智能体第三备用，与 TerShell 同一套）。 */
+    fun getCloudflareToken(): String? =
+        prefs.getString(KEY_CLOUDFLARE_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    fun setCloudflareToken(token: String) {
+        prefs.edit().putString(KEY_CLOUDFLARE_TOKEN, token.trim()).apply()
+    }
+
+    fun clearCloudflareToken() {
+        prefs.edit().remove(KEY_CLOUDFLARE_TOKEN).apply()
+    }
+
     private fun keyName(provider: AiProvider): String = "${provider.id}_api_key"
 
     companion object {
         private const val PREFS_NAME = "telepilot_ai"
+        private const val KEY_CLOUDFLARE_TOKEN = "cloudflare_api_key"
         private const val TAG = "AiKeyStore"
 
         /** 安全自检：只记“有没有”，不记值。 */

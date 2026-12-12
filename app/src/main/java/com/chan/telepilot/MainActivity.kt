@@ -36,8 +36,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -77,10 +77,10 @@ import com.chan.telepilot.data.ChatType
 import com.chan.telepilot.tdlib.ChatRepository
 import com.chan.telepilot.tdlib.MediaRepository
 import com.chan.telepilot.ui.AccountsScreen
+import com.chan.telepilot.ui.AgentScreen
 import com.chan.telepilot.ui.AiAssistantScreen
 import com.chan.telepilot.ui.ChatListScreen
 import com.chan.telepilot.ui.ChatScreen
-import com.chan.telepilot.ui.ContactsScreen
 import com.chan.telepilot.ui.DirectShareHelper
 import com.chan.telepilot.ui.LocaleHelper
 import com.chan.telepilot.ui.LoginCodeScreen
@@ -127,7 +127,7 @@ import kotlinx.coroutines.launch
  *   dark→true，pureblack→true + pureBlack=true 纯黑）。
  * - 底部导航（0.2.2）：官方 Telegram 浮动胶囊样式——悬浮圆角胶囊条
  *   （两侧 16dp、底部 12dp 留边距，28dp 大圆角，深色实底 + 8dp 阴影），
- *   四个 tab 聊天/联系人/设置/个人资料；选中项是蓝色胶囊底 + 白色图标文字
+ *   四个 tab 聊天/智能体/设置/个人资料；选中项是蓝色胶囊底 + 白色图标文字
  *   （蓝底上白字才看得清，官方也是这个做法），未选中是灰色；
  *   聊天 tab 有未读角标（未选中时蓝底白字，选中时白底蓝字，蓝胶囊上才看得清）。
  */
@@ -226,9 +226,9 @@ private fun detectLoginAlert(msg: TdApi.Message): LoginAlertInfo? {
     return null
 }
 
-/** 底部导航四项（0.2.1）：聊天 / 联系人 / 设置 / 个人资料。 */
+/** 底部导航四项（0.2.1；0.2.77：第二项由联系人换成智能体）：聊天 / 智能体 / 设置 / 个人资料。 */
 private enum class MainTab {
-    Chats, Contacts, Settings, Profile,
+    Chats, Agent, Settings, Profile,
 }
 
 /**
@@ -1050,12 +1050,15 @@ private fun MainContent(app: TelePilotApp) {
                             // 0.2.40：搜索框“问 AI”——带问题进 AI 对话，进页就发。
                             onAskAi = { prompt -> backStack.add(Screen.AiAssistant(prompt)) },
                         )
-                        MainTab.Contacts -> ContactsScreen(
+                        // 0.2.77：底部导航第二项由“联系人”换成“智能体”（用户定：
+                        // 同一位置、同一排版，图标换星光、文字改“智能体”；
+                        // 联系人入口不要了，ContactsScreen 文件留着备用）。
+                        MainTab.Agent -> AgentScreen(
                             client = client,
                             settings = settings,
-                            onOpenChat = { chat ->
-                                selectedTab = MainTab.Chats
-                                backStack.add(Screen.Chat(chat.id, chat.title))
+                            onBack = { selectedTab = MainTab.Chats },
+                            onOpenAiSettings = {
+                                backStack.add(Screen.Settings(SettingsSubPage.Ai))
                             },
                         )
                         MainTab.Settings -> SettingsScreen(
@@ -1400,9 +1403,10 @@ private fun FloatingNavTab(
             icon = Icons.Default.Chat
             label = text.chats
         }
-        MainTab.Contacts -> {
-            icon = Icons.Default.People
-            label = text.contacts
+        // 0.2.77：底部导航第二项是智能体（原联系人位置，星光图标 + “智能体”文字）。
+        MainTab.Agent -> {
+            icon = Icons.Default.AutoAwesome
+            label = text.agentTitle
         }
         MainTab.Settings -> {
             icon = Icons.Default.Settings
