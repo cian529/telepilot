@@ -81,6 +81,20 @@ fun AiSettingsPage(
         cfAccountIdField = settings.cloudflareAccountId.value
     }
 
+    // 0.2.77.1：CF 凭证保存（Token 存 AiKeyStore、Account ID 存 SettingsStore，
+    // 与下方 CF 区是同一份数据）；上方 Key 区选中 CF 时也调这份保存。
+    val saveCf: () -> Unit = {
+        scope.launch(Dispatchers.IO) {
+            if (cfTokenField.isBlank()) keyStore.clearCloudflareToken()
+            else keyStore.setCloudflareToken(cfTokenField)
+            settings.setCloudflareAccountId(cfAccountIdField)
+            cfTokenPresent = cfTokenField.isNotBlank()
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, text.aiKeySaved, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     // 0.2.61：玻璃壳用的状态（分组卡片自动变玻璃）。
     val glass = rememberSettingsGlass(settings)
     SettingsGlassScope(glass) {
@@ -92,6 +106,7 @@ fun AiSettingsPage(
                     subtitle = when (p) {
                         AiProvider.Groq -> "gpt-oss-120b · 免费"
                         AiProvider.Gemini -> "gemini-2.5-flash · 免费"
+                        AiProvider.Cloudflare -> "mistral-small-3.1-24b · 免费"
                     },
                     onClick = { settings.setAiProvider(p.id) },
                     trailing = {
@@ -108,64 +123,114 @@ fun AiSettingsPage(
             Column(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
             ) {
-                OutlinedTextField(
-                    value = keyField,
-                    onValueChange = { keyField = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(provider.keyLabel) },
-                    singleLine = true,
-                    visualTransformation = if (showKey) VisualTransformation.None
-                    else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showKey = !showKey }) {
-                            Icon(
-                                if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (showKey) "隐藏" else "显示",
-                            )
-                        }
-                    },
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = if (keyPresent) text.aiKeySaved else text.aiKeyNotSet,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (provider == AiProvider.Gemini) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                if (provider == AiProvider.Cloudflare) {
+                    // 0.2.77.1：CF 要 Token + Account ID 两项，与下方 CF 区同一份
+                    // 数据（cfTokenField / cfAccountIdField），不要另起存储。
+                    OutlinedTextField(
+                        value = cfTokenField,
+                        onValueChange = { cfTokenField = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(text.agentCfToken) },
+                        singleLine = true,
+                        visualTransformation = if (showCfToken) VisualTransformation.None
+                        else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showCfToken = !showCfToken }) {
+                                Icon(
+                                    if (showCfToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showCfToken) "隐藏" else "显示",
+                                )
+                            }
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cfAccountIdField,
+                        onValueChange = { cfAccountIdField = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(text.agentCfAccountId) },
+                        singleLine = true,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text.aiGeminiTrainingNote,
+                        text = if (cfTokenPresent) text.aiKeySaved else text.aiKeyNotSet,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            if (keyField.isBlank()) keyStore.clear(provider)
-                            else keyStore.set(provider, keyField)
-                            keyPresent = keyField.isNotBlank()
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(context, text.aiKeySaved, Toast.LENGTH_SHORT).show()
-                            }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(onClick = saveCf) {
+                            Text(text.save)
                         }
-                    }) {
-                        Text(text.save)
+                        TextButton(onClick = { openLink(context, provider.keyUrl, true) }) {
+                            Text(text.aiGetKey)
+                        }
                     }
-                    TextButton(onClick = { openLink(context, provider.keyUrl, true) }) {
-                        Text(text.aiGetKey)
+                } else {
+                    OutlinedTextField(
+                        value = keyField,
+                        onValueChange = { keyField = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(provider.keyLabel) },
+                        singleLine = true,
+                        visualTransformation = if (showKey) VisualTransformation.None
+                        else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(
+                                    if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showKey) "隐藏" else "显示",
+                                )
+                            }
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (keyPresent) text.aiKeySaved else text.aiKeyNotSet,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (provider == AiProvider.Gemini) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text.aiGeminiTrainingNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(onClick = {
+                            scope.launch(Dispatchers.IO) {
+                                if (keyField.isBlank()) keyStore.clear(provider)
+                                else keyStore.set(provider, keyField)
+                                keyPresent = keyField.isNotBlank()
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, text.aiKeySaved, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }) {
+                            Text(text.save)
+                        }
+                        TextButton(onClick = { openLink(context, provider.keyUrl, true) }) {
+                            Text(text.aiGetKey)
+                        }
                     }
                 }
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
-        // 0.2.77：Cloudflare Workers AI——只给智能体当第三备用（Groq → Gemini →
-        // Cloudflare），不进上面 Groq / Gemini 的单选；不填时智能体只用前两家。
+        // 0.2.77：Cloudflare Workers AI——智能体第三备用（Groq → Gemini →
+        // Cloudflare）；0.2.77.1 起也可选中当 AI 助手供应商，凭证与上方
+        // Key 区选中 CF 时填的是同一份 Token + Account ID。
         SettingsGroup(title = text.agentCfTitle) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -208,17 +273,7 @@ fun AiSettingsPage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                Button(onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        if (cfTokenField.isBlank()) keyStore.clearCloudflareToken()
-                        else keyStore.setCloudflareToken(cfTokenField)
-                        settings.setCloudflareAccountId(cfAccountIdField)
-                        cfTokenPresent = cfTokenField.isNotBlank()
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, text.aiKeySaved, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }) {
+                Button(onClick = saveCf) {
                     Text(text.save)
                 }
             }

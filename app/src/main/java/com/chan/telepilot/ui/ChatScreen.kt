@@ -187,9 +187,11 @@ import com.airbnb.lottie.compose.LottieCompositionSpec
 import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.chan.telepilot.ai.AiChatClient
+import com.chan.telepilot.ai.AiChatMessage
 import com.chan.telepilot.ai.AiKeyStore
 import com.chan.telepilot.ai.AiOutcome
 import com.chan.telepilot.ai.AiProvider
+import com.chan.telepilot.ai.CloudflareClient
 import com.chan.telepilot.data.AuthState
 import com.chan.telepilot.data.ChatItem
 import com.chan.telepilot.data.ChatMessage
@@ -1253,18 +1255,35 @@ fun ChatScreen(
     suspend fun aiKeyOrNull(provider: AiProvider = aiProvider): String? =
         withContext(Dispatchers.IO) { keyStore.get(provider) }
 
+    // 0.2.77.1：按选中供应商调 AI——CF 不走 OpenAI 兼容端点，改走
+    // CloudflareClient.agentChat（原生端点，整条消息列表直发）；其余走
+    // AiChatClient.chat。凭证缺失（CF 缺 Token 或 Account ID 任一项）
+    // 返回 null，调用方按现有的“未设置”提示处理。
+    suspend fun aiChat(
+        systemPrompt: String,
+        history: List<AiChatMessage>,
+        userText: String,
+        maxTokens: Int,
+    ): AiOutcome? {
+        if (aiProvider == AiProvider.Cloudflare) {
+            val token = withContext(Dispatchers.IO) { keyStore.getCloudflareToken() }
+            val accountId = settings.cloudflareAccountId.value
+            if (token == null || accountId.isBlank()) return null
+            val msgs = listOf(AiChatMessage("system", systemPrompt, 0L)) + history +
+                AiChatMessage("user", userText, System.currentTimeMillis())
+            return CloudflareClient.agentChat(token, accountId, msgs, maxTokens = maxTokens)
+        }
+        val key = aiKeyOrNull()
+        if (key == null) return null
+        return AiChatClient.chat(aiProvider, key, systemPrompt, history, userText, maxTokens)
+    }
+
     // 0.2.40：写回复——取被长按那条 + 它前面 5 条同聊文本消息作上下文，
     // 按选的语气起草，起草好的文字直接填进输入框（用户自己检查再点发送，不自动发）。
     val generateDraft: (ChatMessage, String) -> Unit = { target, toneZh ->
         if (!aiDraftWorking) {
             aiDraftWorking = true
             scope.launch {
-                val key = aiKeyOrNull()
-                if (key == null) {
-                    aiDraftWorking = false
-                    Toast.makeText(context, text.aiNoKeyHint, Toast.LENGTH_LONG).show()
-                    return@launch
-                }
                 val contextLines = messages
                     .filter { it.id < target.id && it.text.isNotBlank() }
                     .takeLast(5)
@@ -1273,15 +1292,17 @@ fun ChatScreen(
                 val userText = "对话上下文（按时间顺序，最后一条是要回复的消息）：\n" +
                     contextLines.joinToString("\n") +
                     "\n\n请为最后这条消息起草一条回复。"
-                val outcome = AiChatClient.chat(
-                    provider = aiProvider,
-                    apiKey = key,
+                val outcome = aiChat(
                     systemPrompt = AiChatClient.draftSystemPrompt(toneZh),
                     history = emptyList(),
                     userText = userText,
                     maxTokens = 512,
                 )
                 aiDraftWorking = false
+                if (outcome == null) {
+                    Toast.makeText(context, text.aiNoKeyHint, Toast.LENGTH_LONG).show()
+                    return@launch
+                }
                 when (outcome) {
                     is AiOutcome.Ok -> { input = outcome.text }
                     is AiOutcome.Err -> showAiError(outcome)
@@ -1300,22 +1321,19 @@ fun ChatScreen(
                 Toast.makeText(context, text.aiTooFewMessages, Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            val key = aiKeyOrNull()
-            if (key == null) {
-                Toast.makeText(context, text.aiNoKeyHint, Toast.LENGTH_LONG).show()
-                return@launch
-            }
             aiSummarizing = true
             val body = texts.joinToString("\n") { (sender, msg) -> "$sender：$msg" }.take(12_000)
-            val outcome = AiChatClient.chat(
-                provider = aiProvider,
-                apiKey = key,
+            val outcome = aiChat(
                 systemPrompt = AiChatClient.SYSTEM_PROMPT_SUMMARY,
                 history = emptyList(),
                 userText = body,
                 maxTokens = 1024,
             )
             aiSummarizing = false
+            if (outcome == null) {
+                Toast.makeText(context, text.aiNoKeyHint, Toast.LENGTH_LONG).show()
+                return@launch
+            }
             when (outcome) {
                 is AiOutcome.Ok -> { aiSummary = outcome.text }
                 is AiOutcome.Err -> showAiError(outcome)

@@ -35,14 +35,26 @@ sealed interface AgentEvent {
     data class Done(val summary: String) : AgentEvent
 
     /** 任务失败：原因分类 + 细节（界面按分类取 AppText 文案展示）。
-     *  providerId：最后一次报错的供应商 id（groq/gemini/cloudflare），
-     *  0.2.77.1 起界面用它显示“哪家报的错”，没记到就为空。 */
+     *  providerId：最后一次报错的供应商 id（groq/gemini/cloudflare）；
+     *  attempts：整条 fallback 链每家的结果（界面显示完整链路用）。 */
     data class Failed(
         val kind: AgentFailureKind,
         val error: AiOutcome.Err? = null,
         val detail: String = "",
         val providerId: String? = null,
+        val attempts: List<AgentAttempt> = emptyList(),
     ) : AgentEvent
+
+/** fallback 链里一家供应商的结果（0.2.77.1，报错显示完整链路用）：
+ * 试过失败记 error + detail（如 404）；没试过记 skippedReason
+ * （no_key / no_token / no_account_id）。 */
+data class AgentAttempt(
+    val providerId: String,
+    val displayName: String,
+    val error: AiError? = null,
+    val detail: String = "",
+    val skippedReason: String? = null,
+)
 
     /** 用户点了停止：stepsDone 是已执行完的步数。 */
     data class Stopped(val stepsDone: Int) : AgentEvent
@@ -101,15 +113,15 @@ class AgentRunner(
                 }
                 coroutineContext.ensureActive()
                 round++
-                val (outcome, lastProviderId) = chatWithFallback(messages, round)
-                val reply = when (val r = outcome) {
+                val result = chatWithFallback(messages, round)
+                val reply = when (val r = result.outcome) {
                     is AiOutcome.Ok -> r.text
                     is AiOutcome.Err -> {
                         if (r.detail == NO_PROVIDER_DETAIL) {
-                            onEvent(AgentEvent.Failed(AgentFailureKind.NoProvider))
+                            onEvent(AgentEvent.Failed(AgentFailureKind.NoProvider, attempts = result.attempts))
                         } else {
-                            CrashLogger.log("Agent run failed kind=LlmError provider=$lastProviderId err=${r.error} detail=${r.detail}")
-                            onEvent(AgentEvent.Failed(AgentFailureKind.LlmError, r, providerId = lastProviderId))
+                            CrashLogger.log("Agent run failed kind=LlmError provider=${result.lastProviderId} err=${r.error} detail=${r.detail}")
+                            onEvent(AgentEvent.Failed(AgentFailureKind.LlmError, r, providerId = result.lastProviderId, attempts = result.attempts))
                         }
                         return
                     }
@@ -246,9 +258,12 @@ class AgentRunner(
      *
      * 0.2.77.1：每家失败先原地重试一次（间隔约 1 秒，重试成功当没失败过），
      * 再换下一家；超时（Timeout）也是普通 Err，同样走重试 + 换下一家，
-     * 不绕过 fallback。返回最后一次错误的供应商 id（界面报错用）。
+     * 不绕过 fallback。返回最后一次错误 + 最后一次报错的供应商 id +
+     * 整条链路每家的结果（界面报错显示完整链路用；跳过的也记原因，
+     * Cloudflare 跳过时明确记日志，别静默）。
      */
-    private suspend fun chatWithFallback(messages: List<AiChatMessage>, round: Int): Pair<AiOutcome, String?> {
+    private suspend fun chatWithFallback(messages: List<AiChatMessage>, round: Int): FallbackResult {
+        val attempts = mutableListOf<AgentAttempt>()
         var lastErr: AiOutcome.Err? = null
         var lastProviderId: String? = null
         var triedAny = false
@@ -260,36 +275,60 @@ class AgentRunner(
         val bodyBytes = approxBodyBytes(messages)
         // Groq / Gemini：共用 AiChatClient（OpenAI 兼容端点）。
         for (p in listOf(AiProvider.Groq, AiProvider.Gemini)) {
-            val key = keyStore.get(p) ?: continue
+            val key = keyStore.get(p)
+            if (key == null) {
+                attempts += AgentAttempt(p.id, p.displayName, skippedReason = "no_key")
+                CrashLogger.log("Agent provider ${p.id} skipped round=$round reason=no_key")
+                continue
+            }
             triedAny = true
             val (r, retried) = callWithRetry { AiChatClient.chat(p, key, systemPrompt, history, userText) }
             if (r is AiOutcome.Ok) {
                 emitProviderUsed(p.displayName)
-                return r to p.id
+                return FallbackResult(r, p.id, attempts)
             }
-            lastErr = r as AiOutcome.Err
+            val err = r as AiOutcome.Err
+            lastErr = err
             lastProviderId = p.id
-            CrashLogger.log("Agent provider ${p.id} failed round=$round msgs=${messages.size} bodyBytes~$bodyBytes err=${r.error} detail=${r.detail} attempts=${if (retried) 2 else 1}")
+            attempts += AgentAttempt(p.id, p.displayName, err.error, err.detail)
+            CrashLogger.log("Agent provider ${p.id} failed round=$round msgs=${messages.size} bodyBytes~$bodyBytes err=${err.error} detail=${err.detail} attempts=${if (retried) 2 else 1}")
         }
         // Cloudflare Workers AI：原生 /ai/run/ 端点，整条消息列表直发。
+        // Token 和 Account ID 都填了且已保存时必须走到这里；缺任何一项
+        // 明确记一条跳过日志，别静默（0.2.77.1：用户截图看着填了但可能没点保存）。
         val cfToken = keyStore.getCloudflareToken()
-        if (cfToken != null && cloudflareAccountId.isNotBlank()) {
+        if (cfToken == null) {
+            attempts += AgentAttempt("cloudflare", "Cloudflare", skippedReason = "no_token")
+            CrashLogger.log("Agent provider cloudflare skipped round=$round 跳过 Cloudflare：未填 Token")
+        } else if (cloudflareAccountId.isBlank()) {
+            attempts += AgentAttempt("cloudflare", "Cloudflare", skippedReason = "no_account_id")
+            CrashLogger.log("Agent provider cloudflare skipped round=$round 跳过 Cloudflare：未填 Account ID")
+        } else {
             triedAny = true
             val (r, retried) = callWithRetry { CloudflareClient.agentChat(cfToken, cloudflareAccountId, messages) }
             if (r is AiOutcome.Ok) {
                 emitProviderUsed("Cloudflare")
-                return r to "cloudflare"
+                return FallbackResult(r, "cloudflare", attempts)
             }
-            lastErr = r as AiOutcome.Err
+            val err = r as AiOutcome.Err
+            lastErr = err
             lastProviderId = "cloudflare"
-            CrashLogger.log("Agent provider cloudflare failed round=$round msgs=${messages.size} bodyBytes~$bodyBytes err=${r.error} detail=${r.detail} attempts=${if (retried) 2 else 1}")
+            attempts += AgentAttempt("cloudflare", "Cloudflare", err.error, err.detail)
+            CrashLogger.log("Agent provider cloudflare failed round=$round msgs=${messages.size} bodyBytes~$bodyBytes err=${err.error} detail=${err.detail} attempts=${if (retried) 2 else 1}")
         }
         if (!triedAny) {
             CrashLogger.log("Agent run failed kind=NoProvider")
-            return NoProviderOutcome to null
+            return FallbackResult(NoProviderOutcome, null, attempts)
         }
-        return (lastErr ?: AiOutcome.Err(AiError.NetworkError)) to lastProviderId
+        return FallbackResult(lastErr ?: AiOutcome.Err(AiError.NetworkError), lastProviderId, attempts)
     }
+
+    /** 一次 fallback 的完整结果：最终结果 + 最后报错的供应商 + 整条链路。 */
+    private data class FallbackResult(
+        val outcome: AiOutcome,
+        val lastProviderId: String?,
+        val attempts: List<AgentAttempt>,
+    )
 
     /**
      * 单家供应商调用：失败先原地重试一次（间隔约 1 秒），只重试一次；

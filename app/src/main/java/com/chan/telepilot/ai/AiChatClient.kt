@@ -61,6 +61,13 @@ object AiChatClient {
         userText: String,
         maxTokens: Int = 2048,
     ): AiOutcome = withContext(Dispatchers.IO) {
+        // 0.2.77.1：Cloudflare 不走 OpenAI 兼容端点（baseUrl + "chat/completions"
+        // 对 CF 是错地址），绝不能从这里发请求；调用方选中 CF 时改走
+        // CloudflareClient.agentChat。这里是最后一道防线。
+        if (provider == AiProvider.Cloudflare) {
+            CrashLogger.log("AI chat blocked provider=cloudflare reason=not_openai_compatible")
+            return@withContext AiOutcome.Err(AiError.NetworkError)
+        }
         val body = JSONObject().apply {
             put("model", provider.model)
             put("messages", JSONArray().apply {

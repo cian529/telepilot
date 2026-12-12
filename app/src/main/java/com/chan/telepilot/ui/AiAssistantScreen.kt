@@ -59,6 +59,7 @@ import com.chan.telepilot.ai.AiHistoryStore
 import com.chan.telepilot.ai.AiKeyStore
 import com.chan.telepilot.ai.AiOutcome
 import com.chan.telepilot.ai.AiProvider
+import com.chan.telepilot.ai.CloudflareClient
 import com.chan.telepilot.data.SettingsStore
 import com.chan.telepilot.diagnostics.CrashLogger
 import com.chan.telepilot.tdlib.TdLibClient
@@ -131,7 +132,15 @@ fun AiAssistantScreen(
         historyLoaded = true
     }
     LaunchedEffect(provider) {
-        keyPresent = withContext(Dispatchers.IO) { keyStore.get(provider) != null }
+        // 0.2.77.1：CF 除了 Token 还要 Account ID，两项齐全才算“已设置”。
+        keyPresent = withContext(Dispatchers.IO) {
+            if (provider == AiProvider.Cloudflare) {
+                keyStore.getCloudflareToken() != null &&
+                    settings.cloudflareAccountId.value.isNotBlank()
+            } else {
+                keyStore.get(provider) != null
+            }
+        }
     }
     LaunchedEffect(messages.size, sending) {
         if (messages.isNotEmpty()) listState.scrollToItem(messages.size - 1)
@@ -151,21 +160,39 @@ fun AiAssistantScreen(
         saveMessages(withUser)
         sending = true
         scope.launch {
-            val key = withContext(Dispatchers.IO) { keyStore.get(provider) }
-            if (key == null) {
-                // 没填 Key：明确提示去设置，别静默失败。
-                sending = false
-                errorMessage = text.aiNoKeyHint
-                CrashLogger.log("AI assistant blocked provider=${provider.id} reason=no_key")
-                return@launch
+            // 0.2.77.1：CF 不走 OpenAI 兼容端点，改走 CloudflareClient.agentChat
+            // （原生端点，整条消息列表直发）；Token 或 Account ID 缺任何一项
+            // 就走现有的“未设置”提示。Groq / Gemini 仍走 AiChatClient.chat。
+            val outcome = if (provider == AiProvider.Cloudflare) {
+                val token = withContext(Dispatchers.IO) { keyStore.getCloudflareToken() }
+                val accountId = settings.cloudflareAccountId.value
+                if (token == null || accountId.isBlank()) {
+                    sending = false
+                    errorMessage = text.aiNoKeyHint
+                    CrashLogger.log("AI assistant blocked provider=cloudflare reason=no_key")
+                    return@launch
+                }
+                val msgs = listOf(
+                    AiChatMessage("system", AiChatClient.assistantSystemPrompt(provider), 0L),
+                ) + withUser
+                CloudflareClient.agentChat(token, accountId, msgs)
+            } else {
+                val key = withContext(Dispatchers.IO) { keyStore.get(provider) }
+                if (key == null) {
+                    // 没填 Key：明确提示去设置，别静默失败。
+                    sending = false
+                    errorMessage = text.aiNoKeyHint
+                    CrashLogger.log("AI assistant blocked provider=${provider.id} reason=no_key")
+                    return@launch
+                }
+                AiChatClient.chat(
+                    provider = provider,
+                    apiKey = key,
+                    systemPrompt = AiChatClient.assistantSystemPrompt(provider),
+                    history = withUser,
+                    userText = body,
+                )
             }
-            val outcome = AiChatClient.chat(
-                provider = provider,
-                apiKey = key,
-                systemPrompt = AiChatClient.assistantSystemPrompt(provider),
-                history = withUser,
-                userText = body,
-            )
             sending = false
             when (outcome) {
                 is AiOutcome.Ok -> {

@@ -342,6 +342,8 @@ class AppText {
     var agentRunning: String = ""
     var agentNoProvider: String = ""
     var agentProviderHttpError: String = ""
+    var agentAttemptNotTried: String = ""
+    var agentCfNotConfigured: String = ""
     var agentForbidden: String = ""
     var agentMaxSteps: String = ""
     var agentNoDirective: String = ""
@@ -644,15 +646,17 @@ private val ZH = AppText().apply {
     agentRunning = "执行中…"
     agentNoProvider = "三家 AI 都不可用（没填 Key 或全部失败）"
     agentProviderHttpError = "%1\$s 返回错误 (%2\$s)"
+    agentAttemptNotTried = "未试 %1\$s"
+    agentCfNotConfigured = "第三备用 Cloudflare 未配置：去 AI 设置里填 Token 和 Account ID，记得点保存"
     agentForbidden = "不支持这个操作，已停止"
     agentMaxSteps = "步数已到上限，已停止"
     agentNoDirective = "模型连续两次没按格式回指令，已停止"
     agentStopped = "已停止"
     agentProviderUsed = "当前由 %1\$s 回答"
-    agentCfTitle = "Cloudflare Workers AI（智能体第三备用）"
+    agentCfTitle = "Cloudflare Workers AI（智能体备用，也可选为 AI 助手供应商）"
     agentCfToken = "Cloudflare API Token"
     agentCfAccountId = "Account ID"
-    agentCfHint = "与 TerShell 里填的是同一套 Token 和 Account ID；不填时智能体只用 Groq / Gemini"
+    agentCfHint = "与 TerShell 里填的是同一套 Token 和 Account ID；上方选 Cloudflare 当供应商时也填这里，不填时智能体只用 Groq / Gemini"
 }
 
 private val EN = AppText().apply {
@@ -946,15 +950,17 @@ private val EN = AppText().apply {
     agentRunning = "Running…"
     agentNoProvider = "All three AI providers are unavailable (no key set or all failed)"
     agentProviderHttpError = "%1\$s returned error (%2\$s)"
+    agentAttemptNotTried = "Not tried: %1\$s"
+    agentCfNotConfigured = "Cloudflare fallback not set up: add the Token and Account ID in AI settings, and tap Save"
     agentForbidden = "This operation is not supported. Stopped."
     agentMaxSteps = "Step limit reached. Stopped."
     agentNoDirective = "The model did not follow the reply format twice in a row. Stopped."
     agentStopped = "Stopped"
     agentProviderUsed = "Answering via %1\$s"
-    agentCfTitle = "Cloudflare Workers AI (agent fallback)"
+    agentCfTitle = "Cloudflare Workers AI (agent fallback, or AI assistant provider)"
     agentCfToken = "Cloudflare API Token"
     agentCfAccountId = "Account ID"
-    agentCfHint = "Use the same token and Account ID as in TerShell. Leave empty to use only Groq / Gemini."
+    agentCfHint = "Use the same token and Account ID as in TerShell. Picking Cloudflare as the assistant provider uses these too. Leave empty to use only Groq / Gemini."
 }
 
 /** 当前语言的对照表（跟随 settings.language，改了立刻生效）。 */

@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.chan.telepilot.ai.AgentEvent
+import com.chan.telepilot.ai.AgentAttempt
 import com.chan.telepilot.ai.AgentFailureKind
 import com.chan.telepilot.ai.AgentSession
 import com.chan.telepilot.ai.AiError
@@ -289,6 +290,19 @@ fun AgentScreen(
                                     Text(text.aiAssistant)
                                 }
                             }
+                            // 0.2.77.1：第三备用 Cloudflare 没配好时给一句可见提示
+                            // （不是报错，只告诉用户这家没配；填了但没点保存也算没配）。
+                            if (!state.cloudflareConfigured &&
+                                (failure.kind == AgentFailureKind.LlmError ||
+                                    failure.kind == AgentFailureKind.NoProvider)
+                            ) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = text.agentCfNotConfigured,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
                         }
                     }
                 }
@@ -352,7 +366,9 @@ private fun stepStatusText(text: AppText, status: AgentSession.StepStatus): Stri
 /** 整轮失败的原因文案（按分类取 AppText；LLM 调用失败复用 0.2.40 的翻译）。
  *  0.2.77.1：记了最后一次报错的供应商就写明是哪家 + 状态码
  *  （如“Groq 返回错误 (404)”），而不是通用的“服务器返回错误 (404)”；
- *  非 HTTP 错（超时/没网等）写“供应商：原因”。 */
+ *  非 HTTP 错（超时/没网等）写“供应商：原因”。第二行是完整链路
+ *  （如“Groq 404 / Gemini 404 / 未试 Cloudflare”），两家都挂时
+ *  也能看出是哪一环、哪家根本没试。 */
 private fun agentFailureText(text: AppText, failure: AgentEvent.Failed): String = when (failure.kind) {
     AgentFailureKind.NoProvider -> text.agentNoProvider
     AgentFailureKind.Forbidden -> text.agentForbidden
@@ -360,15 +376,31 @@ private fun agentFailureText(text: AppText, failure: AgentEvent.Failed): String 
     AgentFailureKind.NoDirective -> text.agentNoDirective
     AgentFailureKind.LlmError -> failure.error?.let { err ->
         val providerName = failure.providerId?.let { providerDisplayName(it) }
-        if (providerName == null) {
+        val main = if (providerName == null) {
             aiErrorText(text, err)
         } else if (err.error == AiError.HttpError && err.detail.isNotBlank()) {
             text.agentProviderHttpError.format(providerName, err.detail)
         } else {
             "$providerName：${aiErrorText(text, err)}"
         }
+        val chain = if (failure.attempts.isNotEmpty()) {
+            "\n" + agentAttemptChainText(text, failure.attempts)
+        } else {
+            ""
+        }
+        main + chain
     } ?: text.agentNoProvider
 }
+
+/** fallback 整条链路一行字：试过失败写“供应商 状态码”，没试写“未试 供应商”。 */
+private fun agentAttemptChainText(text: AppText, attempts: List<AgentAttempt>): String =
+    attempts.joinToString(" / ") { a ->
+        when {
+            a.skippedReason != null -> text.agentAttemptNotTried.format(a.displayName)
+            a.detail.isNotBlank() -> "${a.displayName} ${a.detail}"
+            else -> "${a.displayName} ${text.agentStepFailed}"
+        }
+    }
 
 /** 供应商 id（groq/gemini/cloudflare）转界面显示名。 */
 private fun providerDisplayName(id: String): String = when (id) {

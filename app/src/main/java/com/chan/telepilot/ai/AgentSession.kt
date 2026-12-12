@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 智能体会话状态持有者（0.2.77，照 TerShell 0.14.5 的 AgentSession 口径）：
@@ -54,6 +55,9 @@ class AgentSession(
         val stoppedSteps: Int = 0,
         val providerUsed: String? = null,
         val approval: ApprovalRequest? = null,
+        /** 第三备用 Cloudflare 是否配好（Token + Account ID 齐全）；未配好时
+         *  失败卡上给一句可见提示。默认 true：没跑过就不提示。 */
+        val cloudflareConfigured: Boolean = true,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -87,6 +91,12 @@ class AgentSession(
         runner = agentRunner
         runJob = scope.launch {
             try {
+                // 0.2.77.1：跑之前先确认第三备用配没配好（Token + Account ID 齐全），
+                // 失败卡上没配好就提示；填了但没点保存也算没配好。
+                val cfConfigured = withContext(Dispatchers.IO) {
+                    keyStore.getCloudflareToken() != null
+                } && settings.cloudflareAccountId.value.isNotBlank()
+                _state.update { it.copy(cloudflareConfigured = cfConfigured) }
                 agentRunner.run(trimmed)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
