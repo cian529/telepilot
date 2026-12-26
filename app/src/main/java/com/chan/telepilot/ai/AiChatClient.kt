@@ -18,7 +18,7 @@ import java.net.URL
  * 语音转文字只走 Groq（POST https://api.groq.com/openai/v1/audio/transcriptions，
  * model=whisper-large-v3-turbo，OpenAI 兼容 multipart）。
  * Key 只放 Authorization 头、只发给对应域名、绝不写日志；失败只记
- * provider + HTTP 状态码进诊断日志（不记请求/响应体）。
+ * provider + HTTP 状态码 + 服务端 error.message 进诊断日志（不记请求体）。
  */
 object AiChatClient {
     private const val TAG = "AiChatClient"
@@ -102,8 +102,8 @@ object AiChatClient {
                 if (text.isNullOrBlank()) AiOutcome.Err(AiError.ParseFailed)
                 else AiOutcome.Ok(text)
             } else {
-                logHttpError(provider, "chat", code)
-                mapHttpError(code)
+                logHttpError(provider, "chat", code, raw)
+                mapHttpError(code, raw)
             }
         } catch (e: java.net.SocketTimeoutException) {
             Log.d(TAG, "chat timeout provider=${provider.id}")
@@ -161,8 +161,8 @@ object AiChatClient {
                 if (text.isBlank()) AiOutcome.Err(AiError.ParseFailed)
                 else AiOutcome.Ok(text)
             } else {
-                logHttpError(provider, "transcriptions", code)
-                mapHttpError(code)
+                logHttpError(provider, "transcriptions", code, raw)
+                mapHttpError(code, raw)
             }
         } catch (e: java.net.SocketTimeoutException) {
             Log.d(TAG, "transcribe timeout provider=groq")
@@ -188,13 +188,29 @@ object AiChatClient {
         ""
     }
 
-    private fun logHttpError(provider: AiProvider, op: String, code: Int) {
-        CrashLogger.log("AI $op failed provider=${provider.id} http=$code")
+    /** 服务端报错正文里的 error.message（Groq / Gemini 都是 OpenAI 兼容格式
+     *  {"error":{"message":...}}）；解析不到就截响应体前 200 字。只取服务端
+     *  message，请求体和 Key 绝不进日志。0.2.79 前这里把正文读了又丢掉、
+     *  只剩状态码，404 根因定不了，下一版起补上（照 TerShell 三家口径）。 */
+    private fun serverErrorMessage(raw: String): String {
+        val msg = runCatching {
+            JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty()
+        }.getOrNull().orEmpty()
+        val text = msg.ifBlank { raw.trim() }
+        return text.replace(Regex("\\s+"), " ").take(200)
     }
 
-    private fun mapHttpError(code: Int): AiOutcome = when (code) {
-        401, 403 -> AiOutcome.Err(AiError.InvalidKey, code.toString())
-        429 -> AiOutcome.Err(AiError.RateLimited, code.toString())
-        else -> AiOutcome.Err(AiError.HttpError, code.toString())
+    private fun logHttpError(provider: AiProvider, op: String, code: Int, raw: String) {
+        CrashLogger.log("AI $op failed provider=${provider.id} http=$code msg=${serverErrorMessage(raw)}")
+    }
+
+    private fun mapHttpError(code: Int, raw: String): AiOutcome {
+        val msg = serverErrorMessage(raw)
+        val detail = if (msg.isBlank()) code.toString() else "$code $msg"
+        return when (code) {
+            401, 403 -> AiOutcome.Err(AiError.InvalidKey, detail)
+            429 -> AiOutcome.Err(AiError.RateLimited, detail)
+            else -> AiOutcome.Err(AiError.HttpError, detail)
+        }
     }
 }

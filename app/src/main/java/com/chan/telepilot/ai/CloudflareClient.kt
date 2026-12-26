@@ -32,7 +32,7 @@ import java.net.UnknownHostException
  * AiKeyStore）。直连 api.cloudflare.com，不用代理。
  *
  * 安全：token 只放在 Authorization 头里，只发给 api.cloudflare.com；
- * token 与请求体绝不写日志（只记 HTTP 状态码）。
+ * token 与请求体绝不写日志（只记 HTTP 状态码 + 服务端报错 message）。
  */
 object CloudflareClient {
     const val MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct"
@@ -97,7 +97,7 @@ object CloudflareClient {
                 if (code in 200..299) {
                     parseContent(respText)
                 } else {
-                    CrashLogger.log("AI chat failed provider=cloudflare http=$code")
+                    CrashLogger.log("AI chat failed provider=cloudflare http=$code msg=${serverErrorMessage(respText)}")
                     mapHttpError(code, respText)
                 }
             } finally {
@@ -143,16 +143,25 @@ object CloudflareClient {
         }
     }
 
-    /** Cloudflare 报错：errors 数组里的 message（{"success":false,"errors":[...]}）。 */
-    private fun mapHttpError(httpCode: Int, respText: String): AiOutcome.Err {
+    /** Cloudflare 报错正文：errors 数组里的 message
+     *  （{"success":false,"errors":[...]}）；解析不到截响应体前 200 字。
+     *  只取服务端 message，token 与请求体绝不进日志。 */
+    private fun serverErrorMessage(respText: String): String {
         val msg = runCatching {
             JSONObject(respText).optJSONArray("errors")
                 ?.optJSONObject(0)?.optString("message").orEmpty()
         }.getOrNull().orEmpty()
+        val text = msg.ifBlank { respText.trim() }
+        return text.replace(Regex("\\s+"), " ").take(200)
+    }
+
+    private fun mapHttpError(httpCode: Int, respText: String): AiOutcome.Err {
+        val msg = serverErrorMessage(respText)
+        val detail = if (msg.isBlank()) httpCode.toString() else "$httpCode $msg"
         return when (httpCode) {
-            401, 403 -> AiOutcome.Err(AiError.InvalidKey, httpCode.toString())
-            429 -> AiOutcome.Err(AiError.RateLimited, httpCode.toString())
-            else -> AiOutcome.Err(AiError.HttpError, msg.ifBlank { httpCode.toString() })
+            401, 403 -> AiOutcome.Err(AiError.InvalidKey, detail)
+            429 -> AiOutcome.Err(AiError.RateLimited, detail)
+            else -> AiOutcome.Err(AiError.HttpError, detail)
         }
     }
 }
