@@ -29,8 +29,8 @@ import kotlinx.coroutines.launch
 /**
  * 贴纸与表情管理页（0.2.7）：已安装的贴纸包（可归档/卸载）+ 已归档的贴纸包（可恢复）。
  * 走 GetInstalledStickerSets / GetArchivedStickerSets / ChangeStickerSet（1.8.71 均有）。
- * 诚实说明：.tgs 动画贴纸仍播不了（项目无 Lottie 依赖），贴纸消息目前只显示占位；
- * 这里只管贴纸包的安装与归档。
+ * .tgs 动画贴纸自 0.2.44 起用 Lottie 真渲染（0.2.79 起省电页可关）；
+ * 这里管贴纸包的安装与归档。原“暂不支持播放”的过期说明已改（同批漏网处）。
  */
 @Composable
 fun StickerSetsPage(
@@ -131,7 +131,7 @@ fun StickerSetsPage(
         }
         Spacer(modifier = Modifier.height(24.dp))
         Text(
-            text = ".tgs 动画贴纸暂不支持播放（无 Lottie 依赖），贴纸消息目前只显示占位；这里只管理贴纸包的安装与归档。",
+            text = "这里管理贴纸包的安装与归档；.tgs 动画贴纸在聊天里可直接播放，省电页里可关。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp),

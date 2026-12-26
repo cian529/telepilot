@@ -52,8 +52,8 @@ import kotlinx.coroutines.launch
  * - 应用图标：三款 activity-alias 切换；
  * - 应用内浏览器 / 回车发送 / 直接分享 / 显示 18+ 内容 四个开关；
  * - 名称颜色、贴纸与表情两个入口（各自是真功能页）。
- * 动画贴纸（.tgs）不做：项目无 Lottie 依赖，贴纸消息目前只显示占位、
- * 根本不渲染动效，这版先做界面与消息动效。
+ * 动画贴纸（.tgs）自 0.2.44 起用 Lottie 真渲染（0.2.79 起省电页可关）；
+ * 本页底部原有“暂不支持动效”的过期说明已删（与省电页同批清理的漏网处）。
  */
 @Composable
 fun ChatSettingsPage(
@@ -441,12 +441,6 @@ fun ChatSettingsPage(
         ChatBackgroundSettings(settings)
         Spacer(modifier = Modifier.height(24.dp))
         TranslateSettingsSection(settings)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "动画贴纸（.tgs）暂不支持动效：本版先做界面与消息动效，贴纸动效下版再做。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Spacer(modifier = Modifier.height(24.dp))
     }
     }

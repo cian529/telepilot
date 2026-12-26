@@ -624,7 +624,7 @@ private val ZH = AppText().apply {
     // 0.2.77：应用内 AI 智能体（照抄 TerShell 0.14.5 智能体模式，操作对象换成 Telegram 聊天）。
     agentTitle = "智能体"
     agentSubtitle = "用中文说目标，智能体一步步帮你办"
-    agentGoalHint = "说出目标，比如：把所有未读标已读…"
+    agentGoalHint = "说出目标，或直接聊天…"
     agentStart = "开始"
     agentStop = "停止"
     agentPlan = "计划"
